@@ -1,0 +1,392 @@
+package services_test
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pressly/goose/v3"
+	"github.com/waseem-polus/aycorn/server/internal/migrations"
+	"github.com/waseem-polus/aycorn/server/internal/models/repos"
+	"github.com/waseem-polus/aycorn/server/internal/models/services"
+	_ "modernc.org/sqlite"
+)
+
+func openTestAuthDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+
+	goose.SetBaseFS(migrations.Files)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatalf("goose dialect: %v", err)
+	}
+	if err := goose.Up(db, "sql"); err != nil {
+		t.Fatalf("goose up: %v", err)
+	}
+	return db
+}
+
+func newTestAuthService(t *testing.T, nowFn func() time.Time) (*services.AuthService, *sql.DB) {
+	t.Helper()
+	db := openTestAuthDB(t)
+	repo := &repos.AuthRepo{DB: db}
+	svc := services.NewAuthService(repo)
+	if nowFn != nil {
+		svc.Now = nowFn
+	}
+	// Avoid 0.5-1s sleeps in unit tests (real delay has its own dedicated test).
+	svc.FailureDelay = func() {}
+	return svc, db
+}
+
+func TestHashAndVerifyPassword(t *testing.T) {
+	pw := "red barn on maple road"
+	h1, err := services.HashPassword(pw)
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	h2, err := services.HashPassword(pw)
+	if err != nil {
+		t.Fatalf("HashPassword second: %v", err)
+	}
+	if !strings.HasPrefix(h1, "scrypt$") {
+		t.Fatalf("expected scrypt$ prefix, got %q", h1)
+	}
+	if len(strings.Split(h1, "$")) != 3 {
+		t.Fatalf("expected 3 $-separated parts, got %q", h1)
+	}
+	if h1 == h2 {
+		t.Fatal("expected distinct random salts for identical passwords")
+	}
+	if !services.VerifyPassword(pw, h1) {
+		t.Fatal("expected VerifyPassword to succeed for matching password")
+	}
+	if services.VerifyPassword("wrong password phrase", h1) {
+		t.Fatal("expected VerifyPassword to fail for wrong password")
+	}
+	if services.VerifyPassword(pw, "not-a-valid-hash") {
+		t.Fatal("expected VerifyPassword to reject malformed hash")
+	}
+	if services.VerifyPassword(pw, "scrypt$abc$def") {
+		t.Fatal("expected VerifyPassword to reject wrong hash length")
+	}
+}
+
+func TestValidatePasswordPolicy(t *testing.T) {
+	cases := []struct {
+		name     string
+		password string
+		email    string
+		userName string
+		wantErr  bool
+	}{
+		{"valid passphrase", "red barn on maple road", "alice@example.invalid", "Alice", false},
+		{"too short", "short9chr", "alice@example.invalid", "Alice", true},
+		{"too long", strings.Repeat("a", 201), "alice@example.invalid", "Alice", true},
+		{"common exact", "password123", "alice@example.invalid", "Alice", true},
+		{"common with trailing digits/symbols", "password!!!2026", "alice@example.invalid", "Alice", true},
+		{"common with leading digits", "999welcome123", "alice@example.invalid", "Alice", true},
+		{"repeated character", "aaaaaaaaaaaa", "alice@example.invalid", "Alice", true},
+		{"sequence digits", "1234567890extra", "alice@example.invalid", "Alice", true},
+		{"sequence alpha", "abcdefghij99", "alice@example.invalid", "Alice", true},
+		{"built from email local", "alice123456", "alice@example.invalid", "Someone", true},
+		{"built from email close variant", "myalice99!!", "alice@example.invalid", "Someone", true},
+		{"built from name", "antonio2026!", "user@example.invalid", "Antonio", true},
+		{"too few distinct chars", "abababababab", "alice@example.invalid", "Alice", true},
+		{"contains name but long unrelated phrase", "alice walked to the green creek at dusk", "alice@example.invalid", "Alice", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := services.ValidatePassword(tc.password, tc.email, tc.userName)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error for %q, got nil", tc.password)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error for %q: %v", tc.password, err)
+			}
+		})
+	}
+}
+
+func TestCreateUserDuplicateEmailCaseInsensitive(t *testing.T) {
+	svc, _ := newTestAuthService(t, nil)
+
+	u, err := svc.CreateUser("Alice@Example.INVALID", "Alice", "red barn on maple road")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if u.Email != "alice@example.invalid" {
+		t.Fatalf("expected normalized lowercase email, got %q", u.Email)
+	}
+
+	_, err = svc.CreateUser("ALICE@example.invalid", "Alice Two", "green tractor by the creek")
+	if !errors.Is(err, services.ErrDuplicateEmail) {
+		t.Fatalf("expected ErrDuplicateEmail, got %v", err)
+	}
+}
+
+func TestSessionTokenHashingAndExpiry(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	svc, db := newTestAuthService(t, func() time.Time { return now })
+
+	pw := "red barn on maple road"
+	if _, err := svc.CreateUser("member@example.invalid", "Member", pw); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	user, token, maxAge, err := svc.Login("203.0.113.1", "member@example.invalid", pw)
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if user.Email != "member@example.invalid" {
+		t.Fatalf("unexpected user email %q", user.Email)
+	}
+	if maxAge != services.SessionIdleDuration {
+		t.Fatalf("expected initial maxAge %v, got %v", services.SessionIdleDuration, maxAge)
+	}
+
+	// Raw token must never appear in the session table; only its SHA-256 hash.
+	var storedHash string
+	if err := db.QueryRow("SELECT token_hash FROM session WHERE user_id = ?", user.ID).Scan(&storedHash); err != nil {
+		t.Fatalf("query session: %v", err)
+	}
+	if storedHash == token {
+		t.Fatal("raw session token was stored in DB instead of SHA-256 hash")
+	}
+	if storedHash != services.HashToken(token) {
+		t.Fatalf("stored hash mismatch: got %q, want %q", storedHash, services.HashToken(token))
+	}
+
+	// Valid immediately, no touch within 10 minutes.
+	gotUser, refreshed, _, err := svc.ValidateSession(token)
+	if err != nil || gotUser.ID != user.ID || refreshed {
+		t.Fatalf("immediate validate: user=%v refreshed=%v err=%v", gotUser, refreshed, err)
+	}
+
+	// Touch after 15 minutes slides expires_at forward.
+	now = now.Add(15 * time.Minute)
+	_, refreshed, remaining, err := svc.ValidateSession(token)
+	if err != nil || !refreshed {
+		t.Fatalf("expected touch after 15m: refreshed=%v err=%v", refreshed, err)
+	}
+	if remaining != services.SessionIdleDuration {
+		t.Fatalf("expected remaining %v, got %v", services.SessionIdleDuration, remaining)
+	}
+
+	// Idle expiry (31 days) enforced even if expires_at is tampered into the future.
+	futureMs := now.Add(10 * 24 * time.Hour).UnixMilli()
+	staleLastSeen := now.Add(-31 * 24 * time.Hour).UnixMilli()
+	if _, err := db.Exec("UPDATE session SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?", staleLastSeen, futureMs, storedHash); err != nil {
+		t.Fatalf("update session: %v", err)
+	}
+	if _, _, _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized for idle session, got %v", err)
+	}
+
+	// Absolute expiry (91 days) enforced even if expires_at and last_seen_at are recent.
+	oldCreated := now.Add(-91 * 24 * time.Hour).UnixMilli()
+	if _, err := db.Exec("UPDATE session SET created_at = ?, last_seen_at = ?, expires_at = ? WHERE token_hash = ?", oldCreated, now.UnixMilli(), futureMs, storedHash); err != nil {
+		t.Fatalf("update session: %v", err)
+	}
+	if _, _, _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized for session past absolute limit, got %v", err)
+	}
+
+	// Logout deletes the session.
+	if _, err := db.Exec("UPDATE session SET created_at = ?, last_seen_at = ?, expires_at = ? WHERE token_hash = ?", now.UnixMilli(), now.UnixMilli(), futureMs, storedHash); err != nil {
+		t.Fatalf("restore session: %v", err)
+	}
+	if err := svc.Logout(token); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if _, _, _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized after logout, got %v", err)
+	}
+}
+
+func TestAccountLockoutAndSuccessClearsCounters(t *testing.T) {
+	now := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	pw := "red barn on maple road"
+	email := "alice@example.invalid"
+	if _, err := svc.CreateUser(email, "Alice", pw); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	// 4 wrong attempts from distinct IPs should not lock yet.
+	for i := 0; i < 4; i++ {
+		_, _, _, err := svc.Login(fmt.Sprintf("198.51.100.%d", i+1), email, "wrong password phrase")
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: expected ErrInvalidCredentials, got %v", i+1, err)
+		}
+	}
+
+	// Successful login clears the account's failure counters.
+	if _, _, _, err := svc.Login("198.51.100.50", email, pw); err != nil {
+		t.Fatalf("expected successful login after 4 failures, got %v", err)
+	}
+
+	// 4 more failures after success should still not lock.
+	for i := 0; i < 4; i++ {
+		_, _, _, err := svc.Login(fmt.Sprintf("198.51.100.%d", i+60), email, "wrong password phrase")
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			t.Fatalf("post-reset attempt %d: expected ErrInvalidCredentials, got %v", i+1, err)
+		}
+	}
+
+	// 5th failure triggers the 15-min account lock on the next attempt.
+	_, _, _, err := svc.Login("198.51.100.70", email, "wrong password phrase")
+	if !errors.Is(err, services.ErrInvalidCredentials) {
+		t.Fatalf("5th attempt should return ErrInvalidCredentials, got %v", err)
+	}
+	_, _, _, err = svc.Login("198.51.100.71", email, pw)
+	var lockErr *services.LockError
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_account" {
+		t.Fatalf("expected locked_account LockError, got %v", err)
+	}
+	if lockErr.RetryAfterSeconds <= 0 {
+		t.Fatalf("expected positive RetryAfterSeconds, got %d", lockErr.RetryAfterSeconds)
+	}
+
+	// After 15 minutes + 1s, lock clears and login works again.
+	now = now.Add(15*time.Minute + time.Second)
+	if _, _, _, err := svc.Login("198.51.100.72", email, pw); err != nil {
+		t.Fatalf("expected login after 15m lock expiry, got %v", err)
+	}
+}
+
+func TestAccountLongLockout20In24Hours(t *testing.T) {
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	email := "longlock@example.invalid"
+	pw := "green tractor by the creek"
+	if _, err := svc.CreateUser(email, "Long", pw); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	// 4 waves of 5 failures spaced 20 minutes apart = 20 failures in < 2 hours.
+	for wave := 0; wave < 4; wave++ {
+		for i := 0; i < 5; i++ {
+			ip := fmt.Sprintf("203.0.113.%d", wave*10+i+1)
+			_, _, _, err := svc.Login(ip, email, "incorrect password")
+			if !errors.Is(err, services.ErrInvalidCredentials) {
+				t.Fatalf("wave %d attempt %d: expected ErrInvalidCredentials, got %v", wave, i, err)
+			}
+		}
+		if wave < 3 {
+			// Advance past 15-min short lock window.
+			now = now.Add(20 * time.Minute)
+		}
+	}
+
+	// Advance 20 minutes past short lock; 24-hour lock must still hold!
+	now = now.Add(20 * time.Minute)
+	_, _, _, err := svc.Login("203.0.113.200", email, pw)
+	var lockErr *services.LockError
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_account" {
+		t.Fatalf("expected 24h locked_account after 20 failures, got %v", err)
+	}
+	if lockErr.RetryAfterSeconds < 23*3600 {
+		t.Fatalf("expected ~24h RetryAfterSeconds, got %d", lockErr.RetryAfterSeconds)
+	}
+}
+
+func TestUnknownEmailLockoutParity(t *testing.T) {
+	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	unknown := "DoesNotExist@Example.INVALID"
+	for i := 0; i < 5; i++ {
+		_, _, _, err := svc.Login(fmt.Sprintf("198.51.100.%d", i+1), unknown, "some wrong password")
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			t.Fatalf("unknown email attempt %d: expected ErrInvalidCredentials, got %v", i+1, err)
+		}
+	}
+
+	// 6th attempt (with different casing) must hit locked_account identically to a real account.
+	_, _, _, err := svc.Login("198.51.100.99", "doesnotexist@example.invalid", "some wrong password")
+	var lockErr *services.LockError
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_account" {
+		t.Fatalf("expected locked_account for unknown email, got %v", err)
+	}
+}
+
+func TestIPBlockAcrossDifferentAccounts(t *testing.T) {
+	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	pw := "blue river under autumn sky"
+	if _, err := svc.CreateUser("real@example.invalid", "Real", pw); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	attackerIP := "203.0.113.77"
+	// 10 failures across 10 different accounts from the same IP.
+	for i := 0; i < 10; i++ {
+		_, _, _, err := svc.Login(attackerIP, fmt.Sprintf("user%d@example.invalid", i), "wrong password")
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			t.Fatalf("ip attempt %d: expected ErrInvalidCredentials, got %v", i+1, err)
+		}
+	}
+
+	// Next attempt from that IP is blocked even for a valid account with valid password.
+	_, _, _, err := svc.Login(attackerIP, "real@example.invalid", pw)
+	var lockErr *services.LockError
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_ip" {
+		t.Fatalf("expected locked_ip, got %v", err)
+	}
+
+	// Another IP can still sign in to real@example.invalid.
+	if _, _, _, err := svc.Login("203.0.113.88", "real@example.invalid", pw); err != nil {
+		t.Fatalf("expected different IP to succeed, got %v", err)
+	}
+}
+
+func TestRateLimitWindowNotExtendedByFlood(t *testing.T) {
+	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	for i := 0; i < services.RateLimitMax; i++ {
+		if !svc.AllowRequest("198.51.100.5") {
+			t.Fatalf("expected request %d to be allowed", i+1)
+		}
+	}
+	now = now.Add(time.Millisecond)
+	for i := 0; i < 100; i++ {
+		if svc.AllowRequest("198.51.100.5") {
+			t.Fatalf("expected flood request %d to be rejected", i+1)
+		}
+	}
+	now = now.Add(services.RateLimitWindow)
+	if !svc.AllowRequest("198.51.100.5") {
+		t.Fatal("rejected flood must not extend the rate limit window")
+	}
+}
+
+func TestDefaultFailureDelayEnforced(t *testing.T) {
+	db := openTestAuthDB(t)
+	svc := services.NewAuthService(&repos.AuthRepo{DB: db})
+
+	start := time.Now()
+	_, _, _, err := svc.Login("203.0.113.9", "nobody@example.invalid", "some wrong password")
+	elapsed := time.Since(start)
+	if !errors.Is(err, services.ErrInvalidCredentials) {
+		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
+	}
+	if elapsed < 500*time.Millisecond {
+		t.Fatalf("expected failure delay >= 500ms, got %v", elapsed)
+	}
+}
