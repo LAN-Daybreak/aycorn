@@ -106,6 +106,7 @@ func findAvailablePort(host string, startPort int) (net.Listener, int, error) {
 }
 
 type app struct {
+	authRepo             *repos.AuthRepo
 	projectRepo          *repos.ProjectRepo
 	checklistRepo        *repos.ChecklistRepo
 	workflowRepo         *repos.WorkflowRepo
@@ -115,6 +116,7 @@ type app struct {
 	taskRelationshipRepo *repos.TaskRelationshipRepo
 	projectFolderRepo    *repos.ProjectFolderRepo
 
+	authService             *services.AuthService
 	projectService          *services.ProjectService
 	projectFolderService    *services.ProjectFolderService
 	checklistService        *services.ChecklistService
@@ -124,6 +126,51 @@ type app struct {
 	taskTypeService         *services.TaskTypeService
 	taskTypeCategoryService *services.TaskTypeCategoryService
 	taskRelationshipService *services.TaskRelationshipService
+}
+
+// openAndMigrateDB resolves the database path, opens SQLite with Aycorn's
+// standard pragmas, backs up before pending migrations if the DB already
+// exists, and runs goose.Up.
+func openAndMigrateDB() (*sql.DB, string, error) {
+	dbPath, err := resolveDBPath()
+	if err != nil {
+		return nil, "", err
+	}
+
+	// Note whether the DB already has data before we open it, so a brand-new
+	// DB's first boot doesn't trigger a useless pre-migration backup.
+	dbExisted := false
+	if fi, err := os.Stat(dbPath); err == nil && fi.Size() > 0 {
+		dbExisted = true
+	}
+
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, "", err
+	}
+	// SQLite allows only one writer at a time; pooling multiple connections
+	// just makes concurrent requests race for the write lock and fail with
+	// SQLITE_BUSY. Serialize onto a single connection instead.
+	db.SetMaxOpenConns(1)
+
+	goose.SetBaseFS(migrations.Files)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		db.Close()
+		return nil, "", err
+	}
+	// Snapshot before applying any pending migration so an upgrade can never
+	// silently lose data. Aborts startup if the snapshot fails.
+	if dbExisted {
+		if err := backupBeforeMigrate(db, dbPath); err != nil {
+			db.Close()
+			return nil, "", err
+		}
+	}
+	if err := goose.Up(db, "sql"); err != nil {
+		db.Close()
+		return nil, "", err
+	}
+	return db, dbPath, nil
 }
 
 func main() {
@@ -142,47 +189,22 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "add-user":
+			if err := runAddUser(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 	}
 
-	dbPath, err := resolveDBPath()
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Printf("Using database at %s", dbPath)
-
-	// Note whether the DB already has data before we open it, so a brand-new
-	// DB's first boot doesn't trigger a useless pre-migration backup.
-	dbExisted := false
-	if fi, err := os.Stat(dbPath); err == nil && fi.Size() > 0 {
-		dbExisted = true
-	}
-
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	db, dbPath, err := openAndMigrateDB()
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	// SQLite allows only one writer at a time; pooling multiple connections
-	// just makes concurrent requests race for the write lock and fail with
-	// SQLITE_BUSY. Serialize onto a single connection instead.
-	db.SetMaxOpenConns(1)
+	log.Printf("Using database at %s", dbPath)
 
-	goose.SetBaseFS(migrations.Files)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		log.Fatal(err)
-	}
-	// Snapshot before applying any pending migration so an upgrade can never
-	// silently lose data. Aborts startup if the snapshot fails.
-	if dbExisted {
-		if err := backupBeforeMigrate(db, dbPath); err != nil {
-			log.Fatal(err)
-		}
-	}
-	if err := goose.Up(db, "sql"); err != nil {
-		log.Fatal(err)
-	}
-
+	authRepo := &repos.AuthRepo{DB: db}
 	projectRepo := &repos.ProjectRepo{DB: db}
 	checklistRepo := &repos.ChecklistRepo{DB: db}
 	taskRepo := &repos.TaskRepo{DB: db}
@@ -193,6 +215,7 @@ func main() {
 	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
 	projectFolderRepo := &repos.ProjectFolderRepo{DB: db}
 
+	authService := services.NewAuthService(authRepo)
 	projectService := &services.ProjectService{
 		ProjectRepo:   projectRepo,
 		TaskRepo:      taskRepo,
@@ -226,7 +249,16 @@ func main() {
 		TaskRelationshipRepo: taskRelationshipRepo,
 	}
 
+	userCount, err := authService.UserCount()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if userCount == 0 {
+		log.Println("No users yet — run `aycorn add-user` to create an account.")
+	}
+
 	app := app{
+		authRepo:             authRepo,
 		projectRepo:          projectRepo,
 		checklistRepo:        checklistRepo,
 		workflowRepo:         workflowRepo,
@@ -236,6 +268,7 @@ func main() {
 		taskRelationshipRepo: taskRelationshipRepo,
 		projectFolderRepo:    projectFolderRepo,
 
+		authService:             authService,
 		projectService:          projectService,
 		projectFolderService:    projectFolderService,
 		checklistService:        checklistService,
