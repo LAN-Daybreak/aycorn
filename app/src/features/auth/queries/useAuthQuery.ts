@@ -103,3 +103,28 @@ export function useAuthMutations() {
 
   return { login, logout };
 }
+
+export function useChangePasswordMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, HttpError, { current: string; next: string }>({
+    mutationFn: async ({ current, next }) => {
+      const res = await fetch("/api/auth/password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current, next }),
+      });
+      if (!res.ok) {
+        const message = await readErrorMessage(
+          res,
+          "Failed to change password.",
+        );
+        throw new HttpError(message, res.status);
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: AUTH_ME_QUERY_KEY });
+    },
+  });
+}

@@ -1,11 +1,13 @@
+import { Link, useRouterState } from "@tanstack/react-router";
 import { LogOutIcon } from "lucide-react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Separator } from "@/components/ui/separator";
 import {
   SidebarFooter,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { Separator } from "@/components/ui/separator";
 import {
   Tooltip,
   TooltipContent,
@@ -15,16 +17,21 @@ import {
   useAuthMeQuery,
   useAuthMutations,
 } from "@/features/auth/queries/useAuthQuery";
+import { getUserInitials } from "@/features/auth/user-initials";
 import { useIsMobile } from "@/hooks/useMobile";
 
 export function SidebarUserFooter() {
   const { data: user } = useAuthMeQuery();
   const { logout } = useAuthMutations();
   const isMobile = useIsMobile();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   if (!user) {
     return null;
   }
+
+  const initials = getUserInitials(user.name, user.email);
+  const isProfileActive = pathname === "/profile";
 
   const handleSignOut = () => {
     logout.mutate();
@@ -33,29 +40,47 @@ export function SidebarUserFooter() {
   return (
     <SidebarFooter>
       <Separator className="mb-1" />
-      <div className="px-2 py-1 min-w-0">
-        {user.name && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <p className="truncate text-sm font-medium text-sidebar-foreground">
-                {user.name}
-              </p>
-            </TooltipTrigger>
-            <TooltipContent side="right">{user.name}</TooltipContent>
-          </Tooltip>
-        )}
-        {user.email && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <p className="truncate text-xs text-muted-foreground">
-                {user.email}
-              </p>
-            </TooltipTrigger>
-            <TooltipContent side="right">{user.email}</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
       <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            asChild
+            size="lg"
+            isActive={isProfileActive}
+          >
+            <Link
+              to="/profile"
+              aria-current={isProfileActive ? "page" : undefined}
+            >
+              <Avatar className="size-8 rounded-lg shrink-0">
+                <AvatarFallback className="rounded-lg text-xs">
+                  {initials}
+                </AvatarFallback>
+              </Avatar>
+              <div className="grid flex-1 text-left text-sm leading-tight min-w-0">
+                {user.name && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="truncate font-medium text-sidebar-foreground">
+                        {user.name}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">{user.name}</TooltipContent>
+                  </Tooltip>
+                )}
+                {user.email && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {user.email}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">{user.email}</TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+            </Link>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
         <SidebarMenuItem>
           <SidebarMenuButton
             type="button"
