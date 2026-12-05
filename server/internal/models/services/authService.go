@@ -286,10 +286,19 @@ func lockedUntilFromTimes(times []int64, rule lockRule, nowMs int64) int64 {
 	if len(times) < rule.failures {
 		return 0
 	}
-	// times is sorted DESC; times[0] is the most recent failure.
-	until := times[0] + rule.lock.Milliseconds()
-	if until > nowMs {
-		return until
+	windowMs := rule.window.Milliseconds()
+	lockMs := rule.lock.Milliseconds()
+	// times is sorted DESC. Any N failures spanning <= window form a qualifying
+	// run locking until latest + lock; scanning newest-first finds the latest expiry.
+	for i := 0; i+rule.failures <= len(times); i++ {
+		latest := times[i]
+		if latest+lockMs <= nowMs {
+			return 0
+		}
+		oldest := times[i+rule.failures-1]
+		if latest-oldest <= windowMs {
+			return latest + lockMs
+		}
 	}
 	return 0
 }
@@ -325,7 +334,8 @@ func retryAfterSeconds(untilMs, nowMs int64) int {
 func (s *AuthService) CheckLock(ip, account string) (*LockError, error) {
 	nowMs := s.now().UnixMilli()
 
-	ipTimes, err := s.AuthRepo.RecentIPFailures(ip, nowMs-ipLockRule.window.Milliseconds(), ipLockRule.failures)
+	ipLookbackMs := (ipLockRule.window + ipLockRule.lock).Milliseconds()
+	ipTimes, err := s.AuthRepo.RecentIPFailures(ip, nowMs-ipLookbackMs)
 	if err != nil {
 		return nil, err
 	}
@@ -338,21 +348,17 @@ func (s *AuthService) CheckLock(ip, account string) (*LockError, error) {
 		}, nil
 	}
 
-	shortTimes, err := s.AuthRepo.RecentAccountFailuresSinceSuccess(
-		account, nowMs-accountShortLockRule.window.Milliseconds(), accountShortLockRule.failures,
+	acctLookbackMs := max(
+		(accountShortLockRule.window + accountShortLockRule.lock).Milliseconds(),
+		(accountLongLockRule.window + accountLongLockRule.lock).Milliseconds(),
 	)
-	if err != nil {
-		return nil, err
-	}
-	longTimes, err := s.AuthRepo.RecentAccountFailuresSinceSuccess(
-		account, nowMs-accountLongLockRule.window.Milliseconds(), accountLongLockRule.failures,
-	)
+	acctTimes, err := s.AuthRepo.RecentAccountFailuresSinceSuccess(account, nowMs-acctLookbackMs)
 	if err != nil {
 		return nil, err
 	}
 
-	acctUntil := lockedUntilFromTimes(shortTimes, accountShortLockRule, nowMs)
-	if longUntil := lockedUntilFromTimes(longTimes, accountLongLockRule, nowMs); longUntil > acctUntil {
+	acctUntil := lockedUntilFromTimes(acctTimes, accountShortLockRule, nowMs)
+	if longUntil := lockedUntilFromTimes(acctTimes, accountLongLockRule, nowMs); longUntil > acctUntil {
 		acctUntil = longUntil
 	}
 	if acctUntil > 0 {

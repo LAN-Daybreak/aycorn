@@ -355,6 +355,175 @@ func TestIPBlockAcrossDifferentAccounts(t *testing.T) {
 	}
 }
 
+func TestLockoutLastsFullRetryAfterDuration(t *testing.T) {
+	t.Run("account short rule", func(t *testing.T) {
+		base := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+		now := base
+		svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+		email := "short-retry@example.invalid"
+		pw := "red barn on maple road"
+		if _, err := svc.CreateUser(email, "Short", pw); err != nil {
+			t.Fatalf("CreateUser: %v", err)
+		}
+
+		// Failures at t=0, 1, 2, 3, 14 min span 14 min (<= 15 min window),
+		// promising a 15-min lock until t=29 min.
+		offsets := []time.Duration{0, 1 * time.Minute, 2 * time.Minute, 3 * time.Minute, 14 * time.Minute}
+		for i, off := range offsets {
+			now = base.Add(off)
+			_, _, _, err := svc.Login(fmt.Sprintf("198.51.100.%d", i+1), email, "wrong password phrase")
+			if !errors.Is(err, services.ErrInvalidCredentials) {
+				t.Fatalf("failure %d at +%v: expected ErrInvalidCredentials, got %v", i+1, off, err)
+			}
+		}
+
+		// At t=14m: locked for 15m (900s).
+		now = base.Add(14 * time.Minute)
+		lock, err := svc.CheckLock("198.51.100.99", email)
+		if err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds != 900 {
+			t.Fatalf("at t=14m: got lock=%+v err=%v, want locked_account 900s", lock, err)
+		}
+
+		// At t=15m: t=0 has left the 15-min window, but the lock must still hold (840s left).
+		now = base.Add(15 * time.Minute)
+		lock, err = svc.CheckLock("198.51.100.99", email)
+		if err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds != 840 {
+			t.Fatalf("at t=15m: got lock=%+v err=%v, want locked_account 840s", lock, err)
+		}
+
+		// At t=28m59s: still locked with 1s remaining.
+		now = base.Add(28*time.Minute + 59*time.Second)
+		lock, err = svc.CheckLock("198.51.100.99", email)
+		if err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds != 1 {
+			t.Fatalf("at t=28m59s: got lock=%+v err=%v, want locked_account 1s", lock, err)
+		}
+
+		// At t=29m: lock ends and login succeeds.
+		now = base.Add(29 * time.Minute)
+		if _, _, _, err := svc.Login("198.51.100.99", email, pw); err != nil {
+			t.Fatalf("at t=29m: expected login to succeed, got %v", err)
+		}
+	})
+
+	t.Run("non-qualifying spread does not lock", func(t *testing.T) {
+		base := time.Date(2026, 3, 10, 13, 0, 0, 0, time.UTC)
+		now := base
+		svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+		email := "spread@example.invalid"
+		// 5 failures spanning 16 min (> 15 min window) must not trigger a lock.
+		offsets := []time.Duration{0, 1 * time.Minute, 2 * time.Minute, 3 * time.Minute, 16 * time.Minute}
+		for i, off := range offsets {
+			now = base.Add(off)
+			_, _, _, err := svc.Login(fmt.Sprintf("198.51.100.%d", i+1), email, "wrong password phrase")
+			if !errors.Is(err, services.ErrInvalidCredentials) {
+				t.Fatalf("failure %d at +%v: expected ErrInvalidCredentials, got %v", i+1, off, err)
+			}
+		}
+		lock, err := svc.CheckLock("198.51.100.99", email)
+		if err != nil || lock != nil {
+			t.Fatalf("expected no lock for 16m spread, got lock=%+v err=%v", lock, err)
+		}
+	})
+
+	t.Run("ip rule", func(t *testing.T) {
+		base := time.Date(2026, 3, 10, 14, 0, 0, 0, time.UTC)
+		now := base
+		svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+		ip := "203.0.113.55"
+		// 9 failures at t=0..8m and 10th at t=14m -> IP locked until t=29m.
+		for i := 0; i < 10; i++ {
+			off := time.Duration(i) * time.Minute
+			if i == 9 {
+				off = 14 * time.Minute
+			}
+			now = base.Add(off)
+			_, _, _, err := svc.Login(ip, fmt.Sprintf("acct%d@example.invalid", i), "wrong password")
+			if !errors.Is(err, services.ErrInvalidCredentials) {
+				t.Fatalf("ip failure %d: expected ErrInvalidCredentials, got %v", i+1, err)
+			}
+		}
+
+		// At t=15m (after t=0 leaves the 15-min window): still locked until t=29m.
+		now = base.Add(15 * time.Minute)
+		lock, err := svc.CheckLock(ip, "fresh@example.invalid")
+		if err != nil || lock == nil || lock.Reason != "locked_ip" || lock.RetryAfterSeconds != 840 {
+			t.Fatalf("ip at t=15m: got lock=%+v err=%v, want locked_ip 840s", lock, err)
+		}
+
+		// At t=28m59s: still locked (1s left).
+		now = base.Add(28*time.Minute + 59*time.Second)
+		lock, err = svc.CheckLock(ip, "fresh@example.invalid")
+		if err != nil || lock == nil || lock.Reason != "locked_ip" || lock.RetryAfterSeconds != 1 {
+			t.Fatalf("ip at t=28m59s: got lock=%+v err=%v, want locked_ip 1s", lock, err)
+		}
+
+		// At t=29m: unlocked.
+		now = base.Add(29 * time.Minute)
+		lock, err = svc.CheckLock(ip, "fresh@example.invalid")
+		if err != nil || lock != nil {
+			t.Fatalf("ip at t=29m: expected unlocked, got lock=%+v err=%v", lock, err)
+		}
+	})
+
+	t.Run("account long rule", func(t *testing.T) {
+		base := time.Date(2026, 3, 11, 0, 0, 0, 0, time.UTC)
+		now := base
+		svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+		email := "long-retry@example.invalid"
+		pw := "green tractor by the creek"
+		if _, err := svc.CreateUser(email, "LongRetry", pw); err != nil {
+			t.Fatalf("CreateUser: %v", err)
+		}
+
+		// 3 waves at t=0, 20m, 40m and 4th wave at t=23h -> 20 failures spanning 23h (<= 24h),
+		// promising a 24-hour lock until t=47h.
+		waveOffsets := []time.Duration{0, 20 * time.Minute, 40 * time.Minute, 23 * time.Hour}
+		for w, off := range waveOffsets {
+			now = base.Add(off)
+			for i := 0; i < 5; i++ {
+				ip := fmt.Sprintf("203.0.113.%d", w*10+i+1)
+				_, _, _, err := svc.Login(ip, email, "wrong password phrase")
+				if !errors.Is(err, services.ErrInvalidCredentials) {
+					t.Fatalf("wave %d attempt %d: expected ErrInvalidCredentials, got %v", w, i, err)
+				}
+			}
+		}
+
+		// At t=24h01m: wave 0 at t=0 has left the 24h window and short lock ended,
+		// but the 24h lock must still hold until t=47h (22h59m left).
+		now = base.Add(24*time.Hour + time.Minute)
+		lock, err := svc.CheckLock("203.0.113.200", email)
+		wantSecs := int((22*time.Hour + 59*time.Minute) / time.Second)
+		if err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds != wantSecs {
+			t.Fatalf("at t=24h01m: got lock=%+v err=%v, want locked_account %ds", lock, err, wantSecs)
+		}
+
+		// At t=46h59m59s: still locked (1s left).
+		now = base.Add(46*time.Hour + 59*time.Minute + 59*time.Second)
+		lock, err = svc.CheckLock("203.0.113.200", email)
+		if err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds != 1 {
+			t.Fatalf("at t=46h59m59s: got lock=%+v err=%v, want locked_account 1s", lock, err)
+		}
+
+		// At t=47h: unlocked, and a successful login clears prior counters.
+		now = base.Add(47 * time.Hour)
+		if _, _, _, err := svc.Login("203.0.113.200", email, pw); err != nil {
+			t.Fatalf("at t=47h: expected login to succeed, got %v", err)
+		}
+		// One failure after success must not re-trigger the 24h lock.
+		if _, _, _, err := svc.Login("203.0.113.201", email, "wrong password phrase"); !errors.Is(err, services.ErrInvalidCredentials) {
+			t.Fatalf("post-success failure: expected ErrInvalidCredentials, got %v", err)
+		}
+		if lock, err := svc.CheckLock("203.0.113.202", email); err != nil || lock != nil {
+			t.Fatalf("after success + 1 failure: expected unlocked, got lock=%+v err=%v", lock, err)
+		}
+	})
+}
+
 func TestRateLimitWindowNotExtendedByFlood(t *testing.T) {
 	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	svc, _ := newTestAuthService(t, func() time.Time { return now })

@@ -179,10 +179,10 @@ func (r *AuthRepo) InsertLoginAttempt(a models.LoginAttempt) error {
 	return err
 }
 
-func (r *AuthRepo) RecentIPFailures(ip string, sinceMs int64, limit int) ([]int64, error) {
+func (r *AuthRepo) RecentIPFailures(ip string, sinceMs int64) ([]int64, error) {
 	rows, err := r.DB.Query(
-		"SELECT at FROM login_attempt WHERE ip = ? AND reason = 'bad_credentials' AND at > ? ORDER BY at DESC LIMIT ?;",
-		ip, sinceMs, limit,
+		"SELECT at FROM login_attempt WHERE ip = ? AND reason = 'bad_credentials' AND at > ? ORDER BY at DESC;",
+		ip, sinceMs,
 	)
 	if err != nil {
 		return nil, err
@@ -201,18 +201,17 @@ func (r *AuthRepo) RecentIPFailures(ip string, sinceMs int64, limit int) ([]int6
 }
 
 // RecentAccountFailuresSinceSuccess returns timestamps (newest first) of
-// bad_credentials attempts for account within the window sinceMs that happened
-// strictly after the account's most recent successful login.
-func (r *AuthRepo) RecentAccountFailuresSinceSuccess(account string, sinceMs int64, limit int) ([]int64, error) {
+// bad_credentials attempts for account since sinceMs that happened strictly
+// after the account's most recent successful login.
+func (r *AuthRepo) RecentAccountFailuresSinceSuccess(account string, sinceMs int64) ([]int64, error) {
 	rows, err := r.DB.Query(`
 		SELECT at FROM login_attempt
 		WHERE account = ?
 		  AND reason = 'bad_credentials'
 		  AND at > ?
 		  AND id > COALESCE((SELECT MAX(id) FROM login_attempt WHERE account = ? AND success = 1), 0)
-		ORDER BY at DESC
-		LIMIT ?;`,
-		account, sinceMs, account, limit,
+		ORDER BY at DESC;`,
+		account, sinceMs, account,
 	)
 	if err != nil {
 		return nil, err
