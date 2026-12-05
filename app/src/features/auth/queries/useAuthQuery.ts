@@ -33,6 +33,8 @@ const readErrorMessage = async (res: Response, fallback: string): Promise<string
 };
 
 export function useAuthMeQuery() {
+  const queryClient = useQueryClient();
+
   return useQuery<AuthUser | null>({
     queryKey: AUTH_ME_QUERY_KEY,
     queryFn: async () => {
@@ -40,6 +42,7 @@ export function useAuthMeQuery() {
         credentials: "same-origin",
       });
       if (res.status === 401) {
+        clearAuthSession(queryClient);
         return null;
       }
       if (!res.ok) {
@@ -47,6 +50,10 @@ export function useAuthMeQuery() {
         throw new HttpError(message, res.status);
       }
       const data = (await res.json()) as AuthResponse;
+      if (!data.user) {
+        clearAuthSession(queryClient);
+        return null;
+      }
       return data.user;
     },
     retry: false,
@@ -80,7 +87,7 @@ export function useAuthMutations() {
     },
   });
 
-  const logout = useMutation<void, HttpError, void>({
+  const logout = useMutation<void, Error, void>({
     mutationFn: async () => {
       const res = await fetch("/api/auth/logout", {
         method: "POST",
@@ -91,13 +98,15 @@ export function useAuthMutations() {
         throw new HttpError(message, res.status);
       }
     },
-    onError: (error) => {
-      if (!isUnauthorizedError(error)) {
-        toast.error(error.message || "Failed to sign out.");
-      }
-    },
-    onSettled: () => {
+    onSuccess: () => {
       clearAuthSession(queryClient);
+    },
+    onError: (error) => {
+      if (isUnauthorizedError(error)) {
+        clearAuthSession(queryClient);
+        return;
+      }
+      toast.error(error.message || "Failed to sign out.");
     },
   });
 
