@@ -669,7 +669,7 @@ func (s *AuthService) ChangePassword(
 	}
 
 	if err := ValidatePassword(nextPassword, user.Email, user.Name); err != nil {
-		return "", 0, &PasswordPolicyError{Message: err.Error()}
+		return "", 0, err
 	}
 
 	var newHash string

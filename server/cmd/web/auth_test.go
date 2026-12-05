@@ -437,6 +437,20 @@ func TestAddUserCLI(t *testing.T) {
 		t.Fatal("expected duplicate email error")
 	}
 
+	// Full email (and full email with trailing digits/symbols) rejected during add-user validation.
+	for _, badPw := range []string{"fresh@example.invalid", "fresh@example.invalid2026!"} {
+		inEmailPw := bufio.NewReader(strings.NewReader("fresh@example.invalid\nFresh User\n"))
+		err := runAddUserInteractive(inEmailPw, &bytes.Buffer{}, func(string) (string, error) {
+			return badPw, nil
+		}, a.authService)
+		if err == nil {
+			t.Fatalf("expected add-user to reject password %q", badPw)
+		}
+		if err.Error() != "Don't build the password from the name or email." {
+			t.Fatalf("add-user password %q: got error %q, want sentence-case policy message", badPw, err.Error())
+		}
+	}
+
 	// Mismatched confirmation rejected.
 	inMismatch := bufio.NewReader(strings.NewReader("other@example.invalid\nOther\n"))
 	mismatchSecrets := []string{"green tractor by the creek", "different passphrase here"}
@@ -524,14 +538,16 @@ func TestChangePasswordEndpoint(t *testing.T) {
 		t.Fatalf("CSRF check on /api/auth/password: got %d, want 403", csrfRec.Code)
 	}
 
-	// Policy violation -> 400 with policy message.
-	policyRec := changePw(cookie1, "198.51.100.1", oldPw, "alice123456")
-	if policyRec.Code != http.StatusBadRequest {
-		t.Fatalf("policy violation: got %d (%s), want 400", policyRec.Code, policyRec.Body.String())
-	}
-	var policyErr authErrorResponse
-	if err := json.Unmarshal(policyRec.Body.Bytes(), &policyErr); err != nil || !strings.Contains(policyErr.Message, "name or email") {
-		t.Fatalf("expected policy message, got %+v (err=%v)", policyErr, err)
+	// Policy violations (email local, full email, full email with trailing digits/symbols) -> 400 with sentence-case policy message.
+	for _, badNext := range []string{"alice123456", email, email + "2026!"} {
+		policyRec := changePw(cookie1, "198.51.100.1", oldPw, badNext)
+		if policyRec.Code != http.StatusBadRequest {
+			t.Fatalf("policy violation %q: got %d (%s), want 400", badNext, policyRec.Code, policyRec.Body.String())
+		}
+		var policyErr authErrorResponse
+		if err := json.Unmarshal(policyRec.Body.Bytes(), &policyErr); err != nil || policyErr.Message != "Don't build the password from the name or email." {
+			t.Fatalf("policy violation %q: expected sentence-case policy message, got %+v (err=%v)", badNext, policyErr, err)
+		}
 	}
 
 	// Same as current -> 400.

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pressly/goose/v3"
 	"github.com/waseem-polus/aycorn/server/internal/migrations"
@@ -101,6 +103,11 @@ func TestValidatePasswordPolicy(t *testing.T) {
 		{"sequence alpha", "abcdefghij99", "alice@example.invalid", "Alice", true},
 		{"built from email local", "alice123456", "alice@example.invalid", "Someone", true},
 		{"built from email close variant", "myalice99!!", "alice@example.invalid", "Someone", true},
+		{"full email exact", "alice@example.invalid", "alice@example.invalid", "Someone", true},
+		{"full email mixed case", "Alice@Example.Invalid", "alice@example.invalid", "Someone", true},
+		{"full email with trailing digits and symbols", "alice@example.invalid2026!", "alice@example.invalid", "Someone", true},
+		{"full email with leading digits and trailing symbols", "42bob@example.invalid99!", "42bob@example.invalid", "Someone", true},
+		{"short local part full email with digits", "a@b.co123456", "a@b.co", "Someone", true},
 		{"built from name", "antonio2026!", "user@example.invalid", "Antonio", true},
 		{"too few distinct chars", "abababababab", "alice@example.invalid", "Alice", true},
 		{"contains name but long unrelated phrase", "alice walked to the green creek at dusk", "alice@example.invalid", "Alice", false},
@@ -111,6 +118,16 @@ func TestValidatePasswordPolicy(t *testing.T) {
 			err := services.ValidatePassword(tc.password, tc.email, tc.userName)
 			if tc.wantErr && err == nil {
 				t.Fatalf("expected error for %q, got nil", tc.password)
+			}
+			if tc.wantErr {
+				var policyErr *services.PasswordPolicyError
+				if !errors.As(err, &policyErr) {
+					t.Fatalf("expected *PasswordPolicyError for %q, got %T (%v)", tc.password, err, err)
+				}
+				first, _ := utf8.DecodeRuneInString(policyErr.Message)
+				if !unicode.IsUpper(first) || !strings.HasSuffix(policyErr.Message, ".") {
+					t.Fatalf("expected sentence-case message ending with period, got %q", policyErr.Message)
+				}
 			}
 			if !tc.wantErr && err != nil {
 				t.Fatalf("unexpected error for %q: %v", tc.password, err)
@@ -599,12 +616,22 @@ func TestChangePasswordServiceRulesAndSessionRotation(t *testing.T) {
 		t.Fatalf("expected ErrPasswordUnchanged, got %v", err)
 	}
 
-	// Policy violations (too short, derived from email/name) -> PasswordPolicyError.
-	for _, badNext := range []string{"short", "alice123456", "password123"} {
+	// Policy violations (too short, derived from email/name, full email, common) -> PasswordPolicyError.
+	for _, badNext := range []string{
+		"short",
+		"alice123456",
+		"alice@example.invalid",
+		"alice@example.invalid2026!",
+		"password123",
+	} {
 		_, _, err := svc.ChangePassword("198.51.100.1", user.ID, tok1, oldPw, badNext)
 		var policyErr *services.PasswordPolicyError
 		if !errors.As(err, &policyErr) {
 			t.Fatalf("expected PasswordPolicyError for %q, got %v", badNext, err)
+		}
+		first, _ := utf8.DecodeRuneInString(policyErr.Message)
+		if !unicode.IsUpper(first) || !strings.HasSuffix(policyErr.Message, ".") {
+			t.Fatalf("expected sentence-case policy message ending with period for %q, got %q", badNext, policyErr.Message)
 		}
 	}
 

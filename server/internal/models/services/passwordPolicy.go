@@ -74,10 +74,12 @@ func ValidateEmail(email string) error {
 // derived from the user's email or name, and at least 4 distinct characters.
 func ValidatePassword(password, email, name string) error {
 	if utf8.RuneCountInString(password) < MinPasswordLength {
-		return fmt.Errorf(`use at least %d characters; a short phrase works well, like "red barn on maple road"`, MinPasswordLength)
+		return &PasswordPolicyError{
+			Message: fmt.Sprintf(`Use at least %d characters; a short phrase works well, like "red barn on maple road".`, MinPasswordLength),
+		}
 	}
 	if len(password) > MaxPasswordLength {
-		return errors.New("that password is too long")
+		return &PasswordPolicyError{Message: "That password is too long."}
 	}
 
 	lower := strings.ToLower(password)
@@ -91,12 +93,20 @@ func ValidatePassword(password, email, name string) error {
 		strings.HasPrefix(lower, "0123456789") ||
 		strings.HasPrefix(lower, "1234567890") ||
 		strings.HasPrefix(lower, "abcdefghij") {
-		return errors.New("that password is too common; pick something only you would think of")
+		return &PasswordPolicyError{Message: "That password is too common; pick something only you would think of."}
 	}
 
 	var parts []string
-	if email != "" {
-		local := strings.ToLower(strings.Split(strings.TrimSpace(email), "@")[0])
+	if normEmail := NormalizeEmail(email); normEmail != "" {
+		if utf8.RuneCountInString(normEmail) >= 3 {
+			parts = append(parts, normEmail)
+			if trimmedEmail := strings.TrimFunc(normEmail, func(r rune) bool {
+				return !unicode.IsLetter(r)
+			}); trimmedEmail != normEmail && utf8.RuneCountInString(trimmedEmail) >= 3 {
+				parts = append(parts, trimmedEmail)
+			}
+		}
+		local := strings.Split(normEmail, "@")[0]
 		if utf8.RuneCountInString(local) >= 3 {
 			parts = append(parts, local)
 		}
@@ -106,7 +116,7 @@ func ValidatePassword(password, email, name string) error {
 	}
 	for _, p := range parts {
 		if core == p || lower == p || (strings.Contains(core, p) && len(core)-len(p) < 4) {
-			return errors.New("don't build the password from the name or email")
+			return &PasswordPolicyError{Message: "Don't build the password from the name or email."}
 		}
 	}
 
@@ -115,7 +125,7 @@ func ValidatePassword(password, email, name string) error {
 		distinct[r] = struct{}{}
 	}
 	if len(distinct) < 4 {
-		return errors.New("use a few more different characters")
+		return &PasswordPolicyError{Message: "Use a few more different characters."}
 	}
 
 	return nil
@@ -139,7 +149,7 @@ func isAllSameRune(s string) bool {
 // using parameters equivalent to Node.js's default crypto.scrypt (N=16384, r=8, p=1).
 func HashPassword(password string) (string, error) {
 	if len(password) > MaxPasswordLength {
-		return "", errors.New("that password is too long")
+		return "", &PasswordPolicyError{Message: "That password is too long."}
 	}
 	salt := make([]byte, scryptSaltLen)
 	if _, err := rand.Read(salt); err != nil {
