@@ -29,6 +29,16 @@ Implications an agent must account for:
   sqlite3 app.db < assets/queries/placeholder.sql
   ```
 - **Backups & restore.** The binary snapshots the DB with SQLite `VACUUM INTO` (see [`cmd/web/backup.go`](cmd/web/backup.go)). On startup, `backupBeforeMigrate` snapshots the DB *before* `goose.Up` whenever the on-disk version is behind the embedded migrations — so an upgrade can never silently lose data; a snapshot failure aborts startup. Snapshots land in a `backups/` folder beside the DB (so `make dev` → `server/backups/`), rotated to the newest `AYCORN_BACKUP_KEEP` (default 10, `0` = keep all). Manual subcommands: `aycorn backup [dest]` and `aycorn restore <src>` (`restore` integrity-checks the snapshot, snapshots the current DB first, then swaps the file in; refuses if an `aycorn` process is detected). `make backup` / `make restore SRC=...` are dev-DB wrappers. `server/backups/` is gitignored.
+- **Creating accounts (`add-user`).** Accounts are created interactively via `aycorn add-user` (`make add-user` for the dev DB). It prompts for email, name, and password twice with hidden terminal input (`golang.org/x/term`), rejects CLI flags/arguments (never accepts passwords via flags, args, or env vars), rejects duplicate emails, and enforces the password policy. On startup, if `user` is empty, the server logs a one-time hint to run `aycorn add-user`.
+
+---
+
+## Authentication & Security
+
+- **Endpoints**: `POST /api/auth/login` (`{email, password}` → `{user}`; generic `401` `"Wrong email or password."` for both unknown email and wrong password; `429` with `Retry-After` when locked/rate-limited), `POST /api/auth/logout` (deletes session and clears cookie), `GET /api/auth/me` (`{user}` or `401`).
+- **Sessions**: 32 random bytes (`crypto/rand`, base64url); only the SHA-256 hex digest is stored in `session`. Cookie `aycorn_session` is `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` only on HTTPS (`r.TLS != nil` or `X-Forwarded-Proto: https`). Server enforces 30-day idle and 90-day absolute expiry independently of `expires_at`, sliding `last_seen_at`/`expires_at` every 10 minutes.
+- **Middleware**: `routes()` wraps the mux in `withCommon(withCSRF(app.withAuth(mux)))`. `withAuth` gates every `/api/*` route except `POST /api/auth/login` (and `OPTIONS`), returning `401` JSON without a valid session while leaving static SPA routes unauthenticated. `withCSRF` rejects mutating `/api/*` requests whose `Origin` header is present and doesn't match `r.Host` with `403` JSON (no custom CSRF header is required).
+- **Passwords & guessing protection** (`internal/models/services/passwordPolicy.go`, `authService.go`): scrypt (`N=16384, r=8, p=1, keyLen=64`, 16-byte random salt, `scrypt$<salt>$<hash>`); policy requires ≥ 10 chars, not common, not built from email/name, ≥ 4 distinct chars. Persisted in `login_attempt`: per-account (keyed by lowercased typed email so unknown accounts behave identically) 5 wrong / 15 min → 15-min lock, 20 wrong / 24 h → 24-h lock; per-IP 10 wrong / 15 min → 15-min block; 20 req/min/IP flood guard and max 4 concurrent password checks; 0.5–1 s delay on every failure; unknown emails run a full scrypt hash against a dummy hash. Successful login clears the account's failure counters.
 
 ---
 
@@ -87,6 +97,11 @@ task_type_category (id, name, isDefault, sortOrder, timeCreated, timeModified)
 task_type (id, name, description, icon, color, isDefault,
            category→task_type_category.id ON DELETE RESTRICT,
            timeCreated, timeModified)
+user      (id, email UNIQUE COLLATE NOCASE, name, password_hash, created_at)
+session   (token_hash PRIMARY KEY, user_id→user.id ON DELETE CASCADE,
+           created_at, last_seen_at, expires_at)
+login_attempt (id, at, ip, account, user_id→user.id ON DELETE SET NULL,
+               success, reason)
 ```
 
 Hierarchy & relationships:

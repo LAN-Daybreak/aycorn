@@ -111,6 +111,13 @@ Add `cursor-text` to the `EditableHeader` className when it lives inside a `curs
 
 ## Feature Notes
 
+### Authentication (`features/auth/`)
+
+- **Auth gate (`auth-gate.tsx`)**: Wraps `<RouterProvider>` in `src/main.tsx`. On load, `useAuthMeQuery()` calls `GET /api/auth/me`; while pending it renders a centered spinner, on `401` (`null` user) it renders `<LoginPage />`, and on login success `useAuthMutations().login` sets the `["auth", "me"]` cache entry and invalidates all other queries so the app mounts with fresh data.
+- **Central 401 handling (`auth-session.ts` + `main.tsx`)**: Existing feature query/mutation hooks call raw `fetch("/api/...")` directly. To handle expired sessions centrally without editing every hook, `installAuthFetchInterceptor` wraps `window.fetch` once at startup and transitions back to `<LoginPage />` (clearing non-auth queries and setting `["auth", "me"]` to `null`) whenever any protected `/api/*` request returns `401`. `QueryCache` and `MutationCache` `onError` in `main.tsx` also check `isUnauthorizedError` (`HttpError` with `status === 401`) as defense-in-depth.
+- **Sign out (`sidebar-user-footer.tsx`)**: Rendered in `AppSidebar`'s `<SidebarFooter>`, showing the signed-in user's name/email (truncated with tooltips) and a keyboard-reachable "Sign out" button calling `POST /api/auth/logout`.
+- **Cookies & Vite proxy**: All API calls are same-origin (`/api/*`), so cookies are sent automatically (`credentials: "same-origin"`), and Vite's dev proxy forwards `Cookie` / `Set-Cookie` and preserves `Host` to match the backend's `Origin` CSRF check.
+
 ### Task Types (`features/task-types/`)
 
 Task types belong to categories (`TaskTypeCategory`). The global task types page (`/task-types`) renders a collapsible, reorderable category section per category, each containing a card grid. Task type ordering within categories is deferred.
