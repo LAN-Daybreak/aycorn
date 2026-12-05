@@ -624,10 +624,7 @@ func (s *AuthService) ChangePassword(
 		return "", 0, lock
 	}
 
-	if currentPassword == "" {
-		return "", 0, ErrWrongCurrentPassword
-	}
-	if len(currentPassword) > MaxPasswordLength {
+	failCurrent := func() (string, time.Duration, error) {
 		if err := s.recordAttempt(models.LoginAttempt{
 			IP:      ip,
 			Account: account,
@@ -641,6 +638,10 @@ func (s *AuthService) ChangePassword(
 		return "", 0, ErrWrongCurrentPassword
 	}
 
+	if currentPassword == "" || len(currentPassword) > MaxPasswordLength {
+		return failCurrent()
+	}
+
 	ok, acquired := s.withPasswordSlot(func() bool {
 		return VerifyPassword(currentPassword, user.PasswordHash)
 	})
@@ -651,17 +652,7 @@ func (s *AuthService) ChangePassword(
 		}
 	}
 	if !ok {
-		if err := s.recordAttempt(models.LoginAttempt{
-			IP:      ip,
-			Account: account,
-			UserID:  &uid,
-			Success: false,
-			Reason:  "bad_credentials",
-		}); err != nil {
-			return "", 0, err
-		}
-		s.failureDelay()
-		return "", 0, ErrWrongCurrentPassword
+		return failCurrent()
 	}
 
 	if nextPassword == currentPassword {

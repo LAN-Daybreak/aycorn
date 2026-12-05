@@ -712,3 +712,44 @@ func TestChangePasswordWrongCurrentFailureDelayAndLockout(t *testing.T) {
 		t.Fatalf("expected Login to share locked_account lockout, got %v", err)
 	}
 }
+
+func TestChangePasswordEmptyCurrentCountsTowardLockout(t *testing.T) {
+	now := time.Date(2026, 5, 3, 12, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	delayCalls := 0
+	svc.FailureDelay = func() { delayCalls++ }
+
+	email := "emptycur@example.invalid"
+	pw := "blue river under autumn sky"
+	user, err := svc.CreateUser(email, "EmptyCur", pw)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, tok, _, err := svc.Login("198.51.100.10", email, pw)
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+
+	// 5 empty current password attempts must count as failures and apply failure delay.
+	for i := 0; i < 5; i++ {
+		ip := fmt.Sprintf("198.51.100.%d", 20+i)
+		_, _, err := svc.ChangePassword(ip, user.ID, tok, "", "silver cedar along quiet hill")
+		if !errors.Is(err, services.ErrWrongCurrentPassword) {
+			t.Fatalf("empty attempt %d: expected ErrWrongCurrentPassword, got %v", i+1, err)
+		}
+	}
+	if delayCalls != 5 {
+		t.Fatalf("expected 5 failureDelay calls for empty current password, got %d", delayCalls)
+	}
+
+	// 6th attempt hits locked_account even with the valid current password.
+	_, _, err = svc.ChangePassword("198.51.100.99", user.ID, tok, pw, "silver cedar along quiet hill")
+	var lockErr *services.LockError
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_account" {
+		t.Fatalf("expected locked_account LockError after 5 empty current passwords, got %v", err)
+	}
+	if delayCalls != 6 {
+		t.Fatalf("expected failureDelay on locked attempt, got %d", delayCalls)
+	}
+}
