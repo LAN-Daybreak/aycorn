@@ -37,10 +37,17 @@ export function useAuthMeQuery() {
 
   return useQuery<AuthUser | null>({
     queryKey: AUTH_ME_QUERY_KEY,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      // Passing `signal` lets TanStack abort a superseded /me request (e.g. the
+      // refetch after a password change rotates the cookie), so a stale 401
+      // can never clear a session that a newer request just confirmed.
       const res = await fetch("/api/auth/me", {
         credentials: "same-origin",
+        signal,
       });
+      if (signal.aborted) {
+        throw new DOMException("Superseded /me request", "AbortError");
+      }
       if (res.status === 401) {
         clearAuthSession(queryClient);
         return null;
