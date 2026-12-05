@@ -1,0 +1,105 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  AUTH_ME_QUERY_KEY,
+  HttpError,
+  clearAuthSession,
+  isUnauthorizedError,
+} from "@/features/auth/auth-session";
+import type { AuthUser } from "@/features/auth/types";
+
+type AuthResponse = {
+  user: AuthUser;
+};
+
+type ErrorPayload = {
+  message?: string;
+};
+
+const readErrorMessage = async (res: Response, fallback: string): Promise<string> => {
+  const text = await res.text();
+  if (!text) {
+    return fallback;
+  }
+  try {
+    const parsed = JSON.parse(text) as ErrorPayload;
+    if (typeof parsed.message === "string" && parsed.message.trim() !== "") {
+      return parsed.message;
+    }
+  } catch {
+    // Plain text error body.
+  }
+  return text;
+};
+
+export function useAuthMeQuery() {
+  return useQuery<AuthUser | null>({
+    queryKey: AUTH_ME_QUERY_KEY,
+    queryFn: async () => {
+      const res = await fetch("/api/auth/me", {
+        credentials: "same-origin",
+      });
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        const message = await readErrorMessage(res, "Failed to verify session.");
+        throw new HttpError(message, res.status);
+      }
+      const data = (await res.json()) as AuthResponse;
+      return data.user;
+    },
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useAuthMutations() {
+  const queryClient = useQueryClient();
+
+  const login = useMutation<AuthUser, HttpError, { email: string; password: string }>({
+    mutationFn: async ({ email, password }) => {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!res.ok) {
+        const message = await readErrorMessage(res, "Sign-in failed.");
+        throw new HttpError(message, res.status);
+      }
+      const data = (await res.json()) as AuthResponse;
+      return data.user;
+    },
+    onSuccess: (user) => {
+      queryClient.setQueryData(AUTH_ME_QUERY_KEY, user);
+      void queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== "auth",
+      });
+    },
+  });
+
+  const logout = useMutation<void, HttpError, void>({
+    mutationFn: async () => {
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!res.ok && res.status !== 401) {
+        const message = await readErrorMessage(res, "Failed to sign out.");
+        throw new HttpError(message, res.status);
+      }
+    },
+    onError: (error) => {
+      if (!isUnauthorizedError(error)) {
+        toast.error(error.message || "Failed to sign out.");
+      }
+    },
+    onSettled: () => {
+      clearAuthSession(queryClient);
+    },
+  });
+
+  return { login, logout };
+}

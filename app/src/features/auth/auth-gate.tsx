@@ -1,0 +1,58 @@
+import type React from "react";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { LoginPage } from "@/features/auth/login-page";
+import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
+
+export function AuthGate({ children }: { children: React.ReactNode }) {
+  const { data: user, isPending, isError, refetch } = useAuthMeQuery();
+
+  if (isPending) {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center bg-background text-muted-foreground"
+        role="status"
+        aria-label="Checking session"
+      >
+        <Loader2 className="size-6 animate-spin" />
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="text-lg">Connection error</CardTitle>
+            <CardDescription>
+              Could not reach the server to verify your session.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button
+              type="button"
+              className="w-full"
+              onClick={() => void refetch()}
+            >
+              Try again
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
+  return <>{children}</>;
+}

@@ -20,7 +20,8 @@ import {
   TagsIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { Badge } from "../ui/badge";
+import { Badge } from "@/components/ui/badge";
+import { SidebarUserFooter } from "@/features/auth/sidebar-user-footer";
 
 const data = {
   navMain: [
@@ -91,6 +92,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <NavPinnedProjects />
         <NavSecondary items={data.navSecondary} className="mt-auto" />
       </SidebarContent>
+      <SidebarUserFooter />
     </Sidebar>
   );
 }
