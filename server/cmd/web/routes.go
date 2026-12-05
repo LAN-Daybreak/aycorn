@@ -13,6 +13,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", app.postAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", app.postAuthLogout)
 	mux.HandleFunc("GET /api/auth/me", app.getAuthMe)
+	mux.HandleFunc("POST /api/auth/password", app.postAuthPassword)
 
 	mux.HandleFunc("GET /api/", app.getDashboard)
 

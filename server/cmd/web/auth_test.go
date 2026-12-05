@@ -398,3 +398,197 @@ func TestAddUserCLI(t *testing.T) {
 		t.Fatal("expected password mismatch error")
 	}
 }
+
+func TestChangePasswordEndpoint(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	a, _, handler := newTestApp(t, func() time.Time { return now })
+
+	email := "alice@example.invalid"
+	oldPw := "red barn on maple road"
+	newPw := "green tractor by the creek"
+	if _, err := a.authService.CreateUser(email, "Alice", oldPw); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	login := func(ip, password string) (*http.Cookie, int) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"email": email, "password": password})
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/auth/login", bytes.NewReader(raw))
+		req.RemoteAddr = ip + ":40000"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return findCookie(rec.Result(), sessionCookieName), rec.Code
+	}
+
+	changePw := func(cookie *http.Cookie, ip, current, next string) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"current": current, "next": next})
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/auth/password", bytes.NewReader(raw))
+		req.Host = "localhost:8000"
+		req.Header.Set("Origin", "http://localhost:8000")
+		req.RemoteAddr = ip + ":41000"
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	checkMe := func(cookie *http.Cookie) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://localhost:8000/api/auth/me", nil)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Unauthenticated request -> 401.
+	if rec := changePw(nil, "198.51.100.1", oldPw, newPw); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated change password: got %d, want 401", rec.Code)
+	}
+
+	// Sign in on two separate browsers.
+	cookie1, status := login("198.51.100.1", oldPw)
+	if status != http.StatusOK || cookie1 == nil {
+		t.Fatalf("login browser 1: status=%d cookie=%v", status, cookie1)
+	}
+	cookie2, status := login("198.51.100.2", oldPw)
+	if status != http.StatusOK || cookie2 == nil {
+		t.Fatalf("login browser 2: status=%d cookie=%v", status, cookie2)
+	}
+
+	// Mismatched Origin -> 403 CSRF rejection.
+	badOriginRaw, _ := json.Marshal(map[string]string{"current": oldPw, "next": newPw})
+	csrfReq := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/auth/password", bytes.NewReader(badOriginRaw))
+	csrfReq.Host = "localhost:8000"
+	csrfReq.Header.Set("Origin", "https://evil.example")
+	csrfReq.AddCookie(cookie1)
+	csrfRec := httptest.NewRecorder()
+	handler.ServeHTTP(csrfRec, csrfReq)
+	if csrfRec.Code != http.StatusForbidden {
+		t.Fatalf("CSRF check on /api/auth/password: got %d, want 403", csrfRec.Code)
+	}
+
+	// Policy violation -> 400 with policy message.
+	policyRec := changePw(cookie1, "198.51.100.1", oldPw, "alice123456")
+	if policyRec.Code != http.StatusBadRequest {
+		t.Fatalf("policy violation: got %d (%s), want 400", policyRec.Code, policyRec.Body.String())
+	}
+	var policyErr authErrorResponse
+	if err := json.Unmarshal(policyRec.Body.Bytes(), &policyErr); err != nil || !strings.Contains(policyErr.Message, "name or email") {
+		t.Fatalf("expected policy message, got %+v (err=%v)", policyErr, err)
+	}
+
+	// Same as current -> 400.
+	sameRec := changePw(cookie1, "198.51.100.1", oldPw, oldPw)
+	if sameRec.Code != http.StatusBadRequest {
+		t.Fatalf("same-as-current: got %d (%s), want 400", sameRec.Code, sameRec.Body.String())
+	}
+
+	// Advance 15m so withAuth would also slide-refresh the old cookie; ensure only
+	// the newly rotated cookie is emitted on Set-Cookie.
+	now = now.Add(15 * time.Minute)
+
+	// Success -> 200 {ok:true}, rotates requesting browser cookie, invalidates both old cookies.
+	okRec := changePw(cookie1, "198.51.100.1", oldPw, newPw)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("change password success: got %d (%s), want 200", okRec.Code, okRec.Body.String())
+	}
+	var okBody map[string]bool
+	if err := json.Unmarshal(okRec.Body.Bytes(), &okBody); err != nil || !okBody["ok"] {
+		t.Fatalf("expected {ok:true}, got %s", okRec.Body.String())
+	}
+
+	// Ensure only one session Set-Cookie header is sent and its value is rotated.
+	var sessionCookies []*http.Cookie
+	for _, c := range okRec.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessionCookies = append(sessionCookies, c)
+		}
+	}
+	if len(sessionCookies) != 1 {
+		t.Fatalf("expected exactly 1 session Set-Cookie header, got %d", len(sessionCookies))
+	}
+	newCookie := sessionCookies[0]
+	if newCookie.Value == "" || newCookie.Value == cookie1.Value || newCookie.Value == cookie2.Value {
+		t.Fatalf("expected rotated session cookie distinct from old tokens")
+	}
+
+	// Other browser's old session is invalid -> 401.
+	if code := checkMe(cookie2); code != http.StatusUnauthorized {
+		t.Fatalf("second session after password change: got %d, want 401", code)
+	}
+	// Requesting browser's old cookie no longer works -> 401.
+	if code := checkMe(cookie1); code != http.StatusUnauthorized {
+		t.Fatalf("old requesting cookie after password change: got %d, want 401", code)
+	}
+	// New cookie works on /api/auth/me -> 200.
+	if code := checkMe(newCookie); code != http.StatusOK {
+		t.Fatalf("rotated cookie on /api/auth/me: got %d, want 200", code)
+	}
+
+	// Old password no longer logs in; new password logs in.
+	if _, code := login("198.51.100.3", oldPw); code != http.StatusUnauthorized {
+		t.Fatalf("login with old password: got %d, want 401", code)
+	}
+	if _, code := login("198.51.100.3", newPw); code != http.StatusOK {
+		t.Fatalf("login with new password: got %d, want 200", code)
+	}
+}
+
+func TestChangePasswordWrongCurrentAndLockoutHTTP(t *testing.T) {
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+	a, _, handler := newTestApp(t, func() time.Time { return now })
+
+	email := "lockpw@example.invalid"
+	pw := "red barn on maple road"
+	if _, err := a.authService.CreateUser(email, "LockPW", pw); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, token, _, err := a.authService.Login("198.51.100.1", email, pw)
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	cookie := &http.Cookie{Name: sessionCookieName, Value: token}
+
+	// 5 wrong current passwords -> 400 each and increment account failure counter.
+	for i := 0; i < 5; i++ {
+		raw, _ := json.Marshal(map[string]string{
+			"current": "wrong current password",
+			"next":    "silver cedar along quiet hill",
+		})
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/auth/password", bytes.NewReader(raw))
+		req.RemoteAddr = "198.51.100." + string(rune('2'+i)) + ":42000"
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("wrong current attempt %d: got %d (%s), want 400", i+1, rec.Code, rec.Body.String())
+		}
+		var errBody authErrorResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil || errBody.Message == "" {
+			t.Fatalf("wrong current attempt %d: expected error message, got %s", i+1, rec.Body.String())
+		}
+	}
+
+	// 6th attempt hits the 5-in-15m account lock -> 429 + Retry-After.
+	raw, _ := json.Marshal(map[string]string{
+		"current": pw,
+		"next":    "silver cedar along quiet hill",
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/auth/password", bytes.NewReader(raw))
+	req.RemoteAddr = "198.51.100.99:42000"
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked change password: got %d (%s), want 429", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 429 response")
+	}
+}

@@ -390,3 +390,117 @@ func TestDefaultFailureDelayEnforced(t *testing.T) {
 		t.Fatalf("expected failure delay >= 500ms, got %v", elapsed)
 	}
 }
+
+func TestChangePasswordServiceRulesAndSessionRotation(t *testing.T) {
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	email := "alice@example.invalid"
+	oldPw := "red barn on maple road"
+	newPw := "green tractor by the creek"
+
+	user, err := svc.CreateUser(email, "Alice", oldPw)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	_, tok1, _, err := svc.Login("198.51.100.1", email, oldPw)
+	if err != nil {
+		t.Fatalf("Login session 1: %v", err)
+	}
+	_, tok2, _, err := svc.Login("198.51.100.2", email, oldPw)
+	if err != nil {
+		t.Fatalf("Login session 2: %v", err)
+	}
+
+	// Same as current password -> ErrPasswordUnchanged.
+	if _, _, err := svc.ChangePassword("198.51.100.1", user.ID, tok1, oldPw, oldPw); !errors.Is(err, services.ErrPasswordUnchanged) {
+		t.Fatalf("expected ErrPasswordUnchanged, got %v", err)
+	}
+
+	// Policy violations (too short, derived from email/name) -> PasswordPolicyError.
+	for _, badNext := range []string{"short", "alice123456", "password123"} {
+		_, _, err := svc.ChangePassword("198.51.100.1", user.ID, tok1, oldPw, badNext)
+		var policyErr *services.PasswordPolicyError
+		if !errors.As(err, &policyErr) {
+			t.Fatalf("expected PasswordPolicyError for %q, got %v", badNext, err)
+		}
+	}
+
+	// Success rotates session, revokes other sessions, and updates password hash.
+	rotatedToken, maxAge, err := svc.ChangePassword("198.51.100.1", user.ID, tok1, oldPw, newPw)
+	if err != nil {
+		t.Fatalf("ChangePassword success: %v", err)
+	}
+	if rotatedToken == "" || rotatedToken == tok1 || rotatedToken == tok2 {
+		t.Fatal("expected a fresh rotated session token")
+	}
+	if maxAge != services.SessionIdleDuration {
+		t.Fatalf("expected maxAge %v, got %v", services.SessionIdleDuration, maxAge)
+	}
+
+	if _, _, _, err := svc.ValidateSession(tok1); !errors.Is(err, services.ErrUnauthorized) {
+		t.Fatalf("expected old requesting session to be invalid, got %v", err)
+	}
+	if _, _, _, err := svc.ValidateSession(tok2); !errors.Is(err, services.ErrUnauthorized) {
+		t.Fatalf("expected second session to be invalid, got %v", err)
+	}
+	if got, _, _, err := svc.ValidateSession(rotatedToken); err != nil || got.ID != user.ID {
+		t.Fatalf("expected rotated session to be valid, user=%v err=%v", got, err)
+	}
+
+	// Old password no longer works; new password works.
+	if _, _, _, err := svc.Login("198.51.100.3", email, oldPw); !errors.Is(err, services.ErrInvalidCredentials) {
+		t.Fatalf("expected old password login to fail, got %v", err)
+	}
+	if _, _, _, err := svc.Login("198.51.100.3", email, newPw); err != nil {
+		t.Fatalf("expected new password login to succeed, got %v", err)
+	}
+}
+
+func TestChangePasswordWrongCurrentFailureDelayAndLockout(t *testing.T) {
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	svc, _ := newTestAuthService(t, func() time.Time { return now })
+
+	delayCalls := 0
+	svc.FailureDelay = func() { delayCalls++ }
+
+	email := "bob@example.invalid"
+	pw := "blue river under autumn sky"
+	user, err := svc.CreateUser(email, "Bob", pw)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, tok, _, err := svc.Login("198.51.100.10", email, pw)
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+
+	// 5 wrong current password attempts increment the account failure counter and apply delay.
+	for i := 0; i < 5; i++ {
+		ip := fmt.Sprintf("198.51.100.%d", 20+i)
+		_, _, err := svc.ChangePassword(ip, user.ID, tok, "wrong current password", "silver cedar along quiet hill")
+		if !errors.Is(err, services.ErrWrongCurrentPassword) {
+			t.Fatalf("attempt %d: expected ErrWrongCurrentPassword, got %v", i+1, err)
+		}
+	}
+	if delayCalls != 5 {
+		t.Fatalf("expected 5 failureDelay calls, got %d", delayCalls)
+	}
+
+	// 6th attempt is locked with locked_account (even with the right current password).
+	_, _, err = svc.ChangePassword("198.51.100.99", user.ID, tok, pw, "silver cedar along quiet hill")
+	var lockErr *services.LockError
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_account" {
+		t.Fatalf("expected locked_account LockError, got %v", err)
+	}
+	if delayCalls != 6 {
+		t.Fatalf("expected failureDelay on locked attempt too, got %d", delayCalls)
+	}
+
+	// Login is also locked for the same account.
+	_, _, _, err = svc.Login("198.51.100.100", email, pw)
+	if !errors.As(err, &lockErr) || lockErr.Reason != "locked_account" {
+		t.Fatalf("expected Login to share locked_account lockout, got %v", err)
+	}
+}

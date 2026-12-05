@@ -105,3 +105,89 @@ func (app *app) getAuthMe(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, authUserResponse{User: user})
 }
+
+func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r.Context())
+	cookie, err := r.Cookie(sessionCookieName)
+	if user == nil || err != nil || cookie.Value == "" {
+		writeJSON(w, http.StatusUnauthorized, authErrorResponse{
+			Error:   "unauthorized",
+			Message: "Please sign in.",
+		})
+		return
+	}
+
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+
+	var body struct {
+		Current string `json:"current"`
+		Next    string `json:"next"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, authErrorResponse{
+			Error:   "bad_request",
+			Message: "Enter your current and new password.",
+		})
+		return
+	}
+
+	newToken, maxAge, err := app.authService.ChangePassword(
+		clientIP(r),
+		user.ID,
+		cookie.Value,
+		body.Current,
+		body.Next,
+	)
+	if err != nil {
+		var rlErr *services.RateLimitError
+		if errors.As(err, &rlErr) {
+			w.Header().Set("Retry-After", strconv.Itoa(rlErr.RetryAfterSeconds))
+			writeJSON(w, http.StatusTooManyRequests, authErrorResponse{
+				Error:   "rate_limited",
+				Message: rlErr.Message,
+			})
+			return
+		}
+		var lockErr *services.LockError
+		if errors.As(err, &lockErr) {
+			w.Header().Set("Retry-After", strconv.Itoa(lockErr.RetryAfterSeconds))
+			writeJSON(w, http.StatusTooManyRequests, authErrorResponse{
+				Error:   "rate_limited",
+				Message: lockErr.Message,
+			})
+			return
+		}
+		if errors.Is(err, services.ErrUnauthorized) {
+			writeJSON(w, http.StatusUnauthorized, authErrorResponse{
+				Error:   "unauthorized",
+				Message: "Please sign in.",
+			})
+			return
+		}
+		if errors.Is(err, services.ErrWrongCurrentPassword) {
+			writeJSON(w, http.StatusBadRequest, authErrorResponse{
+				Error:   "bad_credentials",
+				Message: err.Error(),
+			})
+			return
+		}
+		var policyErr *services.PasswordPolicyError
+		if errors.Is(err, services.ErrPasswordUnchanged) || errors.As(err, &policyErr) {
+			writeJSON(w, http.StatusBadRequest, authErrorResponse{
+				Error:   "bad_request",
+				Message: err.Error(),
+			})
+			return
+		}
+		log.Println("change password:", err)
+		writeJSON(w, http.StatusInternalServerError, authErrorResponse{
+			Error:   "internal_error",
+			Message: "Internal server error.",
+		})
+		return
+	}
+
+	setSessionCookie(w, r, newToken, maxAge)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

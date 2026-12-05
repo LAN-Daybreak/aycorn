@@ -148,7 +148,22 @@ func isHTTPS(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
+func removeSessionSetCookieHeaders(w http.ResponseWriter) {
+	existing := w.Header().Values("Set-Cookie")
+	if len(existing) == 0 {
+		return
+	}
+	prefix := sessionCookieName + "="
+	w.Header().Del("Set-Cookie")
+	for _, v := range existing {
+		if !strings.HasPrefix(v, prefix) {
+			w.Header().Add("Set-Cookie", v)
+		}
+	}
+}
+
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
+	removeSessionSetCookieHeaders(w)
 	secs := int(maxAge / time.Second)
 	if secs < 0 {
 		secs = 0
@@ -165,6 +180,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxA
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	removeSessionSetCookieHeaders(w)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",

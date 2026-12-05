@@ -90,6 +90,69 @@ func (r *AuthRepo) DeleteExpiredSessions(nowMs int64) error {
 	return err
 }
 
+// ChangePasswordAndRotateSession atomically confirms the requesting session is
+// still active and the user's password hash has not changed concurrently, then
+// updates the password hash, revokes all of the user's sessions, and inserts
+// the replacement session. Returns updated=false if the session or password
+// hash became stale before commit.
+func (r *AuthRepo) ChangePasswordAndRotateSession(
+	userID int,
+	expectedPasswordHash string,
+	newPasswordHash string,
+	currentSessionHash string,
+	nowMs int64,
+	newSession models.Session,
+) (bool, error) {
+	tx, err := r.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	err = tx.QueryRow(
+		"SELECT 1 FROM session WHERE token_hash = ? AND user_id = ? AND expires_at > ?;",
+		currentSessionHash, userID, nowMs,
+	).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	res, err := tx.Exec(
+		"UPDATE user SET password_hash = ? WHERE id = ? AND password_hash = ?;",
+		newPasswordHash, userID, expectedPasswordHash,
+	)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if affected != 1 {
+		return false, nil
+	}
+
+	if _, err := tx.Exec("DELETE FROM session WHERE user_id = ?;", userID); err != nil {
+		return false, err
+	}
+
+	if _, err := tx.Exec(
+		"INSERT INTO session (token_hash, user_id, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?);",
+		newSession.TokenHash, newSession.UserID, newSession.CreatedAt, newSession.LastSeenAt, newSession.ExpiresAt,
+	); err != nil {
+		return false, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (r *AuthRepo) InsertLoginAttempt(a models.LoginAttempt) error {
 	successInt := 0
 	if a.Success {

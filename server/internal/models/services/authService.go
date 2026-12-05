@@ -45,12 +45,22 @@ var (
 )
 
 var (
-	ErrDuplicateEmail     = errors.New("an account with this email already exists")
-	ErrInvalidCredentials = errors.New("Wrong email or password.")
-	ErrInvalidInput       = errors.New("Enter your email and password.")
-	ErrPasswordTooLong    = errors.New("Wrong email or password.")
-	ErrUnauthorized       = errors.New("Please sign in.")
+	ErrDuplicateEmail       = errors.New("an account with this email already exists")
+	ErrInvalidCredentials   = errors.New("Wrong email or password.")
+	ErrInvalidInput         = errors.New("Enter your email and password.")
+	ErrPasswordTooLong      = errors.New("Wrong email or password.")
+	ErrUnauthorized         = errors.New("Please sign in.")
+	ErrWrongCurrentPassword = errors.New("Current password is incorrect.")
+	ErrPasswordUnchanged    = errors.New("New password must be different from your current password.")
 )
+
+// PasswordPolicyError signals that a proposed password violated the password
+// policy. Handlers map this to HTTP 400 with Message.
+type PasswordPolicyError struct {
+	Message string
+}
+
+func (e *PasswordPolicyError) Error() string { return e.Message }
 
 // LockError signals that a login attempt was rejected due to an IP or account
 // lockout. Handlers map this to HTTP 429 with a Retry-After header.
@@ -543,4 +553,162 @@ func (s *AuthService) Logout(rawToken string) error {
 		return nil
 	}
 	return s.AuthRepo.DeleteSession(HashToken(rawToken))
+}
+
+// ChangePassword verifies currentPassword against the user's stored hash
+// (enforcing the same rate limits, lockouts, and failure delays as Login),
+// validates nextPassword against the password policy and ensures it differs
+// from currentPassword, then atomically updates the hash, revokes all sessions
+// for the user, and issues a fresh session token for the requesting browser.
+func (s *AuthService) ChangePassword(
+	ip string,
+	userID int,
+	currentSessionToken string,
+	currentPassword string,
+	nextPassword string,
+) (string, time.Duration, error) {
+	if !s.AllowRequest(ip) {
+		return "", 0, &RateLimitError{
+			RetryAfterSeconds: 60,
+			Message:           "Too many attempts. Please try again in a minute.",
+		}
+	}
+
+	if currentSessionToken == "" {
+		return "", 0, ErrUnauthorized
+	}
+
+	user, err := s.AuthRepo.FindUserByID(userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, ErrUnauthorized
+	}
+	if err != nil {
+		return "", 0, err
+	}
+
+	account := NormalizeEmail(user.Email)
+	uid := user.ID
+
+	lock, err := s.CheckLock(ip, account)
+	if err != nil {
+		return "", 0, err
+	}
+	if lock != nil {
+		if err := s.recordAttempt(models.LoginAttempt{
+			IP:      ip,
+			Account: account,
+			UserID:  &uid,
+			Success: false,
+			Reason:  lock.Reason,
+		}); err != nil {
+			return "", 0, err
+		}
+		s.failureDelay()
+		return "", 0, lock
+	}
+
+	if currentPassword == "" {
+		return "", 0, ErrWrongCurrentPassword
+	}
+	if len(currentPassword) > MaxPasswordLength {
+		if err := s.recordAttempt(models.LoginAttempt{
+			IP:      ip,
+			Account: account,
+			UserID:  &uid,
+			Success: false,
+			Reason:  "bad_credentials",
+		}); err != nil {
+			return "", 0, err
+		}
+		s.failureDelay()
+		return "", 0, ErrWrongCurrentPassword
+	}
+
+	ok, acquired := s.withPasswordSlot(func() bool {
+		return VerifyPassword(currentPassword, user.PasswordHash)
+	})
+	if !acquired {
+		return "", 0, &RateLimitError{
+			RetryAfterSeconds: 5,
+			Message:           "Server is busy. Please try again in a moment.",
+		}
+	}
+	if !ok {
+		if err := s.recordAttempt(models.LoginAttempt{
+			IP:      ip,
+			Account: account,
+			UserID:  &uid,
+			Success: false,
+			Reason:  "bad_credentials",
+		}); err != nil {
+			return "", 0, err
+		}
+		s.failureDelay()
+		return "", 0, ErrWrongCurrentPassword
+	}
+
+	if nextPassword == currentPassword {
+		return "", 0, ErrPasswordUnchanged
+	}
+
+	if err := ValidatePassword(nextPassword, user.Email, user.Name); err != nil {
+		return "", 0, &PasswordPolicyError{Message: err.Error()}
+	}
+
+	var newHash string
+	var hashErr error
+	_, acquired = s.withPasswordSlot(func() bool {
+		newHash, hashErr = HashPassword(nextPassword)
+		return hashErr == nil
+	})
+	if !acquired {
+		return "", 0, &RateLimitError{
+			RetryAfterSeconds: 5,
+			Message:           "Server is busy. Please try again in a moment.",
+		}
+	}
+	if hashErr != nil {
+		return "", 0, hashErr
+	}
+
+	newToken, err := generateSessionToken()
+	if err != nil {
+		return "", 0, err
+	}
+	nowMs := s.now().UnixMilli()
+	expiresAt := nowMs + SessionIdleDuration.Milliseconds()
+	updated, err := s.AuthRepo.ChangePasswordAndRotateSession(
+		user.ID,
+		user.PasswordHash,
+		newHash,
+		HashToken(currentSessionToken),
+		nowMs,
+		models.Session{
+			TokenHash:  HashToken(newToken),
+			UserID:     user.ID,
+			CreatedAt:  nowMs,
+			LastSeenAt: nowMs,
+			ExpiresAt:  expiresAt,
+		},
+	)
+	if err != nil {
+		return "", 0, err
+	}
+	if !updated {
+		return "", 0, ErrUnauthorized
+	}
+
+	// Best-effort: password and rotated session are already committed, so clear
+	// prior failure counters and expired sessions without risking dropping the
+	// new session cookie on the response.
+	_ = s.recordAttempt(models.LoginAttempt{
+		IP:      ip,
+		Account: account,
+		UserID:  &uid,
+		Success: true,
+		Reason:  "password_changed",
+	})
+	_ = s.AuthRepo.DeleteExpiredSessions(nowMs)
+
+	return newToken, SessionIdleDuration, nil
 }
