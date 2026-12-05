@@ -200,6 +200,10 @@ func TestLoginMeProtectedRouteAndLogoutFlow(t *testing.T) {
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" || cookie.Secure {
 		t.Fatalf("unexpected HTTP cookie attributes: %+v", cookie)
 	}
+	wantMaxAge := int(services.SessionAbsoluteDuration / time.Second)
+	if cookie.MaxAge != wantMaxAge {
+		t.Fatalf("expected login cookie MaxAge=%d (90d), got %d", wantMaxAge, cookie.MaxAge)
+	}
 
 	// Valid login over HTTPS sets Secure=true.
 	httpsReq := httptest.NewRequest(http.MethodPost, "https://aycorn.example/api/auth/login", bytes.NewReader(raw))
@@ -221,13 +225,25 @@ func TestLoginMeProtectedRouteAndLogoutFlow(t *testing.T) {
 		t.Fatalf("GET /api/auth/me: got %d (%s), want 200", meRec.Code, meRec.Body.String())
 	}
 
-	// Protected API route succeeds with session cookie.
+	// After advancing past SessionTouchInterval, an ordinary request slides
+	// expiry in SQLite without reissuing a Set-Cookie header.
+	now = now.Add(15 * time.Minute)
 	projReq := httptest.NewRequest(http.MethodGet, "http://localhost:8000/api/project", nil)
 	projReq.AddCookie(cookie)
 	projRec := httptest.NewRecorder()
 	handler.ServeHTTP(projRec, projReq)
 	if projRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/project authenticated: got %d (%s), want 200", projRec.Code, projRec.Body.String())
+	}
+	if findCookie(projRec.Result(), sessionCookieName) != nil {
+		t.Fatal("ordinary authenticated request must not reissue session cookie on sliding refresh")
+	}
+	var lastSeenMs, expiresMs int64
+	if err := db.QueryRow("SELECT last_seen_at, expires_at FROM session WHERE token_hash = ?", services.HashToken(cookie.Value)).Scan(&lastSeenMs, &expiresMs); err != nil {
+		t.Fatalf("query touched session: %v", err)
+	}
+	if lastSeenMs != now.UnixMilli() || expiresMs != now.UnixMilli()+services.SessionIdleDuration.Milliseconds() {
+		t.Fatalf("expected DB session touch to slide last_seen_at/expires_at, got last_seen=%d expires=%d", lastSeenMs, expiresMs)
 	}
 
 	// POST /api/auth/logout deletes session and clears cookie.
@@ -489,8 +505,8 @@ func TestChangePasswordEndpoint(t *testing.T) {
 		t.Fatalf("same-as-current: got %d (%s), want 400", sameRec.Code, sameRec.Body.String())
 	}
 
-	// Advance 15m so withAuth would also slide-refresh the old cookie; ensure only
-	// the newly rotated cookie is emitted on Set-Cookie.
+	// Advance 15m past SessionTouchInterval; withAuth slides expiry in SQLite only,
+	// so only the newly rotated cookie is emitted on Set-Cookie.
 	now = now.Add(15 * time.Minute)
 
 	// Success -> 200 {ok:true}, rotates requesting browser cookie, invalidates both old cookies.
@@ -503,7 +519,8 @@ func TestChangePasswordEndpoint(t *testing.T) {
 		t.Fatalf("expected {ok:true}, got %s", okRec.Body.String())
 	}
 
-	// Ensure only one session Set-Cookie header is sent and its value is rotated.
+	// Ensure only one session Set-Cookie header is sent, its value is rotated,
+	// and its Max-Age matches the 90-day absolute limit.
 	var sessionCookies []*http.Cookie
 	for _, c := range okRec.Result().Cookies() {
 		if c.Name == sessionCookieName {
@@ -516,6 +533,10 @@ func TestChangePasswordEndpoint(t *testing.T) {
 	newCookie := sessionCookies[0]
 	if newCookie.Value == "" || newCookie.Value == cookie1.Value || newCookie.Value == cookie2.Value {
 		t.Fatalf("expected rotated session cookie distinct from old tokens")
+	}
+	wantMaxAge := int(services.SessionAbsoluteDuration / time.Second)
+	if newCookie.MaxAge != wantMaxAge {
+		t.Fatalf("expected rotated cookie MaxAge=%d (90d), got %d", wantMaxAge, newCookie.MaxAge)
 	}
 
 	// Other browser's old session is invalid -> 401.

@@ -115,7 +115,7 @@ func (app *app) withAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		user, refreshed, remaining, err := app.authService.ValidateSession(cookie.Value)
+		user, err := app.authService.ValidateSession(cookie.Value)
 		if err != nil {
 			if errors.Is(err, services.ErrUnauthorized) {
 				writeJSON(w, http.StatusUnauthorized, authErrorResponse{
@@ -132,10 +132,6 @@ func (app *app) withAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		if refreshed {
-			setSessionCookie(w, r, cookie.Value, remaining)
-		}
-
 		ctx := context.WithValue(r.Context(), authContextKey{}, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -148,22 +144,7 @@ func isHTTPS(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
-func removeSessionSetCookieHeaders(w http.ResponseWriter) {
-	existing := w.Header().Values("Set-Cookie")
-	if len(existing) == 0 {
-		return
-	}
-	prefix := sessionCookieName + "="
-	w.Header().Del("Set-Cookie")
-	for _, v := range existing {
-		if !strings.HasPrefix(v, prefix) {
-			w.Header().Add("Set-Cookie", v)
-		}
-	}
-}
-
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
-	removeSessionSetCookieHeaders(w)
 	secs := int(maxAge / time.Second)
 	if secs < 0 {
 		secs = 0
@@ -180,7 +161,6 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxA
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	removeSessionSetCookieHeaders(w)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",

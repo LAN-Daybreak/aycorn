@@ -514,41 +514,41 @@ func (s *AuthService) Login(ip, rawEmail, password string) (*models.User, string
 	})
 	_ = s.AuthRepo.DeleteExpiredSessions(nowMs)
 
-	return user, token, SessionIdleDuration, nil
+	return user, token, SessionAbsoluteDuration, nil
 }
 
 // ValidateSession verifies a raw session cookie token against the DB and
 // enforces both the 30-day idle and 90-day absolute expiry independently of
 // expires_at. When last_seen_at is older than SessionTouchInterval, it slides
-// expires_at forward (clamped to the absolute expiry) and returns refreshed=true
-// along with the remaining max-age for re-issuing the cookie.
-func (s *AuthService) ValidateSession(rawToken string) (user *models.User, refreshed bool, remaining time.Duration, err error) {
+// last_seen_at and expires_at forward in SQLite (clamped to the absolute expiry)
+// without reissuing the session cookie.
+func (s *AuthService) ValidateSession(rawToken string) (*models.User, error) {
 	if rawToken == "" {
-		return nil, false, 0, ErrUnauthorized
+		return nil, ErrUnauthorized
 	}
 	hash := HashToken(rawToken)
 	nowMs := s.now().UnixMilli()
 
 	sess, err := s.AuthRepo.FindSessionByHash(hash, nowMs)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, 0, ErrUnauthorized
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
-		return nil, false, 0, err
+		return nil, err
 	}
 
-	user, err = s.AuthRepo.FindUserByID(sess.UserID)
+	user, err := s.AuthRepo.FindUserByID(sess.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, 0, ErrUnauthorized
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
-		return nil, false, 0, err
+		return nil, err
 	}
 
 	absoluteExpiry := sess.CreatedAt + SessionAbsoluteDuration.Milliseconds()
 	idleExpiry := sess.LastSeenAt + SessionIdleDuration.Milliseconds()
 	if sess.CreatedAt <= 0 || sess.LastSeenAt <= 0 || absoluteExpiry <= nowMs || idleExpiry <= nowMs {
-		return nil, false, 0, ErrUnauthorized
+		return nil, ErrUnauthorized
 	}
 
 	if nowMs-sess.LastSeenAt > SessionTouchInterval.Milliseconds() {
@@ -557,12 +557,11 @@ func (s *AuthService) ValidateSession(rawToken string) (user *models.User, refre
 			newExpiry = absoluteExpiry
 		}
 		if err := s.AuthRepo.TouchSession(hash, nowMs, newExpiry); err != nil {
-			return nil, false, 0, err
+			return nil, err
 		}
-		return user, true, time.Duration(newExpiry-nowMs) * time.Millisecond, nil
 	}
 
-	return user, false, 0, nil
+	return user, nil
 }
 
 // Logout deletes the session associated with rawToken if present.
@@ -728,5 +727,5 @@ func (s *AuthService) ChangePassword(
 	})
 	_ = s.AuthRepo.DeleteExpiredSessions(nowMs)
 
-	return newToken, SessionIdleDuration, nil
+	return newToken, SessionAbsoluteDuration, nil
 }

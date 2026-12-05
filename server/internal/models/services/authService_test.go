@@ -152,13 +152,14 @@ func TestSessionTokenHashingAndExpiry(t *testing.T) {
 	if user.Email != "member@example.invalid" {
 		t.Fatalf("unexpected user email %q", user.Email)
 	}
-	if maxAge != services.SessionIdleDuration {
-		t.Fatalf("expected initial maxAge %v, got %v", services.SessionIdleDuration, maxAge)
+	if maxAge != services.SessionAbsoluteDuration {
+		t.Fatalf("expected initial maxAge %v, got %v", services.SessionAbsoluteDuration, maxAge)
 	}
 
 	// Raw token must never appear in the session table; only its SHA-256 hash.
 	var storedHash string
-	if err := db.QueryRow("SELECT token_hash FROM session WHERE user_id = ?", user.ID).Scan(&storedHash); err != nil {
+	var initialLastSeen, initialExpires int64
+	if err := db.QueryRow("SELECT token_hash, last_seen_at, expires_at FROM session WHERE user_id = ?", user.ID).Scan(&storedHash, &initialLastSeen, &initialExpires); err != nil {
 		t.Fatalf("query session: %v", err)
 	}
 	if storedHash == token {
@@ -169,19 +170,30 @@ func TestSessionTokenHashingAndExpiry(t *testing.T) {
 	}
 
 	// Valid immediately, no touch within 10 minutes.
-	gotUser, refreshed, _, err := svc.ValidateSession(token)
-	if err != nil || gotUser.ID != user.ID || refreshed {
-		t.Fatalf("immediate validate: user=%v refreshed=%v err=%v", gotUser, refreshed, err)
+	gotUser, err := svc.ValidateSession(token)
+	if err != nil || gotUser.ID != user.ID {
+		t.Fatalf("immediate validate: user=%v err=%v", gotUser, err)
+	}
+	var lastSeenAfterImmediate, expiresAfterImmediate int64
+	if err := db.QueryRow("SELECT last_seen_at, expires_at FROM session WHERE token_hash = ?", storedHash).Scan(&lastSeenAfterImmediate, &expiresAfterImmediate); err != nil {
+		t.Fatalf("query session after immediate validate: %v", err)
+	}
+	if lastSeenAfterImmediate != initialLastSeen || expiresAfterImmediate != initialExpires {
+		t.Fatalf("expected no touch within 10m, got last_seen=%d expires=%d", lastSeenAfterImmediate, expiresAfterImmediate)
 	}
 
-	// Touch after 15 minutes slides expires_at forward.
+	// Touch after 15 minutes slides last_seen_at and expires_at forward in SQLite.
 	now = now.Add(15 * time.Minute)
-	_, refreshed, remaining, err := svc.ValidateSession(token)
-	if err != nil || !refreshed {
-		t.Fatalf("expected touch after 15m: refreshed=%v err=%v", refreshed, err)
+	if _, err := svc.ValidateSession(token); err != nil {
+		t.Fatalf("expected validate after 15m to succeed, got %v", err)
 	}
-	if remaining != services.SessionIdleDuration {
-		t.Fatalf("expected remaining %v, got %v", services.SessionIdleDuration, remaining)
+	var lastSeenAfterTouch, expiresAfterTouch int64
+	if err := db.QueryRow("SELECT last_seen_at, expires_at FROM session WHERE token_hash = ?", storedHash).Scan(&lastSeenAfterTouch, &expiresAfterTouch); err != nil {
+		t.Fatalf("query session after touch: %v", err)
+	}
+	wantExpires := now.UnixMilli() + services.SessionIdleDuration.Milliseconds()
+	if lastSeenAfterTouch != now.UnixMilli() || expiresAfterTouch != wantExpires {
+		t.Fatalf("expected touch to slide last_seen=%d expires=%d, got last_seen=%d expires=%d", now.UnixMilli(), wantExpires, lastSeenAfterTouch, expiresAfterTouch)
 	}
 
 	// Idle expiry (31 days) enforced even if expires_at is tampered into the future.
@@ -190,7 +202,7 @@ func TestSessionTokenHashingAndExpiry(t *testing.T) {
 	if _, err := db.Exec("UPDATE session SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?", staleLastSeen, futureMs, storedHash); err != nil {
 		t.Fatalf("update session: %v", err)
 	}
-	if _, _, _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
+	if _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized for idle session, got %v", err)
 	}
 
@@ -199,7 +211,7 @@ func TestSessionTokenHashingAndExpiry(t *testing.T) {
 	if _, err := db.Exec("UPDATE session SET created_at = ?, last_seen_at = ?, expires_at = ? WHERE token_hash = ?", oldCreated, now.UnixMilli(), futureMs, storedHash); err != nil {
 		t.Fatalf("update session: %v", err)
 	}
-	if _, _, _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
+	if _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized for session past absolute limit, got %v", err)
 	}
 
@@ -210,7 +222,7 @@ func TestSessionTokenHashingAndExpiry(t *testing.T) {
 	if err := svc.Logout(token); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
-	if _, _, _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
+	if _, err := svc.ValidateSession(token); !errors.Is(err, services.ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized after logout, got %v", err)
 	}
 }
@@ -604,17 +616,17 @@ func TestChangePasswordServiceRulesAndSessionRotation(t *testing.T) {
 	if rotatedToken == "" || rotatedToken == tok1 || rotatedToken == tok2 {
 		t.Fatal("expected a fresh rotated session token")
 	}
-	if maxAge != services.SessionIdleDuration {
-		t.Fatalf("expected maxAge %v, got %v", services.SessionIdleDuration, maxAge)
+	if maxAge != services.SessionAbsoluteDuration {
+		t.Fatalf("expected maxAge %v, got %v", services.SessionAbsoluteDuration, maxAge)
 	}
 
-	if _, _, _, err := svc.ValidateSession(tok1); !errors.Is(err, services.ErrUnauthorized) {
+	if _, err := svc.ValidateSession(tok1); !errors.Is(err, services.ErrUnauthorized) {
 		t.Fatalf("expected old requesting session to be invalid, got %v", err)
 	}
-	if _, _, _, err := svc.ValidateSession(tok2); !errors.Is(err, services.ErrUnauthorized) {
+	if _, err := svc.ValidateSession(tok2); !errors.Is(err, services.ErrUnauthorized) {
 		t.Fatalf("expected second session to be invalid, got %v", err)
 	}
-	if got, _, _, err := svc.ValidateSession(rotatedToken); err != nil || got.ID != user.ID {
+	if got, err := svc.ValidateSession(rotatedToken); err != nil || got.ID != user.ID {
 		t.Fatalf("expected rotated session to be valid, user=%v err=%v", got, err)
 	}
 
