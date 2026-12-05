@@ -52,12 +52,26 @@ func (r *AuthRepo) CountUsers() (int, error) {
 	return count, err
 }
 
-func (r *AuthRepo) CreateSession(s models.Session) error {
-	_, err := r.DB.Exec(
-		"INSERT INTO session (token_hash, user_id, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?);",
-		s.TokenHash, s.UserID, s.CreatedAt, s.LastSeenAt, s.ExpiresAt,
+// CreateSessionIfPasswordHashMatches inserts a session only if the user still
+// exists with expectedPasswordHash, preventing a concurrent password change
+// from leaving behind a session created from a stale password check.
+func (r *AuthRepo) CreateSessionIfPasswordHashMatches(s models.Session, expectedPasswordHash string) (bool, error) {
+	res, err := r.DB.Exec(`
+		INSERT INTO session (token_hash, user_id, created_at, last_seen_at, expires_at)
+		SELECT ?, id, ?, ?, ?
+		FROM user
+		WHERE id = ? AND password_hash = ?;`,
+		s.TokenHash, s.CreatedAt, s.LastSeenAt, s.ExpiresAt,
+		s.UserID, expectedPasswordHash,
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
 }
 
 func (r *AuthRepo) FindSessionByHash(tokenHash string, nowMs int64) (*models.Session, error) {

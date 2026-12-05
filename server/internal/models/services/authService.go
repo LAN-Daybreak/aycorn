@@ -467,33 +467,45 @@ func (s *AuthService) Login(ip, rawEmail, password string) (*models.User, string
 		return nil, "", 0, ErrInvalidCredentials
 	}
 
-	// Recording a successful login clears the account's failure counters
-	// (RecentAccountFailuresSinceSuccess ignores failures prior to the latest success).
-	if err := s.recordAttempt(models.LoginAttempt{
-		IP:      ip,
-		Account: account,
-		UserID:  userID,
-		Success: true,
-		Reason:  "ok",
-	}); err != nil {
-		return nil, "", 0, err
-	}
-
 	token, err := generateSessionToken()
 	if err != nil {
 		return nil, "", 0, err
 	}
 	nowMs := s.now().UnixMilli()
 	expiresAt := nowMs + SessionIdleDuration.Milliseconds()
-	if err := s.AuthRepo.CreateSession(models.Session{
+	created, err := s.AuthRepo.CreateSessionIfPasswordHashMatches(models.Session{
 		TokenHash:  HashToken(token),
 		UserID:     user.ID,
 		CreatedAt:  nowMs,
 		LastSeenAt: nowMs,
 		ExpiresAt:  expiresAt,
-	}); err != nil {
+	}, user.PasswordHash)
+	if err != nil {
 		return nil, "", 0, err
 	}
+	if !created {
+		if err := s.recordAttempt(models.LoginAttempt{
+			IP:      ip,
+			Account: account,
+			UserID:  userID,
+			Success: false,
+			Reason:  "bad_credentials",
+		}); err != nil {
+			return nil, "", 0, err
+		}
+		s.failureDelay()
+		return nil, "", 0, ErrInvalidCredentials
+	}
+
+	// Best-effort: the session is already committed, so clear prior account
+	// failure counters and prune expired sessions without dropping the response.
+	_ = s.recordAttempt(models.LoginAttempt{
+		IP:      ip,
+		Account: account,
+		UserID:  userID,
+		Success: true,
+		Reason:  "ok",
+	})
 	_ = s.AuthRepo.DeleteExpiredSessions(nowMs)
 
 	return user, token, SessionIdleDuration, nil
