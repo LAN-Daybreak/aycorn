@@ -753,3 +753,35 @@ func TestChangePasswordEmptyCurrentCountsTowardLockout(t *testing.T) {
 		t.Fatalf("expected failureDelay on locked attempt, got %d", delayCalls)
 	}
 }
+
+// When the IP and account are both locked, Retry-After must report the lock
+// that ends later; otherwise a client retrying at the promised time is still
+// refused.
+func TestCheckLockReportsLongerOfIPAndAccountLocks(t *testing.T) {
+	now := time.Date(2026, 3, 11, 12, 0, 0, 0, time.UTC)
+	svc, db := newTestAuthService(t, func() time.Time { return now })
+
+	const ip, account = "198.51.100.7", "both-locked@example.invalid"
+	// 20 failures from one IP within the last 10 minutes trip the IP rule
+	// (10/15m → 15m) and the long account rule (20/24h → 24h).
+	for i := 0; i < 20; i++ {
+		at := now.Add(-10*time.Minute + time.Duration(i)*30*time.Second).UnixMilli()
+		if _, err := db.Exec(
+			`INSERT INTO login_attempt (at, ip, account, success, reason) VALUES (?, ?, ?, 0, 'bad_credentials')`,
+			at, ip, account,
+		); err != nil {
+			t.Fatalf("insert attempt: %v", err)
+		}
+	}
+
+	lock, err := svc.CheckLock(ip, account)
+	if err != nil || lock == nil {
+		t.Fatalf("CheckLock: lock=%+v err=%v, want a lock", lock, err)
+	}
+	if lock.Reason != "locked_account" {
+		t.Fatalf("reason = %q, want locked_account (the 24h lock outlasts the 15m IP block)", lock.Reason)
+	}
+	if lock.RetryAfterSeconds < int((23 * time.Hour).Seconds()) {
+		t.Fatalf("RetryAfterSeconds = %d, want ~24h", lock.RetryAfterSeconds)
+	}
+}

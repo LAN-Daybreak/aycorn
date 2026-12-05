@@ -339,14 +339,7 @@ func (s *AuthService) CheckLock(ip, account string) (*LockError, error) {
 	if err != nil {
 		return nil, err
 	}
-	if until := lockedUntilFromTimes(ipTimes, ipLockRule, nowMs); until > 0 {
-		return &LockError{
-			Reason:            "locked_ip",
-			UntilMs:           until,
-			RetryAfterSeconds: retryAfterSeconds(until, nowMs),
-			Message:           formatLockMessage(until, nowMs),
-		}, nil
-	}
+	ipUntil := lockedUntilFromTimes(ipTimes, ipLockRule, nowMs)
 
 	acctLookbackMs := max(
 		(accountShortLockRule.window + accountShortLockRule.lock).Milliseconds(),
@@ -361,16 +354,21 @@ func (s *AuthService) CheckLock(ip, account string) (*LockError, error) {
 	if longUntil := lockedUntilFromTimes(acctTimes, accountLongLockRule, nowMs); longUntil > acctUntil {
 		acctUntil = longUntil
 	}
-	if acctUntil > 0 {
-		return &LockError{
-			Reason:            "locked_account",
-			UntilMs:           acctUntil,
-			RetryAfterSeconds: retryAfterSeconds(acctUntil, nowMs),
-			Message:           formatLockMessage(acctUntil, nowMs),
-		}, nil
+	// When both an IP and an account lock apply, report the one that ends
+	// later so Retry-After never promises an earlier unlock than reality.
+	reason, until := "locked_ip", ipUntil
+	if acctUntil > ipUntil {
+		reason, until = "locked_account", acctUntil
 	}
-
-	return nil, nil
+	if until == 0 {
+		return nil, nil
+	}
+	return &LockError{
+		Reason:            reason,
+		UntilMs:           until,
+		RetryAfterSeconds: retryAfterSeconds(until, nowMs),
+		Message:           formatLockMessage(until, nowMs),
+	}, nil
 }
 
 func (s *AuthService) recordAttempt(a models.LoginAttempt) error {
