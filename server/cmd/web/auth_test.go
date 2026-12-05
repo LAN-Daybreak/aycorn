@@ -324,8 +324,8 @@ func TestCSRFOriginCheck(t *testing.T) {
 	}
 	cookie := &http.Cookie{Name: sessionCookieName, Value: token}
 
-	// Mismatched Origin on mutating /api/* request -> 403.
-	for _, badOrigin := range []string{"https://evil.example", "http://localhost:9999", "null", "javascript://localhost:8000"} {
+	// Mismatched Origin (host, port, scheme, or malformed) on mutating /api/* request -> 403.
+	for _, badOrigin := range []string{"https://evil.example", "http://localhost:9999", "https://localhost:8000", "null", "javascript://localhost:8000"} {
 		req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/project-folder", nil)
 		req.Host = "localhost:8000"
 		req.Header.Set("Origin", badOrigin)
@@ -335,6 +335,41 @@ func TestCSRFOriginCheck(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("POST with Origin=%q: got %d, want 403", badOrigin, rec.Code)
 		}
+	}
+
+	// HTTPS request with http:// Origin for the same host -> 403 (scheme mismatch).
+	tlsMismatch := httptest.NewRequest(http.MethodPost, "https://aycorn.example/api/project-folder", nil)
+	tlsMismatch.Host = "aycorn.example"
+	tlsMismatch.TLS = &tls.ConnectionState{}
+	tlsMismatch.Header.Set("Origin", "http://aycorn.example")
+	tlsMismatch.AddCookie(cookie)
+	tlsMismatchRec := httptest.NewRecorder()
+	handler.ServeHTTP(tlsMismatchRec, tlsMismatch)
+	if tlsMismatchRec.Code != http.StatusForbidden {
+		t.Fatalf("HTTPS POST with http Origin: got %d, want 403", tlsMismatchRec.Code)
+	}
+
+	// Proxied HTTPS (X-Forwarded-Proto: https) with http:// Origin -> 403, with https:// -> 200.
+	xfpMismatch := httptest.NewRequest(http.MethodPost, "http://aycorn.example/api/project-folder", nil)
+	xfpMismatch.Host = "aycorn.example"
+	xfpMismatch.Header.Set("X-Forwarded-Proto", "https")
+	xfpMismatch.Header.Set("Origin", "http://aycorn.example")
+	xfpMismatch.AddCookie(cookie)
+	xfpMismatchRec := httptest.NewRecorder()
+	handler.ServeHTTP(xfpMismatchRec, xfpMismatch)
+	if xfpMismatchRec.Code != http.StatusForbidden {
+		t.Fatalf("X-Forwarded-Proto https POST with http Origin: got %d, want 403", xfpMismatchRec.Code)
+	}
+
+	xfpMatch := httptest.NewRequest(http.MethodPost, "http://aycorn.example/api/project-folder", nil)
+	xfpMatch.Host = "aycorn.example:443"
+	xfpMatch.Header.Set("X-Forwarded-Proto", "https")
+	xfpMatch.Header.Set("Origin", "https://aycorn.example")
+	xfpMatch.AddCookie(cookie)
+	xfpMatchRec := httptest.NewRecorder()
+	handler.ServeHTTP(xfpMatchRec, xfpMatch)
+	if xfpMatchRec.Code != http.StatusOK {
+		t.Fatalf("X-Forwarded-Proto https POST with matching https Origin: got %d (%s), want 200", xfpMatchRec.Code, xfpMatchRec.Body.String())
 	}
 
 	// Matching Origin -> allowed.

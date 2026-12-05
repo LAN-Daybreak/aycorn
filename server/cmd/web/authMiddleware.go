@@ -59,31 +59,43 @@ func normalizeOriginHost(host, scheme string) string {
 	return h
 }
 
-func originMatchesHost(origin, reqHost string) bool {
-	if reqHost == "" {
+func requestScheme(r *http.Request) string {
+	if isHTTPS(r) {
+		return "https"
+	}
+	return "http"
+}
+
+func originMatchesRequest(origin string, r *http.Request) bool {
+	if r.Host == "" {
 		return false
 	}
 	u, err := url.Parse(origin)
 	if err != nil {
 		return false
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	originScheme := strings.ToLower(u.Scheme)
+	if originScheme != "http" && originScheme != "https" {
 		return false
 	}
 	if u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	return normalizeOriginHost(u.Host, u.Scheme) == normalizeOriginHost(reqHost, u.Scheme)
+	reqScheme := requestScheme(r)
+	if originScheme != reqScheme {
+		return false
+	}
+	return normalizeOriginHost(u.Host, originScheme) == normalizeOriginHost(r.Host, reqScheme)
 }
 
 // withCSRF rejects mutating /api/* requests whose Origin header is present and
-// does not match the request Host. Requests without an Origin header (e.g.
-// non-browser clients) are allowed.
+// does not match the request's effective origin (scheme + host + port).
+// Requests without an Origin header (e.g. non-browser clients) are allowed.
 func withCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) && isMutatingMethod(r.Method) {
 			if origin := r.Header.Get("Origin"); origin != "" {
-				if !originMatchesHost(origin, r.Host) {
+				if !originMatchesRequest(origin, r) {
 					writeJSON(w, http.StatusForbidden, authErrorResponse{
 						Error:   "forbidden",
 						Message: "Cross-origin request rejected.",
