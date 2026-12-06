@@ -3,14 +3,14 @@ package repos_test
 import (
 	"database/sql"
 	"errors"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/pressly/goose/v3"
 	"github.com/waseem-polus/aycorn/server/internal/models"
 	"github.com/waseem-polus/aycorn/server/internal/models/repos"
 	"github.com/waseem-polus/aycorn/server/internal/testdb"
+	sqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestRepos(t *testing.T) {
@@ -34,21 +34,21 @@ func TestRepos(t *testing.T) {
 	id2, err := projRepo.CreateProject(1, 1)
 	testdb.NoErr(t, err)
 	for _, id := range []int64{id1, id2} {
-		p, err := projRepo.FindOne(int(id))
-		if err != nil || p.Archived || p.Icon != "folder" {
+		if p, err := projRepo.FindOne(int(id)); err != nil || p.Archived || p.Icon != "folder" {
 			t.Fatalf("project %d post-repair: %+v err=%v", id, p, err)
 		}
 	}
-	for _, tc := range []struct{ sql, want string }{
-		{"UPDATE project SET archived = NULL WHERE id = ?;", "NOT NULL"},
-		{"UPDATE project SET archived = 2 WHERE id = ?;", "CHECK"},
-	} {
-		if _, err := db.Exec(tc.sql, id2); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: got %v, want %s constraint error", tc.sql, err, tc.want)
+	wantSQLiteCode := func(query string, want int) {
+		t.Helper()
+		_, err := db.Exec(query, id2)
+		var se *sqlite.Error
+		if !errors.As(err, &se) || se.Code() != want {
+			t.Fatalf("%s: got %v, want sqlite code %d", query, err, want)
 		}
 	}
+	wantSQLiteCode("UPDATE project SET archived = NULL WHERE id = ?;", sqlite3.SQLITE_CONSTRAINT_NOTNULL)
+	wantSQLiteCode("UPDATE project SET archived = 2 WHERE id = ?;", sqlite3.SQLITE_CONSTRAINT_CHECK)
 
-	// Missing project returns sql.ErrNoRows and All() continues cleanly on the single conn.
 	if _, err := projRepo.FindOne(999); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("FindOne(999) = %v, want sql.ErrNoRows", err)
 	}
@@ -61,14 +61,13 @@ func TestRepos(t *testing.T) {
 	oldHash, newHash := "scrypt$oldsalt$oldhash", "scrypt$newsalt$newhash"
 	user, err := authRepo.CreateUser("race@example.invalid", "Race", oldHash)
 	testdb.NoErr(t, err)
-	nowMs := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	sess := func(tok string) models.Session {
-		return models.Session{TokenHash: tok, UserID: user.ID, CreatedAt: nowMs, LastSeenAt: nowMs, ExpiresAt: nowMs + int64(30*24*time.Hour/time.Millisecond)}
+		return models.Session{TokenHash: tok, UserID: user.ID, CreatedAt: 1000, LastSeenAt: 1000, ExpiresAt: 2000}
 	}
 	if ok, err := authRepo.CreateSessionIfPasswordHashMatches(sess("tok-init"), oldHash); err != nil || !ok {
 		t.Fatalf("initial session: ok=%v err=%v", ok, err)
 	}
-	if ok, err := authRepo.ChangePasswordAndRotateSession(user.ID, oldHash, newHash, "tok-init", nowMs, sess("tok-rot")); err != nil || !ok {
+	if ok, err := authRepo.ChangePasswordAndRotateSession(user.ID, oldHash, newHash, "tok-init", 1000, sess("tok-rot")); err != nil || !ok {
 		t.Fatalf("rotate session: ok=%v err=%v", ok, err)
 	}
 	if ok, err := authRepo.CreateSessionIfPasswordHashMatches(sess("tok-stale"), oldHash); err != nil || ok {
