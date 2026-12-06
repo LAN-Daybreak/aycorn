@@ -5,6 +5,7 @@ import {
   HttpError,
   clearAuthSession,
   isUnauthorizedError,
+  markNewAuthSession,
 } from "@/features/auth/auth-session";
 import type { AuthUser } from "@/features/auth/types";
 
@@ -83,6 +84,7 @@ export function useAuthMutations() {
         const message = await readErrorMessage(res, "Sign-in failed.");
         throw new HttpError(message, res.status);
       }
+      markNewAuthSession();
       const data = (await res.json()) as AuthResponse;
       return data.user;
     },
@@ -138,6 +140,9 @@ export function useChangePasswordMutation() {
         );
         throw new HttpError(message, res.status);
       }
+      // The server revoked every old session and issued a new cookie; any
+      // request still in flight under the old one will 401 and must be ignored.
+      markNewAuthSession();
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: AUTH_ME_QUERY_KEY });

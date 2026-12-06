@@ -52,16 +52,65 @@ export const clearAuthSession = (queryClient: QueryClient): void => {
   });
 };
 
-export const handleUnauthorized = (queryClient: QueryClient): void => {
+// A 401 only means "sign out" if the session is really gone. Two things can
+// produce a stale 401 while the browser already holds a valid session: a request
+// sent with the old cookie just before a login / password change rotated it, and
+// the error that request later surfaces through the Query/MutationCache (which
+// never sees the request start). We close both with:
+//   1. an epoch, bumped whenever a new session is established, so a 401 for a
+//      request that started under an older epoch is ignored outright; and
+//   2. a single deduped `GET /api/auth/me` that confirms the session is gone
+//      (and the epoch still unchanged) before anything is cleared.
+// /me is exempt from the fetch interceptor, so the confirmation can't recurse.
+let authEpoch = 0;
+
+export const getAuthEpoch = (): number => authEpoch;
+
+export const markNewAuthSession = (): void => {
+  authEpoch += 1;
+};
+
+let pendingConfirmation: { epoch: number } | null = null;
+
+const isSessionGone = async (): Promise<boolean> => {
+  try {
+    const res = await window.fetch("/api/auth/me", {
+      credentials: "same-origin",
+    });
+    return res.status === 401;
+  } catch {
+    // Network trouble says nothing about the session; keep the user signed in.
+    return false;
+  }
+};
+
+export const handleUnauthorized = (
+  queryClient: QueryClient,
+  requestEpoch: number = authEpoch,
+): void => {
   if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
     return;
   }
-  clearAuthSession(queryClient);
+  if (requestEpoch !== authEpoch || pendingConfirmation?.epoch === requestEpoch) {
+    return;
+  }
+  const confirmation = { epoch: requestEpoch };
+  pendingConfirmation = confirmation;
+  void isSessionGone().then((gone) => {
+    if (pendingConfirmation === confirmation) {
+      pendingConfirmation = null;
+    }
+    if (gone && requestEpoch === authEpoch) {
+      clearAuthSession(queryClient);
+    }
+  });
 };
 
 let fetchInterceptorInstalled = false;
 
-export const installAuthFetchInterceptor = (onUnauthorized: () => void): void => {
+export const installAuthFetchInterceptor = (
+  onUnauthorized: (requestEpoch: number) => void,
+): void => {
   if (fetchInterceptorInstalled) {
     return;
   }
@@ -69,9 +118,10 @@ export const installAuthFetchInterceptor = (onUnauthorized: () => void): void =>
 
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const requestEpoch = authEpoch;
     const response = await originalFetch(input, init);
     if (response.status === 401 && isProtectedApiRequest(input)) {
-      onUnauthorized();
+      onUnauthorized(requestEpoch);
     }
     return response;
   };

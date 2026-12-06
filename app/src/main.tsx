@@ -46,8 +46,8 @@ export const queryClient = new QueryClient({
   }),
 });
 
-installAuthFetchInterceptor(() => {
-  handleUnauthorized(queryClient);
+installAuthFetchInterceptor((requestEpoch) => {
+  handleUnauthorized(queryClient, requestEpoch);
 });
 
 createRoot(document.getElementById("root")!).render(
