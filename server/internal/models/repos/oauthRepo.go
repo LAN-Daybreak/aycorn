@@ -25,26 +25,23 @@ func (r *OAuthRepo) CreateClient(c models.OAuthClient) error {
 }
 
 func (r *OAuthRepo) FindClient(clientID string) (*models.OAuthClient, error) {
-	row := r.DB.QueryRow(`
+	return queryOne(r.DB, func(s rowScanner, c *models.OAuthClient) error {
+		var urisRaw string
+		var lastUsed sql.NullInt64
+		if err := s.Scan(&c.ClientID, &c.ClientName, &urisRaw, &c.TokenEndpointAuthMethod, &c.CreatedAt, &lastUsed); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(urisRaw), &c.RedirectURIs); err != nil {
+			return err
+		}
+		c.LastUsedAt = nullInt64Ptr(lastUsed)
+		return nil
+	}, `
 		SELECT client_id, client_name, redirect_uris, token_endpoint_auth_method, created_at, last_used_at
 		FROM oauth_client
 		WHERE client_id = ?;`,
 		clientID,
 	)
-	var c models.OAuthClient
-	var urisRaw string
-	var lastUsed sql.NullInt64
-	if err := row.Scan(&c.ClientID, &c.ClientName, &urisRaw, &c.TokenEndpointAuthMethod, &c.CreatedAt, &lastUsed); err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(urisRaw), &c.RedirectURIs); err != nil {
-		return nil, err
-	}
-	if lastUsed.Valid {
-		v := lastUsed.Int64
-		c.LastUsedAt = &v
-	}
-	return &c, nil
 }
 
 func (r *OAuthRepo) CountClients() (int, error) {
@@ -119,57 +116,53 @@ func (r *OAuthRepo) CreateAuthCode(code models.OAuthAuthCode) error {
 // returns it. If the code was already used, it returns (code, true, nil) so the
 // service can revoke the associated token family per OAuth 2.1 §4.1.3.
 func (r *OAuthRepo) ConsumeAuthCode(codeHash string, nowMs int64) (*models.OAuthAuthCode, bool, error) {
-	tx, err := r.DB.Begin()
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback()
-
 	var c models.OAuthAuthCode
-	var usedAt sql.NullInt64
-	err = tx.QueryRow(`
-		SELECT code_hash, COALESCE(family_id, ''), client_id, user_id, redirect_uri,
-		       code_challenge, code_challenge_method, COALESCE(scope, ''), COALESCE(resource, ''),
-		       created_at, expires_at, used_at
-		FROM oauth_auth_code
-		WHERE code_hash = ?;`,
-		codeHash,
-	).Scan(
-		&c.CodeHash, &c.FamilyID, &c.ClientID, &c.UserID, &c.RedirectURI,
-		&c.CodeChallenge, &c.CodeChallengeMethod, &c.Scope, &c.Resource,
-		&c.CreatedAt, &c.ExpiresAt, &usedAt,
-	)
-	if err != nil {
-		return nil, false, err
-	}
-	if usedAt.Valid {
-		v := usedAt.Int64
-		c.UsedAt = &v
-		return &c, true, nil
-	}
-	if c.ExpiresAt <= nowMs {
-		return nil, false, sql.ErrNoRows
-	}
+	alreadyUsed := false
+	err := withTx(r.DB, func(tx *sql.Tx) error {
+		var usedAt sql.NullInt64
+		err := tx.QueryRow(`
+			SELECT code_hash, COALESCE(family_id, ''), client_id, user_id, redirect_uri,
+			       code_challenge, code_challenge_method, COALESCE(scope, ''), COALESCE(resource, ''),
+			       created_at, expires_at, used_at
+			FROM oauth_auth_code
+			WHERE code_hash = ?;`,
+			codeHash,
+		).Scan(
+			&c.CodeHash, &c.FamilyID, &c.ClientID, &c.UserID, &c.RedirectURI,
+			&c.CodeChallenge, &c.CodeChallengeMethod, &c.Scope, &c.Resource,
+			&c.CreatedAt, &c.ExpiresAt, &usedAt,
+		)
+		if err != nil {
+			return err
+		}
+		if usedAt.Valid {
+			c.UsedAt = nullInt64Ptr(usedAt)
+			alreadyUsed = true
+			return nil
+		}
+		if c.ExpiresAt <= nowMs {
+			return sql.ErrNoRows
+		}
 
-	res, err := tx.Exec(
-		"UPDATE oauth_auth_code SET used_at = ? WHERE code_hash = ? AND used_at IS NULL;",
-		nowMs, codeHash,
-	)
+		n, err := execAffected(
+			tx,
+			"UPDATE oauth_auth_code SET used_at = ? WHERE code_hash = ? AND used_at IS NULL;",
+			nowMs, codeHash,
+		)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			alreadyUsed = true
+			return nil
+		}
+		c.UsedAt = &nowMs
+		return nil
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, false, err
-	}
-	if n != 1 {
-		return &c, true, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	c.UsedAt = &nowMs
-	return &c, false, nil
+	return &c, alreadyUsed, nil
 }
 
 func (r *OAuthRepo) PruneExpiredAuthCodes(nowMs int64) error {
@@ -200,31 +193,20 @@ func (r *OAuthRepo) CreateToken(t models.OAuthToken) (*models.OAuthToken, error)
 	return &t, nil
 }
 
-func scanOAuthToken(row interface{ Scan(...any) error }) (*models.OAuthToken, error) {
-	var t models.OAuthToken
+func scanOAuthToken(s rowScanner, t *models.OAuthToken) error {
 	var lastUsed, rotatedAt, revokedAt sql.NullInt64
-	err := row.Scan(
+	if err := s.Scan(
 		&t.ID, &t.FamilyID, &t.ClientID, &t.UserID,
 		&t.AccessTokenHash, &t.RefreshTokenHash,
 		&t.Scope, &t.Resource, &t.CreatedAt, &lastUsed,
 		&t.AccessExpiresAt, &t.RefreshExpiresAt, &rotatedAt, &revokedAt,
-	)
-	if err != nil {
-		return nil, err
+	); err != nil {
+		return err
 	}
-	if lastUsed.Valid {
-		v := lastUsed.Int64
-		t.LastUsedAt = &v
-	}
-	if rotatedAt.Valid {
-		v := rotatedAt.Int64
-		t.RotatedAt = &v
-	}
-	if revokedAt.Valid {
-		v := revokedAt.Int64
-		t.RevokedAt = &v
-	}
-	return &t, nil
+	t.LastUsedAt = nullInt64Ptr(lastUsed)
+	t.RotatedAt = nullInt64Ptr(rotatedAt)
+	t.RevokedAt = nullInt64Ptr(revokedAt)
+	return nil
 }
 
 const oauthTokenColumns = `
@@ -234,19 +216,11 @@ const oauthTokenColumns = `
 	access_expires_at, refresh_expires_at, rotated_at, revoked_at`
 
 func (r *OAuthRepo) FindTokenByAccessHash(accessHash string) (*models.OAuthToken, error) {
-	row := r.DB.QueryRow(
-		"SELECT "+oauthTokenColumns+" FROM oauth_token WHERE access_token_hash = ?;",
-		accessHash,
-	)
-	return scanOAuthToken(row)
+	return queryOne(r.DB, scanOAuthToken, "SELECT "+oauthTokenColumns+" FROM oauth_token WHERE access_token_hash = ?;", accessHash)
 }
 
 func (r *OAuthRepo) FindTokenByRefreshHash(refreshHash string) (*models.OAuthToken, error) {
-	row := r.DB.QueryRow(
-		"SELECT "+oauthTokenColumns+" FROM oauth_token WHERE refresh_token_hash = ?;",
-		refreshHash,
-	)
-	return scanOAuthToken(row)
+	return queryOne(r.DB, scanOAuthToken, "SELECT "+oauthTokenColumns+" FROM oauth_token WHERE refresh_token_hash = ?;", refreshHash)
 }
 
 func (r *OAuthRepo) TouchToken(id int, nowMs int64) error {
@@ -257,49 +231,38 @@ func (r *OAuthRepo) TouchToken(id int, nowMs int64) error {
 // RotateToken atomically marks oldID as rotated and inserts replacement within
 // the same token family. Returns false if oldID was already rotated or revoked.
 func (r *OAuthRepo) RotateToken(oldID int, nowMs int64, replacement models.OAuthToken) (*models.OAuthToken, bool, error) {
-	tx, err := r.DB.Begin()
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback()
-
-	res, err := tx.Exec(
-		"UPDATE oauth_token SET rotated_at = ? WHERE id = ? AND rotated_at IS NULL AND revoked_at IS NULL;",
-		nowMs, oldID,
-	)
-	if err != nil {
-		return nil, false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, false, err
-	}
-	if n != 1 {
-		return nil, false, nil
-	}
-
-	var id int
-	err = tx.QueryRow(`
-		INSERT INTO oauth_token (
-			family_id, client_id, user_id,
-			access_token_hash, refresh_token_hash,
-			scope, resource, created_at,
-			access_expires_at, refresh_expires_at
+	rotated := false
+	err := withTx(r.DB, func(tx *sql.Tx) error {
+		n, err := execAffected(
+			tx,
+			"UPDATE oauth_token SET rotated_at = ? WHERE id = ? AND rotated_at IS NULL AND revoked_at IS NULL;",
+			nowMs, oldID,
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		RETURNING id;`,
-		replacement.FamilyID, replacement.ClientID, replacement.UserID,
-		replacement.AccessTokenHash, replacement.RefreshTokenHash,
-		replacement.Scope, replacement.Resource, replacement.CreatedAt,
-		replacement.AccessExpiresAt, replacement.RefreshExpiresAt,
-	).Scan(&id)
-	if err != nil {
+		if err != nil || n != 1 {
+			return err
+		}
+		if err := tx.QueryRow(`
+			INSERT INTO oauth_token (
+				family_id, client_id, user_id,
+				access_token_hash, refresh_token_hash,
+				scope, resource, created_at,
+				access_expires_at, refresh_expires_at
+			)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			RETURNING id;`,
+			replacement.FamilyID, replacement.ClientID, replacement.UserID,
+			replacement.AccessTokenHash, replacement.RefreshTokenHash,
+			replacement.Scope, replacement.Resource, replacement.CreatedAt,
+			replacement.AccessExpiresAt, replacement.RefreshExpiresAt,
+		).Scan(&replacement.ID); err != nil {
+			return err
+		}
+		rotated = true
+		return nil
+	})
+	if err != nil || !rotated {
 		return nil, false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	replacement.ID = id
 	return &replacement, true, nil
 }
 
@@ -312,21 +275,24 @@ func (r *OAuthRepo) RevokeFamily(familyID string, nowMs int64) error {
 }
 
 func (r *OAuthRepo) RevokeByUserAndClient(userID int, clientID string, nowMs int64) (int, error) {
-	res, err := r.DB.Exec(
+	return execAffected(
+		r.DB,
 		"UPDATE oauth_token SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL;",
 		nowMs, userID, clientID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
 }
 
 // ListActiveGrantsForUser returns one summary row per OAuth client that has at
 // least one active (non-revoked, non-rotated, non-expired refresh) token for userID.
 func (r *OAuthRepo) ListActiveGrantsForUser(userID int, nowMs int64) ([]models.OAuthGrantSummary, error) {
-	rows, err := r.DB.Query(`
+	return queryRows(r.DB, func(s rowScanner, g *models.OAuthGrantSummary) error {
+		var lastUsed sql.NullInt64
+		if err := s.Scan(&g.ClientID, &g.ClientName, &g.Scope, &g.CreatedAt, &lastUsed); err != nil {
+			return err
+		}
+		g.LastUsedAt = nullInt64Ptr(lastUsed)
+		return nil
+	}, `
 		SELECT
 			c.client_id,
 			c.client_name,
@@ -343,23 +309,4 @@ func (r *OAuthRepo) ListActiveGrantsForUser(userID int, nowMs int64) ([]models.O
 		ORDER BY COALESCE(MAX(t.last_used_at), MAX(t.created_at)) DESC;`,
 		userID, nowMs,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	grants := []models.OAuthGrantSummary{}
-	for rows.Next() {
-		var g models.OAuthGrantSummary
-		var lastUsed sql.NullInt64
-		if err := rows.Scan(&g.ClientID, &g.ClientName, &g.Scope, &g.CreatedAt, &lastUsed); err != nil {
-			return nil, err
-		}
-		if lastUsed.Valid {
-			v := lastUsed.Int64
-			g.LastUsedAt = &v
-		}
-		grants = append(grants, g)
-	}
-	return grants, rows.Err()
 }

@@ -87,6 +87,7 @@ func (app *app) postOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBodyBytes)
 	var body dcrRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -176,10 +177,11 @@ func (app *app) postAPIOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	user := userFromContext(r.Context())
 	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{Error: "unauthorized", Message: "Please sign in."})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 
+	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBodyBytes)
 	var body oauthAuthorizeDecisionRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -341,21 +343,21 @@ func (app *app) deleteOAuthClientGrant(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	user := userFromContext(r.Context())
 	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{Error: "unauthorized", Message: "Please sign in."})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 	clientID := strings.TrimSpace(r.PathValue("clientId"))
 	if clientID == "" {
-		writeJSON(w, http.StatusBadRequest, authErrorResponse{Error: "invalid_request", Message: "Missing client ID."})
+		writeAuthErr(w, http.StatusBadRequest, "invalid_request", "Missing client ID.")
 		return
 	}
 	if err := app.oauthService.RevokeUserClientGrants(user.ID, clientID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, authErrorResponse{Error: "not_found", Message: "Connected app not found."})
+			writeAuthErr(w, http.StatusNotFound, "not_found", "Connected app not found.")
 			return
 		}
 		log.Println("revoke oauth grant:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{Error: "internal_error", Message: "Internal server error."})
+		writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

@@ -23,20 +23,20 @@ func (app *app) getTokens(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	user := userFromContext(r.Context())
 	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{Error: "unauthorized", Message: "Please sign in."})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 
 	tokens, err := app.tokenService.ListTokens(user.ID)
 	if err != nil {
 		log.Println("list api tokens:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{Error: "internal_error", Message: "Internal server error."})
+		writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 		return
 	}
 	grants, err := app.oauthService.ListUserGrants(user.ID)
 	if err != nil {
 		log.Println("list oauth grants:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{Error: "internal_error", Message: "Internal server error."})
+		writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 		return
 	}
 
@@ -55,25 +55,26 @@ func (app *app) postToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	user := userFromContext(r.Context())
 	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{Error: "unauthorized", Message: "Please sign in."})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 
+	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxTokenBodyBytes)
 	var body createAPITokenRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, authErrorResponse{Error: "invalid_request", Message: "Invalid request body."})
+		writeAuthErr(w, http.StatusBadRequest, "invalid_request", "Invalid request body.")
 		return
 	}
 
 	created, err := app.tokenService.CreateToken(user.ID, body.Name, body.ExpiresInDays)
 	if err != nil {
 		if errors.Is(err, services.ErrInvalidTokenName) || errors.Is(err, services.ErrInvalidTokenExpiry) {
-			writeJSON(w, http.StatusBadRequest, authErrorResponse{Error: "invalid_request", Message: err.Error()})
+			writeAuthErr(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 		log.Println("create api token:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{Error: "internal_error", Message: "Internal server error."})
+		writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 		return
 	}
 
@@ -86,23 +87,23 @@ func (app *app) deleteToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	user := userFromContext(r.Context())
 	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{Error: "unauthorized", Message: "Please sign in."})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil || id <= 0 {
-		writeJSON(w, http.StatusBadRequest, authErrorResponse{Error: "invalid_request", Message: "Invalid token ID."})
+		writeAuthErr(w, http.StatusBadRequest, "invalid_request", "Invalid token ID.")
 		return
 	}
 
 	if err := app.tokenService.RevokeToken(user.ID, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, authErrorResponse{Error: "not_found", Message: "Token not found."})
+			writeAuthErr(w, http.StatusNotFound, "not_found", "Token not found.")
 			return
 		}
 		log.Println("revoke api token:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{Error: "internal_error", Message: "Internal server error."})
+		writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 		return
 	}
 

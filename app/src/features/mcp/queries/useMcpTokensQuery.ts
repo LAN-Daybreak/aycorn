@@ -1,57 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { HttpError } from "@/features/auth/auth-session";
+import type { HttpError } from "@/features/auth/auth-session";
 import type {
   CreatedApiToken,
   McpTokensResponse,
   OAuthAuthorizeDecisionInput,
   OAuthAuthorizeInfo,
 } from "@/features/mcp/types";
+import { apiJson, apiVoid } from "@/utils/api";
 
 export const MCP_TOKENS_QUERY_KEY = ["mcp", "tokens"] as const;
-
-type ErrorPayload = {
-  message?: string;
-  error_description?: string;
-  error?: string;
-};
-
-const readErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  const text = await res.text();
-  if (!text) {
-    return fallback;
-  }
-  try {
-    const parsed = JSON.parse(text) as ErrorPayload;
-    if (typeof parsed.message === "string" && parsed.message.trim() !== "") {
-      return parsed.message;
-    }
-    if (typeof parsed.error_description === "string" && parsed.error_description.trim() !== "") {
-      return parsed.error_description;
-    }
-    if (typeof parsed.error === "string" && parsed.error.trim() !== "") {
-      return parsed.error;
-    }
-  } catch {
-    // Plain text error body.
-  }
-  return text;
-};
 
 export function useMcpTokensQuery() {
   return useQuery<McpTokensResponse>({
     queryKey: MCP_TOKENS_QUERY_KEY,
-    queryFn: async ({ signal }) => {
-      const res = await fetch("/api/tokens", {
-        credentials: "same-origin",
+    queryFn: ({ signal }) =>
+      apiJson<McpTokensResponse>("/api/tokens", {
         signal,
-      });
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Failed to load tokens.");
-        throw new HttpError(message, res.status);
-      }
-      return (await res.json()) as McpTokensResponse;
-    },
+        errorMessage: "Failed to load tokens.",
+      }),
   });
 }
 
@@ -65,17 +32,11 @@ export function useCreateApiTokenMutation() {
   >({
     gcTime: 0,
     mutationFn: async ({ name, expiresInDays }) => {
-      const res = await fetch("/api/tokens", {
+      const data = await apiJson<{ token: CreatedApiToken }>("/api/tokens", {
         method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, expiresInDays }),
+        body: { name, expiresInDays },
+        errorMessage: "Failed to create token.",
       });
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Failed to create token.");
-        throw new HttpError(message, res.status);
-      }
-      const data = (await res.json()) as { token: CreatedApiToken };
       return data.token;
     },
     onSuccess: () => {
@@ -91,16 +52,11 @@ export function useRevokeApiTokenMutation() {
   const queryClient = useQueryClient();
 
   return useMutation<void, HttpError, number>({
-    mutationFn: async (tokenId) => {
-      const res = await fetch(`/api/tokens/${tokenId}`, {
+    mutationFn: (tokenId) =>
+      apiVoid(`/api/tokens/${tokenId}`, {
         method: "DELETE",
-        credentials: "same-origin",
-      });
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Failed to revoke token.");
-        throw new HttpError(message, res.status);
-      }
-    },
+        errorMessage: "Failed to revoke token.",
+      }),
     onSuccess: () => {
       toast.success("Token revoked.");
       void queryClient.invalidateQueries({ queryKey: MCP_TOKENS_QUERY_KEY });
@@ -115,19 +71,11 @@ export function useRevokeOAuthGrantMutation() {
   const queryClient = useQueryClient();
 
   return useMutation<void, HttpError, string>({
-    mutationFn: async (clientId) => {
-      const res = await fetch(
-        `/api/oauth/grants/${encodeURIComponent(clientId)}`,
-        {
-          method: "DELETE",
-          credentials: "same-origin",
-        },
-      );
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Failed to revoke app access.");
-        throw new HttpError(message, res.status);
-      }
-    },
+    mutationFn: (clientId) =>
+      apiVoid(`/api/oauth/grants/${encodeURIComponent(clientId)}`, {
+        method: "DELETE",
+        errorMessage: "Failed to revoke app access.",
+      }),
     onSuccess: () => {
       toast.success("Connected app access revoked.");
       void queryClient.invalidateQueries({ queryKey: MCP_TOKENS_QUERY_KEY });
@@ -141,17 +89,12 @@ export function useRevokeOAuthGrantMutation() {
 export function useOAuthAuthorizeInfoQuery(searchQuery: string) {
   return useQuery<OAuthAuthorizeInfo, HttpError>({
     queryKey: ["mcp", "oauth", "authorize", searchQuery],
-    queryFn: async ({ signal }) => {
+    queryFn: ({ signal }) => {
       const suffix = searchQuery.startsWith("?") ? searchQuery : `?${searchQuery}`;
-      const res = await fetch(`/api/oauth/authorize${suffix}`, {
-        credentials: "same-origin",
+      return apiJson<OAuthAuthorizeInfo>(`/api/oauth/authorize${suffix}`, {
         signal,
+        errorMessage: "Invalid authorization request.",
       });
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Invalid authorization request.");
-        throw new HttpError(message, res.status);
-      }
-      return (await res.json()) as OAuthAuthorizeInfo;
     },
     retry: false,
   });
@@ -160,19 +103,12 @@ export function useOAuthAuthorizeInfoQuery(searchQuery: string) {
 export function useOAuthAuthorizeDecisionMutation() {
   return useMutation<{ redirectUrl: string }, HttpError, OAuthAuthorizeDecisionInput>({
     gcTime: 0,
-    mutationFn: async (input) => {
-      const res = await fetch("/api/oauth/authorize", {
+    mutationFn: (input) =>
+      apiJson<{ redirectUrl: string }>("/api/oauth/authorize", {
         method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Failed to complete authorization.");
-        throw new HttpError(message, res.status);
-      }
-      return (await res.json()) as { redirectUrl: string };
-    },
+        body: input,
+        errorMessage: "Failed to complete authorization.",
+      }),
     onError: (error) => {
       toast.error(error.message || "Failed to complete authorization.");
     },

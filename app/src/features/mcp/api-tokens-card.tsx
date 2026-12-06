@@ -1,16 +1,7 @@
-import { useState, type FormEvent, type MouseEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Check, Copy, KeyRound, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,22 +31,15 @@ import {
   useRevokeApiTokenMutation,
 } from "@/features/mcp/queries/useMcpTokensQuery";
 import type { ApiToken, CreatedApiToken } from "@/features/mcp/types";
+import { formatMonthDay } from "@/utils/date";
 
 type ApiTokensCardProps = {
   tokens: ApiToken[];
   isLoading: boolean;
 };
 
-const formatDate = (ms: number | null): string => {
-  if (ms === null) {
-    return "Never";
-  }
-  return new Date(ms).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-};
+const formatDate = (ms: number | null): string =>
+  ms === null ? "Never" : formatMonthDay(new Date(ms), true);
 
 const isExpired = (expiresAt: number | null): boolean =>
   expiresAt !== null && expiresAt <= Date.now();
@@ -106,8 +90,7 @@ export function ApiTokensCard({ tokens, isLoading }: ApiTokensCardProps) {
     }
   };
 
-  const handleConfirmRevoke = (e: MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
+  const handleConfirmRevoke = () => {
     if (!revokeTarget) {
       return;
     }
@@ -289,39 +272,25 @@ export function ApiTokensCard({ tokens, isLoading }: ApiTokensCardProps) {
         </CardContent>
       </Card>
 
-      <AlertDialog
+      <ConfirmDeleteDialog
         open={revokeTarget !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setRevokeTarget(null);
-          }
+          if (!open) setRevokeTarget(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Revoke personal access token?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Any MCP client using{" "}
-              <span className="font-medium text-foreground">
-                {revokeTarget?.name}
-              </span>{" "}
-              will immediately lose access to Aycorn. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={revokeMutation.isPending}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmRevoke}
-              disabled={revokeMutation.isPending}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {revokeMutation.isPending ? "Revoking..." : "Revoke token"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Revoke personal access token?"
+        description={
+          <>
+            Any MCP client using{" "}
+            <span className="font-medium text-foreground">
+              {revokeTarget?.name}
+            </span>{" "}
+            will immediately lose access to Aycorn. This cannot be undone.
+          </>
+        }
+        confirmLabel={revokeMutation.isPending ? "Revoking..." : "Revoke token"}
+        busy={revokeMutation.isPending}
+        onConfirm={handleConfirmRevoke}
+      />
     </>
   );
 }

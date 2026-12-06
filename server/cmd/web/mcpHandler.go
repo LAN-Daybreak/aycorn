@@ -99,10 +99,7 @@ func writeMCPUnauthorized(w http.ResponseWriter, resourceMetadataURL string, inv
 		header += `, error="invalid_token"`
 	}
 	w.Header().Set("WWW-Authenticate", header)
-	writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-		Error:   "unauthorized",
-		Message: "Valid Bearer token required.",
-	})
+	writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Valid Bearer token required.")
 }
 
 // withMCPCORS applies spec-compliant CORS headers for public OAuth discovery,
@@ -158,10 +155,7 @@ func (app *app) withMCPOriginProtection(next http.Handler) http.Handler {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if origin != "" {
 			if !app.isAllowedMCPOrigin(origin, r) {
-				writeJSON(w, http.StatusForbidden, authErrorResponse{
-					Error:   "forbidden",
-					Message: "Origin not allowed.",
-				})
+				writeAuthErr(w, http.StatusForbidden, "forbidden", "Origin not allowed.")
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -208,10 +202,7 @@ func (app *app) withMCPAuth(next http.Handler) http.Handler {
 				return
 			}
 			log.Println("mcp auth:", err)
-			writeJSON(w, http.StatusInternalServerError, authErrorResponse{
-				Error:   "internal_error",
-				Message: "Internal server error.",
-			})
+			writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
 
@@ -253,10 +244,7 @@ func (app *app) withMCPHostGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		writeJSON(w, http.StatusForbidden, authErrorResponse{
-			Error:   "forbidden",
-			Message: "Host not allowed.",
-		})
+		writeAuthErr(w, http.StatusForbidden, "forbidden", "Host not allowed.")
 	})
 }
 

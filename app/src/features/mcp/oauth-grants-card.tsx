@@ -1,15 +1,6 @@
-import { useState, type MouseEvent } from "react";
+import { useState } from "react";
 import { ShieldCheck, Trash2 } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,29 +18,21 @@ import {
 } from "@/components/ui/tooltip";
 import { useRevokeOAuthGrantMutation } from "@/features/mcp/queries/useMcpTokensQuery";
 import type { OAuthGrant } from "@/features/mcp/types";
+import { formatMonthDay } from "@/utils/date";
 
 type OAuthGrantsCardProps = {
   grants: OAuthGrant[];
   isLoading: boolean;
 };
 
-const formatDate = (ms: number | null): string => {
-  if (ms === null) {
-    return "Never";
-  }
-  return new Date(ms).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-};
+const formatDate = (ms: number | null): string =>
+  ms === null ? "Never" : formatMonthDay(new Date(ms), true);
 
 export function OAuthGrantsCard({ grants, isLoading }: OAuthGrantsCardProps) {
   const [revokeTarget, setRevokeTarget] = useState<OAuthGrant | null>(null);
   const revokeMutation = useRevokeOAuthGrantMutation();
 
-  const handleConfirmRevoke = (e: MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
+  const handleConfirmRevoke = () => {
     if (!revokeTarget) {
       return;
     }
@@ -126,39 +109,25 @@ export function OAuthGrantsCard({ grants, isLoading }: OAuthGrantsCardProps) {
         </CardContent>
       </Card>
 
-      <AlertDialog
+      <ConfirmDeleteDialog
         open={revokeTarget !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setRevokeTarget(null);
-          }
+          if (!open) setRevokeTarget(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Revoke OAuth app access?</AlertDialogTitle>
-            <AlertDialogDescription>
-              <span className="font-medium text-foreground">
-                {revokeTarget?.clientName}
-              </span>{" "}
-              will immediately lose access to your Aycorn MCP server and will
-              need to re-authorize to reconnect.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={revokeMutation.isPending}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmRevoke}
-              disabled={revokeMutation.isPending}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {revokeMutation.isPending ? "Revoking..." : "Revoke access"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Revoke OAuth app access?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {revokeTarget?.clientName}
+            </span>{" "}
+            will immediately lose access to your Aycorn MCP server and will need
+            to re-authorize to reconnect.
+          </>
+        }
+        confirmLabel={revokeMutation.isPending ? "Revoking..." : "Revoke access"}
+        busy={revokeMutation.isPending}
+        onConfirm={handleConfirmRevoke}
+      />
     </>
   );
 }

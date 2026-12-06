@@ -25,91 +25,59 @@ func (r *TokenRepo) Create(t models.APIToken) (*models.APIToken, error) {
 	return &t, nil
 }
 
+func nullInt64Ptr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Int64
+	return &v
+}
+
+func scanAPIToken(s rowScanner, t *models.APIToken) error {
+	var lastUsed, expires sql.NullInt64
+	if err := s.Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.CreatedAt, &lastUsed, &expires); err != nil {
+		return err
+	}
+	t.LastUsedAt = nullInt64Ptr(lastUsed)
+	t.ExpiresAt = nullInt64Ptr(expires)
+	return nil
+}
+
+func scanAPITokenWithHash(s rowScanner, t *models.APIToken) error {
+	var lastUsed, expires sql.NullInt64
+	if err := s.Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.TokenHash, &t.CreatedAt, &lastUsed, &expires); err != nil {
+		return err
+	}
+	t.LastUsedAt = nullInt64Ptr(lastUsed)
+	t.ExpiresAt = nullInt64Ptr(expires)
+	return nil
+}
+
 func (r *TokenRepo) ListByUser(userID int) ([]models.APIToken, error) {
-	rows, err := r.DB.Query(`
+	return queryRows(r.DB, scanAPIToken, `
 		SELECT id, user_id, name, token_prefix, created_at, last_used_at, expires_at
 		FROM api_token
 		WHERE user_id = ?
 		ORDER BY created_at DESC, id DESC;`,
 		userID,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	tokens := []models.APIToken{}
-	for rows.Next() {
-		var t models.APIToken
-		var lastUsed, expires sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.CreatedAt, &lastUsed, &expires); err != nil {
-			return nil, err
-		}
-		if lastUsed.Valid {
-			v := lastUsed.Int64
-			t.LastUsedAt = &v
-		}
-		if expires.Valid {
-			v := expires.Int64
-			t.ExpiresAt = &v
-		}
-		tokens = append(tokens, t)
-	}
-	return tokens, rows.Err()
 }
 
 func (r *TokenRepo) ListAll() ([]models.APIToken, error) {
-	rows, err := r.DB.Query(`
+	return queryRows(r.DB, scanAPIToken, `
 		SELECT id, user_id, name, token_prefix, created_at, last_used_at, expires_at
 		FROM api_token
 		ORDER BY created_at DESC, id DESC;`,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	tokens := []models.APIToken{}
-	for rows.Next() {
-		var t models.APIToken
-		var lastUsed, expires sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.CreatedAt, &lastUsed, &expires); err != nil {
-			return nil, err
-		}
-		if lastUsed.Valid {
-			v := lastUsed.Int64
-			t.LastUsedAt = &v
-		}
-		if expires.Valid {
-			v := expires.Int64
-			t.ExpiresAt = &v
-		}
-		tokens = append(tokens, t)
-	}
-	return tokens, rows.Err()
 }
 
 func (r *TokenRepo) FindByHash(tokenHash string) (*models.APIToken, error) {
-	row := r.DB.QueryRow(`
+	return queryOne(r.DB, scanAPITokenWithHash, `
 		SELECT id, user_id, name, token_prefix, token_hash, created_at, last_used_at, expires_at
 		FROM api_token
 		WHERE token_hash = ?;`,
 		tokenHash,
 	)
-	var t models.APIToken
-	var lastUsed, expires sql.NullInt64
-	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.TokenHash, &t.CreatedAt, &lastUsed, &expires); err != nil {
-		return nil, err
-	}
-	if lastUsed.Valid {
-		v := lastUsed.Int64
-		t.LastUsedAt = &v
-	}
-	if expires.Valid {
-		v := expires.Int64
-		t.ExpiresAt = &v
-	}
-	return &t, nil
 }
 
 func (r *TokenRepo) Touch(id int, nowMs int64) error {
@@ -118,25 +86,9 @@ func (r *TokenRepo) Touch(id int, nowMs int64) error {
 }
 
 func (r *TokenRepo) DeleteForUser(userID, id int) (bool, error) {
-	res, err := r.DB.Exec("DELETE FROM api_token WHERE id = ? AND user_id = ?;", id, userID)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	return execModified(r.DB, "DELETE FROM api_token WHERE id = ? AND user_id = ?;", id, userID)
 }
 
 func (r *TokenRepo) DeleteByID(id int) (bool, error) {
-	res, err := r.DB.Exec("DELETE FROM api_token WHERE id = ?;", id)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	return execModified(r.DB, "DELETE FROM api_token WHERE id = ?;", id)
 }
