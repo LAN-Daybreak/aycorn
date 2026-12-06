@@ -2,30 +2,27 @@ package services
 
 import (
 	"database/sql"
-	"path/filepath"
+	"errors"
 	"testing"
-
-	"github.com/pressly/goose/v3"
-	"github.com/waseem-polus/aycorn/server/internal/migrations"
-	_ "modernc.org/sqlite"
 )
 
-func openTestDB(t *testing.T) *sql.DB {
+func noErr(t *testing.T, err error) {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "test.db")
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+		t.Fatalf("unexpected error: %v", err)
 	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+}
 
-	goose.SetBaseFS(migrations.Files)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatalf("goose dialect: %v", err)
+func wantErr(t *testing.T, got, target error) {
+	t.Helper()
+	if !errors.Is(got, target) {
+		t.Fatalf("got error %v, want %v", got, target)
 	}
-	if err := goose.Up(db, "sql"); err != nil {
-		t.Fatalf("goose up: %v", err)
+}
+
+func mustExec(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatalf("exec %q: %v", query, err)
 	}
-	return db
 }
