@@ -130,3 +130,8 @@ Two query hooks look similar but answer different questions:
 - `useProjectTaskTypesQuery(projectId)` — only the types that a task in that project *already uses*. Availability is not project-scoped, so this exists purely to keep the project's type **filters** from listing options that match nothing.
 
 `Task.Type` is an object in the client cache but a numeric column on the wire. Bulk changes travel as `Partial<Task>` (so optimistic patches stay well-shaped) and are converted at the fetch boundary by `toWireChanges` in `features/task/shared/shared-task-type.ts`, which also exports `sharedTaskType` for the by-ID mixed-selection check both bulk toolbars need.
+
+### Assignee Picker (`features/task/properties/task-assignee.tsx`)
+
+- **Query hook (`features/task/queries/useAssigneesQuery.ts`)**: `useAssigneesQuery()` fetches `GET /api/assignees` (`ASSIGNEES_QUERY_KEY = ["assignees"]`) for the picker's suggestions (all user account names merged with distinct task assignees). Invalidated by `useTaskMutation` and `useUpcomingBulkMutation` so newly typed assignees appear immediately without reload. Filter drawers keep using `useTaskFacetsQuery` so they only list assignees present on tasks.
+- **Combobox (`task-assignee.tsx`)**: Built with shadcn `Popover` (`PopoverAnchor` + `PopoverContent`) and `Command` (`shouldFilter={false}`), preserving free-text entry and both controlled (bulk toolbars) and uncontrolled (`TaskContext`) modes. Shows the signed-in user first with `(you)` via `useAuthMeQuery()`, supports full keyboard control (Arrows + Enter, Enter for custom text, Escape reverts without saving, Tab moves focus normally), and tracks committed state so selection/Enter never double-saves on blur.
