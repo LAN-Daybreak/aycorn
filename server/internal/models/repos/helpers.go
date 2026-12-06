@@ -147,11 +147,7 @@ func appendInClause[T any](query string, args []any, col string, vals []T) (stri
 
 // updateManyFields interpolates table and field keys as SQL identifiers.
 // Callers must pass a compile-time table name and service-whitelisted column keys.
-func updateManyFields(db *sql.DB, table string, ids []int, fields map[string]any) (int, error) {
-	return updateManyFieldsExec(db, table, ids, fields)
-}
-
-func updateManyFieldsExec(e sqlExecer, table string, ids []int, fields map[string]any) (int, error) {
+func updateManyFields(e sqlExecer, table string, ids []int, fields map[string]any) (int, error) {
 	if len(ids) == 0 || len(fields) == 0 {
 		return 0, nil
 	}

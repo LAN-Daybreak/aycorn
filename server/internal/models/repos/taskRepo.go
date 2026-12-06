@@ -251,7 +251,7 @@ func (repo *TaskRepo) BulkUpdateTasks(ids []int, fields map[string]any, setAssig
 			return nil
 		}
 		if len(fields) > 0 {
-			if _, err := updateManyFieldsExec(tx, "task", existingIDs, fields); err != nil {
+			if _, err := updateManyFields(tx, "task", existingIDs, fields); err != nil {
 				return err
 			}
 		}

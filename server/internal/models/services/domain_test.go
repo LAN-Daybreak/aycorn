@@ -337,8 +337,8 @@ func testTaskMultiAssignees(t *testing.T) {
 		}
 	}
 
-	// BulkReplaceAssignees with empty slice clears assignees.
-	clearRes, err := taskSvc.BulkReplaceAssignees([]int{t2.ID, 88888}, []string{})
+	// Bulk update with an empty assignee list clears assignees.
+	clearRes, err := taskSvc.BulkUpdate([]int{t2.ID, 88888}, map[string]any{"Assignees": []any{}})
 	testdb.NoErr(t, err)
 	if clearRes.Success != 1 || clearRes.Skipped != 1 {
 		t.Fatalf("clearRes = %+v, want {Success:1 Skipped:1}", clearRes)

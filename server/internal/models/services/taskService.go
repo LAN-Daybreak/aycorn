@@ -519,16 +519,6 @@ func parseBulkStringSlice(val any) ([]string, error) {
 	}
 }
 
-func (s *TaskService) BulkReplaceAssignees(ids []int, assignees []string) (models.BulkResult, error) {
-	return runBulk(ids, func(ids []int) (int, error) {
-		normalized, err := s.normalizeAssignees(assignees)
-		if err != nil {
-			return 0, err
-		}
-		return s.TaskRepo.BulkUpdateTasks(ids, nil, true, normalized)
-	})
-}
-
 func (s *TaskService) BulkUpdate(ids []int, changes map[string]any) (models.BulkResult, error) {
 	return runBulk(ids, func(ids []int) (int, error) {
 		filtered := map[string]any{}
