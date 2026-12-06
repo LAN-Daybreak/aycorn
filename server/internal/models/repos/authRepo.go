@@ -52,6 +52,24 @@ func (r *AuthRepo) CountUsers() (int, error) {
 	return count, err
 }
 
+func (r *AuthRepo) ListUserNames() ([]string, error) {
+	rows, err := r.DB.Query("SELECT COALESCE(name, '') FROM user ORDER BY id;")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
 // CreateSessionIfPasswordHashMatches inserts a session only if the user still
 // exists with expectedPasswordHash, preventing a concurrent password change
 // from leaving behind a session created from a stale password check.

@@ -231,7 +231,12 @@ func main() {
 		ChecklistRepo: checklistRepo,
 		TaskRepo:      taskRepo,
 	}
-	taskService := &services.TaskService{TaskRepo: taskRepo, TaskTypeRepo: taskTypeRepo, StageRepo: stageRepo}
+	taskService := &services.TaskService{
+		TaskRepo:     taskRepo,
+		TaskTypeRepo: taskTypeRepo,
+		StageRepo:    stageRepo,
+		AuthRepo:     authRepo,
+	}
 	workflowService := &services.WorkflowService{
 		WorkflowRepo: workflowRepo,
 		ProjectRepo:  projectRepo,

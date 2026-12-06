@@ -77,7 +77,7 @@ func newTestApp(t *testing.T, nowFn func() time.Time) (*app, *sql.DB, http.Handl
 		},
 		projectFolderService:    &services.ProjectFolderService{FolderRepo: projectFolderRepo},
 		checklistService:        &services.ChecklistService{ChecklistRepo: checklistRepo, TaskRepo: taskRepo},
-		taskService:             &services.TaskService{TaskRepo: taskRepo, TaskTypeRepo: taskTypeRepo, StageRepo: stageRepo},
+		taskService:             &services.TaskService{TaskRepo: taskRepo, TaskTypeRepo: taskTypeRepo, StageRepo: stageRepo, AuthRepo: authRepo},
 		workflowService:         &services.WorkflowService{WorkflowRepo: workflowRepo, ProjectRepo: projectRepo, StageRepo: stageRepo},
 		stageService:            &services.StageService{StageRepo: stageRepo},
 		taskTypeService:         &services.TaskTypeService{TaskTypeRepo: taskTypeRepo, CategoryRepo: taskTypeCategoryRepo},
@@ -100,7 +100,7 @@ func findCookie(res *http.Response, name string) *http.Cookie {
 func TestProtectedRoutesRequireSession(t *testing.T) {
 	_, _, handler := newTestApp(t, nil)
 
-	for _, path := range []string{"/api/auth/me", "/api/project", "/api/workflow", "/api/tasks"} {
+	for _, path := range []string{"/api/auth/me", "/api/project", "/api/workflow", "/api/tasks", "/api/assignees"} {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost:8000"+path, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

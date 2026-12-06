@@ -559,6 +559,32 @@ func (repo *TaskRepo) TaskFacets(projectID *int) (*models.TaskFacets, error) {
 	return facets, checklistRows.Err()
 }
 
+// DistinctAssignees returns every distinct non-empty task.assignee string
+// across all tasks. Trimming and case-insensitive merging with user names
+// happen in the service layer.
+func (repo *TaskRepo) DistinctAssignees() ([]string, error) {
+	rows, err := repo.DB.Query(`
+		SELECT DISTINCT COALESCE(assignee, '')
+		FROM task
+		WHERE assignee IS NOT NULL AND assignee <> ''
+		ORDER BY assignee;
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	assignees := []string{}
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		assignees = append(assignees, a)
+	}
+	return assignees, rows.Err()
+}
+
 func (repo *TaskRepo) GetTaskBody(taskId int) (string, error) {
 	query := "SELECT COALESCE(t.body, '') FROM task t WHERE t.id = ?;"
 	rows, err := repo.DB.Query(query, taskId)

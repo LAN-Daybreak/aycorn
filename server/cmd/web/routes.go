@@ -45,6 +45,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/project-folder/{id}", app.putProjectFolder)
 	mux.HandleFunc("DELETE /api/project-folder/{id}", app.deleteProjectFolder)
 
+	mux.HandleFunc("GET /api/assignees", app.getAssignees)
 	mux.HandleFunc("GET /api/tasks", app.getUpcomingTasks)
 	mux.HandleFunc("GET /api/tasks/facets", app.getTaskFacets)
 	mux.HandleFunc("GET /api/task/{taskId}", app.getTask)
