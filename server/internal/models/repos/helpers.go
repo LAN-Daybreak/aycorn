@@ -148,6 +148,10 @@ func appendInClause[T any](query string, args []any, col string, vals []T) (stri
 // updateManyFields interpolates table and field keys as SQL identifiers.
 // Callers must pass a compile-time table name and service-whitelisted column keys.
 func updateManyFields(db *sql.DB, table string, ids []int, fields map[string]any) (int, error) {
+	return updateManyFieldsExec(db, table, ids, fields)
+}
+
+func updateManyFieldsExec(e sqlExecer, table string, ids []int, fields map[string]any) (int, error) {
 	if len(ids) == 0 || len(fields) == 0 {
 		return 0, nil
 	}
@@ -161,7 +165,7 @@ func updateManyFields(db *sql.DB, table string, ids []int, fields map[string]any
 	}
 	placeholders, idArgs := intIdPlaceholders(ids)
 	query := "UPDATE " + table + " SET " + strings.Join(setParts, ", ") + " WHERE id IN (" + placeholders + ");"
-	return execAffected(db, query, append(setArgs, idArgs...)...)
+	return execAffected(e, query, append(setArgs, idArgs...)...)
 }
 
 func deleteManyByID(e sqlExecer, table string, ids []int) (int, error) {

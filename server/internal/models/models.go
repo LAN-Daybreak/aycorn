@@ -88,7 +88,7 @@ type Task struct {
 	HasTimePlannedStart bool
 	HasTimePlannedEnd   bool
 	TimeCompleted       *time.Time
-	Assignee            string
+	Assignees           []string
 	Priority            string
 	Type                TaskType
 }

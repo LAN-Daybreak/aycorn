@@ -200,12 +200,37 @@ CREATE TABLE task (
     hasTimePlannedStart BOOLEAN NOT NULL DEFAULT 0,
     hasTimePlannedEnd   BOOLEAN NOT NULL DEFAULT 0,
     timeCompleted       TIMESTAMP DEFAULT NULL,
-    assignee            VARCHAR,
     priority            TEXT CHECK(priority IN ('Urgent','High','Medium','Low')),
 
     FOREIGN KEY (checklist) REFERENCES checklist(id),
     FOREIGN KEY (stage)     REFERENCES stage(id) ON DELETE RESTRICT
 );
+
+-- Added in migration 00014: multi-assignee join table.
+CREATE TABLE task_assignee (
+    task     INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+    name     TEXT    NOT NULL COLLATE NOCASE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (task, name)
+);
+
+CREATE INDEX idx_task_assignee_name ON task_assignee(name);
+
+CREATE TRIGGER touchTaskOnAssigneeInsert
+AFTER INSERT ON task_assignee
+FOR EACH ROW
+BEGIN
+    UPDATE task SET timeModified = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = NEW.task;
+END;
+
+CREATE TRIGGER touchTaskOnAssigneeDelete
+AFTER DELETE ON task_assignee
+FOR EACH ROW
+BEGIN
+    UPDATE task SET timeModified = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = OLD.task;
+END;
 
 CREATE TRIGGER setTaskTimeModified
 AFTER UPDATE ON task

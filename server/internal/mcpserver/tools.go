@@ -143,26 +143,30 @@ func friendlyToolError(err error) error {
 }
 
 type taskSummaryDTO struct {
-	ID           int    `json:"id"`
-	ProjectID    int    `json:"project_id,omitempty"`
-	ChecklistID  int    `json:"checklist_id"`
-	Checklist    string `json:"checklist_name"`
-	StageID      int    `json:"stage_id"`
-	Name         string `json:"name"`
-	Priority     string `json:"priority"`
-	Assignee     string `json:"assignee,omitempty"`
-	TypeID       int    `json:"type_id"`
-	TypeName     string `json:"type_name"`
-	PlannedStart string `json:"planned_start,omitempty"`
-	PlannedEnd   string `json:"planned_end,omitempty"`
-	HasStartTime bool   `json:"has_start_time"`
-	HasEndTime   bool   `json:"has_end_time"`
-	CompletedAt  string `json:"completed_at,omitempty"`
-	CreatedAt    string `json:"created_at,omitempty"`
-	ModifiedAt   string `json:"modified_at,omitempty"`
+	ID           int      `json:"id"`
+	ProjectID    int      `json:"project_id,omitempty"`
+	ChecklistID  int      `json:"checklist_id"`
+	Checklist    string   `json:"checklist_name"`
+	StageID      int      `json:"stage_id"`
+	Name         string   `json:"name"`
+	Priority     string   `json:"priority"`
+	Assignees    []string `json:"assignees"`
+	TypeID       int      `json:"type_id"`
+	TypeName     string   `json:"type_name"`
+	PlannedStart string   `json:"planned_start,omitempty"`
+	PlannedEnd   string   `json:"planned_end,omitempty"`
+	HasStartTime bool     `json:"has_start_time"`
+	HasEndTime   bool     `json:"has_end_time"`
+	CompletedAt  string   `json:"completed_at,omitempty"`
+	CreatedAt    string   `json:"created_at,omitempty"`
+	ModifiedAt   string   `json:"modified_at,omitempty"`
 }
 
 func toTaskSummary(t models.ChecklistTask, projectID int, loc *time.Location) taskSummaryDTO {
+	assignees := t.Assignees
+	if assignees == nil {
+		assignees = []string{}
+	}
 	return taskSummaryDTO{
 		ID:           t.ID,
 		ProjectID:    projectID,
@@ -171,7 +175,7 @@ func toTaskSummary(t models.ChecklistTask, projectID int, loc *time.Location) ta
 		StageID:      t.Stage,
 		Name:         t.Name,
 		Priority:     t.Priority,
-		Assignee:     t.Assignee,
+		Assignees:    assignees,
 		TypeID:       t.Type.ID,
 		TypeName:     t.Type.Name,
 		PlannedStart: formatPlannedDate(t.TimePlannedStart, t.HasTimePlannedStart, loc),
@@ -712,17 +716,17 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 	})
 
 	type createTaskIn struct {
-		ProjectID    int    `json:"project_id" jsonschema:"Project ID where the task will be created"`
-		ChecklistID  int    `json:"checklist_id,omitempty" jsonschema:"Optional checklist ID inside the project; defaults to the project's default checklist"`
-		StageID      int    `json:"stage_id,omitempty" jsonschema:"Optional stage ID from the project's workflow; defaults to the workflow's open stage"`
-		Name         string `json:"name" jsonschema:"Task title"`
-		BodyMarkdown string `json:"body_markdown,omitempty" jsonschema:"Optional Markdown description (converted to Plate.js format)"`
-		Priority     string `json:"priority,omitempty" jsonschema:"Priority: Urgent, High, Medium (default), or Low"`
-		Assignee     string `json:"assignee,omitempty" jsonschema:"Optional assignee name"`
-		TypeID       int    `json:"type_id,omitempty" jsonschema:"Optional task type ID; defaults to the default task type"`
-		PlannedStart string `json:"planned_start,omitempty" jsonschema:"Optional planned start date (YYYY-MM-DD in timezone or RFC3339)"`
-		PlannedEnd   string `json:"planned_end,omitempty" jsonschema:"Optional planned end date (YYYY-MM-DD in timezone or RFC3339; requires planned_start)"`
-		Timezone     string `json:"timezone,omitempty" jsonschema:"Optional IANA timezone (e.g. America/Chicago) for date-only planned_start/planned_end; defaults to server AYCORN_TZ/TZ"`
+		ProjectID    int      `json:"project_id" jsonschema:"Project ID where the task will be created"`
+		ChecklistID  int      `json:"checklist_id,omitempty" jsonschema:"Optional checklist ID inside the project; defaults to the project's default checklist"`
+		StageID      int      `json:"stage_id,omitempty" jsonschema:"Optional stage ID from the project's workflow; defaults to the workflow's open stage"`
+		Name         string   `json:"name" jsonschema:"Task title"`
+		BodyMarkdown string   `json:"body_markdown,omitempty" jsonschema:"Optional Markdown description (converted to Plate.js format)"`
+		Priority     string   `json:"priority,omitempty" jsonschema:"Priority: Urgent, High, Medium (default), or Low"`
+		Assignees    []string `json:"assignees,omitempty" jsonschema:"Optional list of assignee names"`
+		TypeID       int      `json:"type_id,omitempty" jsonschema:"Optional task type ID; defaults to the default task type"`
+		PlannedStart string   `json:"planned_start,omitempty" jsonschema:"Optional planned start date (YYYY-MM-DD in timezone or RFC3339)"`
+		PlannedEnd   string   `json:"planned_end,omitempty" jsonschema:"Optional planned end date (YYYY-MM-DD in timezone or RFC3339; requires planned_start)"`
+		Timezone     string   `json:"timezone,omitempty" jsonschema:"Optional IANA timezone (e.g. America/Chicago) for date-only planned_start/planned_end; defaults to server AYCORN_TZ/TZ"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "create_task",
@@ -757,7 +761,7 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 				Name:                name,
 				Body:                plate.FromMarkdown(in.BodyMarkdown),
 				Priority:            strings.TrimSpace(in.Priority),
-				Assignee:            strings.TrimSpace(in.Assignee),
+				Assignees:           in.Assignees,
 				Type:                models.TaskType{ID: in.TypeID},
 				TimePlannedStart:    plannedStart,
 				TimePlannedEnd:      plannedEnd,
@@ -775,19 +779,19 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 	})
 
 	type updateTaskIn struct {
-		TaskID             int     `json:"task_id" jsonschema:"Task ID to update"`
-		Name               *string `json:"name,omitempty" jsonschema:"New task title"`
-		StageID            *int    `json:"stage_id,omitempty" jsonschema:"New stage ID (must belong to the task's project workflow)"`
-		ChecklistID        *int    `json:"checklist_id,omitempty" jsonschema:"New checklist ID (must belong to the task's project)"`
-		Priority           *string `json:"priority,omitempty" jsonschema:"New priority: Urgent, High, Medium, or Low"`
-		Assignee           *string `json:"assignee,omitempty" jsonschema:"New assignee name (pass empty string to unassign)"`
-		TypeID             *int    `json:"type_id,omitempty" jsonschema:"New task type ID"`
-		PlannedStart       *string `json:"planned_start,omitempty" jsonschema:"New planned start (YYYY-MM-DD in timezone or RFC3339; empty string clears)"`
-		PlannedEnd         *string `json:"planned_end,omitempty" jsonschema:"New planned end (YYYY-MM-DD in timezone or RFC3339; empty string clears)"`
-		Timezone           string  `json:"timezone,omitempty" jsonschema:"Optional IANA timezone for date-only planned_start/planned_end"`
-		ClearPlannedDates  bool    `json:"clear_planned_dates,omitempty" jsonschema:"Set true to clear both planned_start and planned_end"`
-		BodyMarkdown       *string `json:"body_markdown,omitempty" jsonschema:"Replace the entire task description with Markdown (warning: drops rich Plate formatting such as tables, images, colors, or toggles)"`
-		AppendBodyMarkdown *string `json:"append_body_markdown,omitempty" jsonschema:"Append Markdown paragraphs/lists to the end of the existing description while preserving all existing rich formatting"`
+		TaskID             int       `json:"task_id" jsonschema:"Task ID to update"`
+		Name               *string   `json:"name,omitempty" jsonschema:"New task title"`
+		StageID            *int      `json:"stage_id,omitempty" jsonschema:"New stage ID (must belong to the task's project workflow)"`
+		ChecklistID        *int      `json:"checklist_id,omitempty" jsonschema:"New checklist ID (must belong to the task's project)"`
+		Priority           *string   `json:"priority,omitempty" jsonschema:"New priority: Urgent, High, Medium, or Low"`
+		Assignees          *[]string `json:"assignees,omitempty" jsonschema:"New list of assignee names (pass [] to clear all assignees)"`
+		TypeID             *int      `json:"type_id,omitempty" jsonschema:"New task type ID"`
+		PlannedStart       *string   `json:"planned_start,omitempty" jsonschema:"New planned start (YYYY-MM-DD in timezone or RFC3339; empty string clears)"`
+		PlannedEnd         *string   `json:"planned_end,omitempty" jsonschema:"New planned end (YYYY-MM-DD in timezone or RFC3339; empty string clears)"`
+		Timezone           string    `json:"timezone,omitempty" jsonschema:"Optional IANA timezone for date-only planned_start/planned_end"`
+		ClearPlannedDates  bool      `json:"clear_planned_dates,omitempty" jsonschema:"Set true to clear both planned_start and planned_end"`
+		BodyMarkdown       *string   `json:"body_markdown,omitempty" jsonschema:"Replace the entire task description with Markdown (warning: drops rich Plate formatting such as tables, images, colors, or toggles)"`
+		AppendBodyMarkdown *string   `json:"append_body_markdown,omitempty" jsonschema:"Append Markdown paragraphs/lists to the end of the existing description while preserving all existing rich formatting"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "update_task",
@@ -825,8 +829,8 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		if in.Priority != nil {
 			updated.Priority = *in.Priority
 		}
-		if in.Assignee != nil {
-			updated.Assignee = strings.TrimSpace(*in.Assignee)
+		if in.Assignees != nil {
+			updated.Assignees = *in.Assignees
 		}
 		if in.TypeID != nil {
 			if *in.TypeID <= 0 {

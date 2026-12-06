@@ -14,7 +14,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { User } from "lucide-react";
+import { AssigneePills } from "@/features/task/assignee-pills";
 import { cn } from "@/lib/utils";
 import { startOfDay } from "date-fns";
 import UpcomingRowProjectChecklist from "./upcoming-task-row/upcoming-row-project-checklist";
@@ -100,24 +100,9 @@ function UpcomingTaskRowInner({ task, stageById, project }: Props) {
               <TaskTypeBadge type={task.Type} />
             </span>
 
-            {/* Assignee */}
-            <span className="shrink-0 hidden lg:flex w-1/10">
-              {task.Assignee ? (
-                <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                  <User className="size-3" />
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="max-w-24 truncate">{task.Assignee}</span>
-                    </TooltipTrigger>
-                    <TooltipContent>{task.Assignee}</TooltipContent>
-                  </Tooltip>
-                </span>
-              ) : (
-                <span className="flex items-center gap-1 text-xs text-muted-foreground/50">
-                  <User className="size-3" />
-                  <span>—</span>
-                </span>
-              )}
+            {/* Assignees */}
+            <span className="shrink-0 hidden lg:flex w-1/8 min-w-0">
+              <AssigneePills assignees={task.Assignees} />
             </span>
 
             {/* Date */}

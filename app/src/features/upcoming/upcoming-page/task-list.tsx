@@ -55,7 +55,7 @@ export function UpcomingTaskList({ groups, stageById, projectById }: Props) {
                 ) : (
                   group.tasks.map((task) => (
                     <UpcomingTaskRow
-                      key={task.ID}
+                      key={`${group.key}-${task.ID}`}
                       task={task}
                       stageById={stageById}
                       project={projectById[task.ProjectID]}

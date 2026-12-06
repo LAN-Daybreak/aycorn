@@ -1,5 +1,6 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Plus, User, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import {
   Command,
   CommandEmpty,
@@ -25,8 +26,9 @@ import type { Task } from "@/types/types";
 
 type Props = {
   onChange?: (task: Task) => void;
-  value?: string;
-  onValueChange?: (value: string) => void;
+  value?: string[];
+  onValueChange?: (value: string[]) => void;
+  isMixed?: boolean;
   placeholder?: string;
 };
 
@@ -34,6 +36,7 @@ type AssigneeOption = {
   key: string;
   value: string;
   isCurrentUser: boolean;
+  isSelected: boolean;
   isCustom: boolean;
 };
 
@@ -50,24 +53,32 @@ const orderAssignees = (assignees: string[], currentUserKey: string): string[] =
     (name) => name.toLowerCase() === currentUserKey,
   );
   if (idx <= 0) return assignees;
-  return [assignees[idx], ...assignees.slice(0, idx), ...assignees.slice(idx + 1)];
+  return [
+    assignees[idx],
+    ...assignees.slice(0, idx),
+    ...assignees.slice(idx + 1),
+  ];
 };
+
+const EMPTY_ASSIGNEES: string[] = [];
 
 export function TaskAssignee({
   onChange = () => {},
   value,
   onValueChange,
-  placeholder = "Assignee",
+  isMixed = false,
+  placeholder = "Add assignees...",
 }: Props) {
   const { state: task, setState: setTask } = useContext(TaskContext);
   const isControlled = onValueChange !== undefined;
-  const externalValue = isControlled ? (value ?? "") : task.Assignee;
+  const selectedAssignees = isControlled
+    ? (value ?? EMPTY_ASSIGNEES)
+    : (task.Assignees ?? EMPTY_ASSIGNEES);
 
-  const [draft, setDraft] = useState(externalValue);
-  const [prevExternalValue, setPrevExternalValue] = useState(externalValue);
+  const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const [hasTyped, setHasTyped] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [prevTaskId, setPrevTaskId] = useState(task.ID);
 
   const anchorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,68 +87,85 @@ export function TaskAssignee({
   // actually mounts, which can be a commit after `open` flips.
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
 
-  // Refs track the latest draft and committed value synchronously so selecting
-  // a suggestion or pressing Enter never double-saves when blur fires later.
-  const lastCommittedRef = useRef(externalValue);
-  const draftRef = useRef(externalValue);
-
-  if (externalValue !== prevExternalValue) {
-    setPrevExternalValue(externalValue);
-    setDraft(externalValue);
-    setHasTyped(false);
+  if (!isControlled && task.ID !== prevTaskId) {
+    setPrevTaskId(task.ID);
+    setQuery("");
     setActiveIndex(-1);
     setOpen(false);
   }
-
-  useEffect(() => {
-    lastCommittedRef.current = externalValue;
-    draftRef.current = externalValue;
-  }, [externalValue]);
 
   const { data: assignees = [] } = useAssigneesQuery();
   const { data: me } = useAuthMeQuery();
   const currentUserKey = (me?.name ?? "").trim().toLowerCase();
 
-  const orderedAssignees = orderAssignees(assignees, currentUserKey);
+  // Merge server-known assignees with any just-added custom selections so
+  // custom entries immediately show up with checkmarks and never duplicate.
+  const allKnownAssignees = useMemo(() => {
+    const ordered = orderAssignees(assignees, currentUserKey);
+    const seen = new Set(ordered.map((n) => n.toLowerCase()));
+    const extras: string[] = [];
+    for (const name of selectedAssignees) {
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        extras.push(name);
+      }
+    }
+    return extras.length > 0 ? [...ordered, ...extras] : ordered;
+  }, [assignees, currentUserKey, selectedAssignees]);
 
-  const trimmedDraft = draft.trim();
-  const filterQuery = hasTyped ? trimmedDraft.toLowerCase() : "";
+  const canonicalByLower = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const name of allKnownAssignees) {
+      map.set(name.toLowerCase(), name);
+    }
+    return map;
+  }, [allKnownAssignees]);
+
+  const selectedLowerSet = useMemo(
+    () => new Set(selectedAssignees.map((n) => n.toLowerCase())),
+    [selectedAssignees],
+  );
+
+  const trimmedQuery = query.trim();
+  const filterQuery = trimmedQuery.toLowerCase();
 
   // An exact (case-insensitive) match is listed first so it is the natural
   // Enter target; the rest keep their order (signed-in user first).
   const matchedAssignees =
     filterQuery === ""
-      ? orderedAssignees
+      ? allKnownAssignees
       : [
-          ...orderedAssignees.filter(
+          ...allKnownAssignees.filter(
             (name) => name.toLowerCase() === filterQuery,
           ),
-          ...orderedAssignees.filter((name) => {
+          ...allKnownAssignees.filter((name) => {
             const lower = name.toLowerCase();
             return lower !== filterQuery && lower.includes(filterQuery);
           }),
         ];
 
-  const suggestionOptions: AssigneeOption[] = matchedAssignees.map((name) => ({
-    key: `suggestion:${name}`,
-    value: name,
-    isCurrentUser:
-      currentUserKey !== "" && name.toLowerCase() === currentUserKey,
-    isCustom: false,
-  }));
+  const suggestionOptions: AssigneeOption[] = matchedAssignees.map((name) => {
+    const lower = name.toLowerCase();
+    return {
+      key: `suggestion:${lower}`,
+      value: name,
+      isCurrentUser: currentUserKey !== "" && lower === currentUserKey,
+      isSelected: selectedLowerSet.has(lower),
+      isCustom: false,
+    };
+  });
 
   const hasExactMatch =
-    trimmedDraft !== "" &&
-    orderedAssignees.some(
-      (name) => name.toLowerCase() === trimmedDraft.toLowerCase(),
-    );
+    filterQuery !== "" && canonicalByLower.has(filterQuery);
 
   const customOption: AssigneeOption | null =
-    hasTyped && trimmedDraft !== "" && !hasExactMatch
+    trimmedQuery !== "" && !hasExactMatch
       ? {
           key: CUSTOM_OPTION_KEY,
-          value: trimmedDraft,
+          value: trimmedQuery,
           isCurrentUser: false,
+          isSelected: false,
           isCustom: true,
         }
       : null;
@@ -191,41 +219,56 @@ export function TaskAssignee({
     activeItem?.scrollIntoView({ block: "nearest" });
   }, [listEl, effectiveActiveIndex, activeOptionKey]);
 
-  const persist = (nextValue: string) => {
+  const persist = (nextAssignees: string[]) => {
     if (isControlled) {
-      onValueChange(nextValue);
+      onValueChange(nextAssignees);
       return;
     }
-    const updated = { ...task, Assignee: nextValue };
+    const updated = { ...task, Assignees: nextAssignees };
     setTask(updated);
     onChange(updated);
   };
 
-  const commit = (rawValue: string) => {
-    const nextValue = rawValue.trim();
-    draftRef.current = nextValue;
-    setDraft(nextValue);
-    setOpen(false);
-    setHasTyped(false);
-    setActiveIndex(-1);
+  const toggleAssignee = (rawName: string) => {
+    const trimmed = rawName.trim();
+    if (trimmed === "") return;
+    const lower = trimmed.toLowerCase();
+    const canonical = canonicalByLower.get(lower) ?? trimmed;
+    const nextAssignees = selectedLowerSet.has(lower)
+      ? selectedAssignees.filter((name) => name.toLowerCase() !== lower)
+      : [...selectedAssignees, canonical];
 
-    if (nextValue === lastCommittedRef.current) {
-      return;
-    }
-    lastCommittedRef.current = nextValue;
-    persist(nextValue);
+    setQuery("");
+    setActiveIndex(-1);
+    persist(nextAssignees);
+    inputRef.current?.focus();
+  };
+
+  const removeAssignee = (nameToRemove: string) => {
+    const lower = nameToRemove.toLowerCase();
+    const nextAssignees = selectedAssignees.filter(
+      (name) => name.toLowerCase() !== lower,
+    );
+    persist(nextAssignees);
+    inputRef.current?.focus();
+  };
+
+  const handleClearAll = () => {
+    setQuery("");
+    setActiveIndex(-1);
+    persist([]);
+    inputRef.current?.focus();
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
-    draftRef.current = next;
-    setDraft(next);
-    setHasTyped(true);
+    setQuery(next);
     setOpen(true);
     setActiveIndex(next.trim() !== "" ? AUTO_ACTIVE_INDEX : -1);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
     if (e.nativeEvent.isComposing) return;
 
     switch (e.key) {
@@ -262,21 +305,25 @@ export function TaskAssignee({
       case "Enter": {
         e.preventDefault();
         if (open && effectiveActiveIndex >= 0) {
-          commit(options[effectiveActiveIndex].value);
-        } else {
-          commit(draftRef.current);
+          toggleAssignee(options[effectiveActiveIndex].value);
+        } else if (trimmedQuery !== "") {
+          toggleAssignee(trimmedQuery);
+        }
+        return;
+      }
+      case "Backspace": {
+        if (query === "" && selectedAssignees.length > 0) {
+          e.preventDefault();
+          persist(selectedAssignees.slice(0, -1));
         }
         return;
       }
       case "Escape": {
-        if (open || draftRef.current !== lastCommittedRef.current) {
+        if (open || query !== "") {
           e.preventDefault();
-          e.stopPropagation();
           e.nativeEvent.stopPropagation();
-          draftRef.current = lastCommittedRef.current;
-          setDraft(lastCommittedRef.current);
+          setQuery("");
           setOpen(false);
-          setHasTyped(false);
           setActiveIndex(-1);
         }
         return;
@@ -284,6 +331,10 @@ export function TaskAssignee({
       case "Tab": {
         if (open) {
           setOpen(false);
+          setActiveIndex(-1);
+        }
+        if (query !== "") {
+          setQuery("");
         }
         return;
       }
@@ -291,25 +342,23 @@ export function TaskAssignee({
   };
 
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+    const nextTarget = e.relatedTarget;
     if (
-      popoverContentRef.current &&
-      e.relatedTarget instanceof Node &&
-      popoverContentRef.current.contains(e.relatedTarget)
+      nextTarget instanceof Node &&
+      (popoverContentRef.current?.contains(nextTarget) ||
+        anchorRef.current?.contains(nextTarget))
     ) {
       return;
     }
-    commit(draftRef.current);
-  };
-
-  const handleClear = () => {
-    commit("");
+    setQuery("");
+    setOpen(false);
+    setActiveIndex(-1);
   };
 
   const handleToggleOpen = () => {
     inputRef.current?.focus();
     if (open) {
       setOpen(false);
-      setHasTyped(false);
       setActiveIndex(-1);
       return;
     }
@@ -331,55 +380,92 @@ export function TaskAssignee({
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (!nextOpen) {
-      setHasTyped(false);
+      setQuery("");
       setActiveIndex(-1);
     }
   };
 
+  const showClearButton = selectedAssignees.length > 0 || isMixed;
+
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverAnchor asChild>
-        <InputGroup ref={anchorRef}>
-          <InputGroupAddon
-            onClick={() => {
+        <InputGroup
+          ref={anchorRef}
+          className="h-auto min-h-9 items-center"
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            inputRef.current?.focus();
+            if (!open) {
               setOpen(true);
               setActiveIndex(-1);
-            }}
-          >
+            }
+          }}
+        >
+          <InputGroupAddon className="self-start py-2">
             <User />
           </InputGroupAddon>
-          <InputGroupInput
-            ref={inputRef}
-            id="assignee"
-            role="combobox"
-            aria-expanded={open}
-            aria-autocomplete="list"
-            autoComplete="off"
-            value={draft}
-            placeholder={placeholder}
-            className={cn(
-              "placeholder:text-muted-foreground",
-              !isControlled && "text-sm",
-            )}
-            onClick={() => {
-              if (!open) {
-                setOpen(true);
-                setActiveIndex(-1);
-              }
-            }}
-            onChange={handleInputChange}
-            onKeyDown={handleKeyDown}
-            onBlur={handleBlur}
-          />
-          <InputGroupAddon align="inline-end" className="gap-1">
-            {draft && (
+          <div className="flex flex-1 flex-wrap items-center gap-1 py-1 pl-1.5 min-w-0">
+            {selectedAssignees.map((name) => (
+              <Badge
+                key={name.toLowerCase()}
+                variant="secondary"
+                className="gap-1 pr-1 max-w-full"
+              >
+                <span className="truncate max-w-36">{name}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  className="rounded-full p-0.5 hover:bg-muted-foreground/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeAssignee(name);
+                  }}
+                >
+                  <X className="size-3" />
+                </button>
+              </Badge>
+            ))}
+            <InputGroupInput
+              ref={inputRef}
+              id={!isControlled ? "assignee" : undefined}
+              role="combobox"
+              aria-expanded={open}
+              aria-autocomplete="list"
+              aria-label={isControlled ? "Assignees" : undefined}
+              autoComplete="off"
+              value={query}
+              placeholder={selectedAssignees.length === 0 ? placeholder : ""}
+              className={cn(
+                "h-7 min-w-20 flex-1 px-1 py-0 placeholder:text-muted-foreground",
+                !isControlled && "text-sm",
+              )}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!open) {
+                  setOpen(true);
+                  setActiveIndex(-1);
+                }
+              }}
+              onChange={handleInputChange}
+              onKeyDown={handleKeyDown}
+              onBlur={handleBlur}
+            />
+          </div>
+          <InputGroupAddon align="inline-end" className="gap-1 self-start py-2">
+            {showClearButton && (
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Clear assignee"
+                aria-label="Clear assignees"
                 className="rounded-full p-0.5 hover:bg-muted-foreground/20 cursor-pointer"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={handleClear}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleClearAll();
+                }}
               >
                 <X className="size-3.5" />
               </button>
@@ -390,7 +476,10 @@ export function TaskAssignee({
               aria-label="Toggle assignee suggestions"
               className="rounded-full p-0.5 text-muted-foreground hover:bg-muted-foreground/20 cursor-pointer"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={handleToggleOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleToggleOpen();
+              }}
             >
               <ChevronDown className="size-3.5" />
             </button>
@@ -411,9 +500,7 @@ export function TaskAssignee({
         onWheel={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
         onEscapeKeyDown={() => {
-          draftRef.current = lastCommittedRef.current;
-          setDraft(lastCommittedRef.current);
-          setHasTyped(false);
+          setQuery("");
           setActiveIndex(-1);
         }}
         onInteractOutside={(e) => {
@@ -439,17 +526,15 @@ export function TaskAssignee({
                     key={option.key}
                     value={option.key}
                     data-option-index={idx}
-                    onSelect={() => commit(option.value)}
+                    onSelect={() => toggleAssignee(option.value)}
                   >
                     <Check
                       className={cn(
                         "size-4 shrink-0",
-                        option.value === externalValue
-                          ? "opacity-100"
-                          : "opacity-0",
+                        option.isSelected ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    <span className="flex-1">{option.value}</span>
+                    <span className="flex-1 truncate">{option.value}</span>
                     {option.isCurrentUser && (
                       <span className="text-xs text-muted-foreground shrink-0">
                         (you)
@@ -465,7 +550,7 @@ export function TaskAssignee({
                   key={customOption.key}
                   value={customOption.key}
                   data-option-index={suggestionOptions.length}
-                  onSelect={() => commit(customOption.value)}
+                  onSelect={() => toggleAssignee(customOption.value)}
                 >
                   <Plus className="size-4 shrink-0" />
                   <span>
