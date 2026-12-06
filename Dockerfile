@@ -5,19 +5,24 @@
 FROM node:22-alpine AS web
 WORKDIR /src/app
 COPY app/package.json app/package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund
 COPY app/ ./
-RUN npm run build
+RUN --mount=type=cache,target=/src/app/node_modules/.tmp \
+    npm run build
 
 # 2. Build the single Go binary with the frontend embedded.
 FROM golang:1.26-alpine AS server
 ARG VERSION=docker
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 COPY server/ ./
 COPY --from=web /src/server/ui/dist ./ui/dist
-RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /out/aycorn ./cmd/web
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /out/aycorn ./cmd/web
 
 # 3. Minimal runtime. Alpine keeps busybox wget around for the health check.
 FROM alpine:3.21

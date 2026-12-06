@@ -9,7 +9,7 @@ import { TaskRelationshipsDrawer } from "@/features/task/relationships/task-rela
 import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
 import { TaskContext } from "@/contexts/task-context";
 import { useIsMobile } from "@/hooks/useMobile";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { LinkIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";

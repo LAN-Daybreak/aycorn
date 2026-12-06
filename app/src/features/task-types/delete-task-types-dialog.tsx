@@ -1,4 +1,4 @@
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { BulkDeleteWithTransferDialog } from "@/components/bulk-delete-with-transfer-dialog";
 import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypes";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
