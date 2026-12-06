@@ -10,6 +10,7 @@ import {
   isUnchangedBy,
   toWireChanges,
 } from "@/features/task/shared/shared-task-type";
+import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
 import type { Value } from "platejs";
 import { toast } from "sonner";
 
@@ -48,6 +49,7 @@ const invalidateQueries = (projectId: number | null) => {
     queryKey: projectId === null ? ["projectDetails"] : ["projectDetails", projectId],
   });
   queryClient.invalidateQueries({ queryKey: ["upcomingTasks"] });
+  queryClient.invalidateQueries({ queryKey: ASSIGNEES_QUERY_KEY });
 };
 
 // /upcoming caches a flat task list per filter combination. Patch every cached

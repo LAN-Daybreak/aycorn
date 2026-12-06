@@ -1,18 +1,52 @@
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { Check, ChevronDown, Plus, User, X } from "lucide-react";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover";
 import { TaskContext } from "@/contexts/task/TaskContext";
+import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
+import { useAssigneesQuery } from "@/features/task/queries/useAssigneesQuery";
+import { cn } from "@/lib/utils";
 import type { Task } from "@/types/types";
-import { User, X } from "lucide-react";
-import { useContext, useState } from "react";
 
 type Props = {
   onChange?: (task: Task) => void;
   value?: string;
   onValueChange?: (value: string) => void;
   placeholder?: string;
+};
+
+type AssigneeOption = {
+  key: string;
+  value: string;
+  isCurrentUser: boolean;
+  isCustom: boolean;
+};
+
+const CUSTOM_OPTION_KEY = "__custom__";
+const NO_SELECTION_KEY = "__none__";
+
+const orderAssignees = (assignees: string[], currentUserKey: string): string[] => {
+  if (currentUserKey === "") return assignees;
+  const idx = assignees.findIndex(
+    (name) => name.toLowerCase() === currentUserKey,
+  );
+  if (idx <= 0) return assignees;
+  return [assignees[idx], ...assignees.slice(0, idx), ...assignees.slice(idx + 1)];
 };
 
 export function TaskAssignee({
@@ -23,90 +57,368 @@ export function TaskAssignee({
 }: Props) {
   const { state: task, setState: setTask } = useContext(TaskContext);
   const isControlled = onValueChange !== undefined;
-  const [localValue, setLocalValue] = useState(value ?? "");
-  const [prevPropValue, setPrevPropValue] = useState(value);
+  const externalValue = isControlled ? (value ?? "") : task.Assignee;
 
-  if (isControlled && value !== prevPropValue) {
-    setPrevPropValue(value);
-    setLocalValue(value ?? "");
+  const [draft, setDraft] = useState(externalValue);
+  const [prevExternalValue, setPrevExternalValue] = useState(externalValue);
+  const [open, setOpen] = useState(false);
+  const [hasTyped, setHasTyped] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  const listboxId = useId();
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const popoverContentRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Refs track the latest draft and committed value synchronously so selecting
+  // a suggestion or pressing Enter never double-saves when blur fires later.
+  const lastCommittedRef = useRef(externalValue);
+  const draftRef = useRef(externalValue);
+
+  if (externalValue !== prevExternalValue) {
+    setPrevExternalValue(externalValue);
+    setDraft(externalValue);
+    setHasTyped(false);
+    setActiveIndex(-1);
+    setOpen(false);
   }
 
-  if (isControlled) {
-    return (
-      <InputGroup>
-        <InputGroupAddon>
-          <User />
-        </InputGroupAddon>
-        <InputGroupInput
-          id="assignee"
-          value={localValue}
-          placeholder={placeholder}
-          className="placeholder:text-muted-foreground"
-          onChange={(e) => setLocalValue(e.target.value)}
-          onBlur={(e) => {
-            if (e.target.value !== (value ?? "")) {
-              onValueChange(e.target.value);
-            }
-          }}
-        />
-        {localValue && (
-          <InputGroupAddon align="inline-end">
-            <span
-              role="button"
-              aria-label="Clear assignee"
-              className="rounded-full p-0.5 hover:bg-muted-foreground/20 cursor-pointer"
-              onClick={() => {
-                setLocalValue("");
-                onValueChange("");
-              }}
-            >
-              <X className="size-3.5" />
-            </span>
-          </InputGroupAddon>
-        )}
-      </InputGroup>
+  useEffect(() => {
+    lastCommittedRef.current = externalValue;
+    draftRef.current = externalValue;
+  }, [externalValue]);
+
+  const { data: assignees = [] } = useAssigneesQuery();
+  const { data: me } = useAuthMeQuery();
+  const currentUserKey = (me?.name ?? "").trim().toLowerCase();
+
+  const orderedAssignees = orderAssignees(assignees, currentUserKey);
+
+  const trimmedDraft = draft.trim();
+  const filterQuery = hasTyped ? trimmedDraft.toLowerCase() : "";
+
+  const matchedAssignees =
+    filterQuery === ""
+      ? orderedAssignees
+      : orderedAssignees.filter((name) =>
+          name.toLowerCase().includes(filterQuery),
+        );
+
+  const suggestionOptions: AssigneeOption[] = matchedAssignees.map((name) => ({
+    key: `suggestion:${name}`,
+    value: name,
+    isCurrentUser:
+      currentUserKey !== "" && name.toLowerCase() === currentUserKey,
+    isCustom: false,
+  }));
+
+  const hasExactMatch =
+    trimmedDraft !== "" &&
+    orderedAssignees.some(
+      (name) => name.toLowerCase() === trimmedDraft.toLowerCase(),
     );
-  }
+
+  const customOption: AssigneeOption | null =
+    hasTyped && trimmedDraft !== "" && !hasExactMatch
+      ? {
+          key: CUSTOM_OPTION_KEY,
+          value: trimmedDraft,
+          isCurrentUser: false,
+          isCustom: true,
+        }
+      : null;
+
+  const options: AssigneeOption[] = customOption
+    ? [...suggestionOptions, customOption]
+    : suggestionOptions;
+
+  const effectiveActiveIndex =
+    activeIndex >= 0 && activeIndex < options.length
+      ? activeIndex
+      : activeIndex >= options.length && options.length > 0
+        ? 0
+        : -1;
+
+  const activeOptionKey =
+    effectiveActiveIndex >= 0 ? options[effectiveActiveIndex].key : "";
+
+  useEffect(() => {
+    if (!open || effectiveActiveIndex < 0) return;
+    const selected = listRef.current?.querySelector('[data-selected="true"]');
+    selected?.scrollIntoView({ block: "nearest" });
+  }, [open, effectiveActiveIndex]);
+
+  const persist = (nextValue: string) => {
+    if (isControlled) {
+      onValueChange(nextValue);
+      return;
+    }
+    const updated = { ...task, Assignee: nextValue };
+    setTask(updated);
+    onChange(updated);
+  };
+
+  const commit = (rawValue: string) => {
+    const nextValue = rawValue.trim();
+    draftRef.current = nextValue;
+    setDraft(nextValue);
+    setOpen(false);
+    setHasTyped(false);
+    setActiveIndex(-1);
+
+    if (nextValue === lastCommittedRef.current) {
+      return;
+    }
+    lastCommittedRef.current = nextValue;
+    persist(nextValue);
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const next = e.target.value;
+    draftRef.current = next;
+    setDraft(next);
+    setHasTyped(true);
+    setOpen(true);
+    setActiveIndex(next.trim() !== "" ? 0 : -1);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+
+    switch (e.key) {
+      case "ArrowDown": {
+        e.preventDefault();
+        if (!open) {
+          setOpen(true);
+          setActiveIndex(options.length > 0 ? 0 : -1);
+          return;
+        }
+        if (options.length === 0) return;
+        setActiveIndex(
+          effectiveActiveIndex < 0 || effectiveActiveIndex >= options.length - 1
+            ? 0
+            : effectiveActiveIndex + 1,
+        );
+        return;
+      }
+      case "ArrowUp": {
+        e.preventDefault();
+        if (!open) {
+          setOpen(true);
+          setActiveIndex(options.length > 0 ? options.length - 1 : -1);
+          return;
+        }
+        if (options.length === 0) return;
+        setActiveIndex(
+          effectiveActiveIndex <= 0
+            ? options.length - 1
+            : effectiveActiveIndex - 1,
+        );
+        return;
+      }
+      case "Enter": {
+        e.preventDefault();
+        if (open && effectiveActiveIndex >= 0) {
+          commit(options[effectiveActiveIndex].value);
+        } else {
+          commit(draftRef.current);
+        }
+        return;
+      }
+      case "Escape": {
+        if (open || draftRef.current !== lastCommittedRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.nativeEvent.stopPropagation();
+          draftRef.current = lastCommittedRef.current;
+          setDraft(lastCommittedRef.current);
+          setOpen(false);
+          setHasTyped(false);
+          setActiveIndex(-1);
+        }
+        return;
+      }
+      case "Tab": {
+        if (open) {
+          setOpen(false);
+        }
+        return;
+      }
+    }
+  };
+
+  const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+    if (
+      popoverContentRef.current &&
+      e.relatedTarget instanceof Node &&
+      popoverContentRef.current.contains(e.relatedTarget)
+    ) {
+      return;
+    }
+    commit(draftRef.current);
+  };
+
+  const handleClear = () => {
+    commit("");
+  };
+
+  const handleToggleOpen = () => {
+    inputRef.current?.focus();
+    if (open) {
+      setOpen(false);
+      setHasTyped(false);
+      setActiveIndex(-1);
+      return;
+    }
+    setOpen(true);
+    setActiveIndex(-1);
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setHasTyped(false);
+      setActiveIndex(-1);
+    }
+  };
 
   return (
-    <InputGroup>
-      <InputGroupAddon>
-        <User />
-      </InputGroupAddon>
-      <InputGroupInput
-        id="assignee"
-        value={task.Assignee}
-        placeholder={placeholder}
-        className="placeholder:text-muted-foreground text-sm"
-        onChange={(e) => {
-          setTask({
-            ...task,
-            Assignee: e.target.value,
-          });
-        }}
-        onBlur={(e) =>
-          onChange({
-            ...task,
-            Assignee: e.target.value,
-          })
-        }
-      />
-      {task.Assignee && (
-        <InputGroupAddon align="inline-end">
-          <span
-            role="button"
-            aria-label="Clear assignee"
-            className="rounded-full p-0.5 hover:bg-muted-foreground/20 cursor-pointer"
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverAnchor asChild>
+        <InputGroup ref={anchorRef}>
+          <InputGroupAddon
             onClick={() => {
-              const updated = { ...task, Assignee: "" };
-              setTask(updated);
-              onChange(updated);
+              setOpen(true);
+              setActiveIndex(-1);
             }}
           >
-            <X className="size-3.5" />
-          </span>
-        </InputGroupAddon>
-      )}
-    </InputGroup>
+            <User />
+          </InputGroupAddon>
+          <InputGroupInput
+            ref={inputRef}
+            id="assignee"
+            role="combobox"
+            aria-expanded={open}
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            autoComplete="off"
+            value={draft}
+            placeholder={placeholder}
+            className={cn(
+              "placeholder:text-muted-foreground",
+              !isControlled && "text-sm",
+            )}
+            onClick={() => {
+              if (!open) {
+                setOpen(true);
+                setActiveIndex(-1);
+              }
+            }}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            onBlur={handleBlur}
+          />
+          <InputGroupAddon align="inline-end" className="gap-1">
+            {draft && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Clear assignee"
+                className="rounded-full p-0.5 hover:bg-muted-foreground/20 cursor-pointer"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleClear}
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Toggle assignee suggestions"
+              className="rounded-full p-0.5 text-muted-foreground hover:bg-muted-foreground/20 cursor-pointer"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleToggleOpen}
+            >
+              <ChevronDown className="size-3.5" />
+            </button>
+          </InputGroupAddon>
+        </InputGroup>
+      </PopoverAnchor>
+      <PopoverContent
+        ref={popoverContentRef}
+        align="start"
+        className="w-(--radix-popover-trigger-width) min-w-56 p-0"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        onMouseDown={(e) => e.preventDefault()}
+        onEscapeKeyDown={() => {
+          draftRef.current = lastCommittedRef.current;
+          setDraft(lastCommittedRef.current);
+          setHasTyped(false);
+          setActiveIndex(-1);
+        }}
+        onInteractOutside={(e) => {
+          if (anchorRef.current?.contains(e.target as Node)) {
+            e.preventDefault();
+          }
+        }}
+      >
+        <Command
+          shouldFilter={false}
+          disablePointerSelection
+          value={activeOptionKey || NO_SELECTION_KEY}
+        >
+          <CommandList ref={listRef} id={listboxId}>
+            <CommandEmpty>No assignees yet.</CommandEmpty>
+            {suggestionOptions.length > 0 && (
+              <CommandGroup>
+                {suggestionOptions.map((option, idx) => (
+                  <CommandItem
+                    key={option.key}
+                    value={option.key}
+                    onPointerMove={() => setActiveIndex(idx)}
+                    onSelect={() => commit(option.value)}
+                  >
+                    <Check
+                      className={cn(
+                        "size-4 shrink-0",
+                        option.value === externalValue
+                          ? "opacity-100"
+                          : "opacity-0",
+                      )}
+                    />
+                    <span className="flex-1">{option.value}</span>
+                    {option.isCurrentUser && (
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        (you)
+                      </span>
+                    )}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {customOption && (
+              <CommandGroup>
+                <CommandItem
+                  key={customOption.key}
+                  value={customOption.key}
+                  onPointerMove={() => setActiveIndex(suggestionOptions.length)}
+                  onSelect={() => commit(customOption.value)}
+                >
+                  <Plus className="size-4 shrink-0" />
+                  <span>
+                    Use{" "}
+                    <span className="font-medium">
+                      &ldquo;{customOption.value}&rdquo;
+                    </span>
+                  </span>
+                </CommandItem>
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
