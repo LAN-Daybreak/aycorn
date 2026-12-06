@@ -24,7 +24,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { ProjectIcon } from "@/features/projects/project-icon";
-import { useProjectMutation } from "@/queries/useProjectMutation";
+import { useProjectMutation } from "@/features/projects/queries/useProjects";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/types";
 

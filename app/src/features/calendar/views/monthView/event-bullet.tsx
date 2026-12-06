@@ -2,7 +2,7 @@ import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { transition } from "@/features/calendar/animations";
 import { stageBulletClass } from "@/features/stage/stage-palette";
-import type { TEventColor } from "@/features/calendar/types";
+import type { TEventColor } from "@/features/calendar/interfaces";
 
 export function EventBullet({
   color,

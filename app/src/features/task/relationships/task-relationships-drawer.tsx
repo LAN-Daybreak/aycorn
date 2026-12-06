@@ -13,9 +13,9 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { LinkIcon, PlusIcon, SearchIcon } from "lucide-react";
-import { TaskContext } from "@/contexts/task/TaskContext";
-import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationshipsQuery";
-import { useCreateTaskRelationshipMutation } from "@/features/task/relationships/queries/useCreateTaskRelationshipMutation";
+import { TaskContext } from "@/contexts/task-context";
+import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
+import { useCreateTaskRelationshipMutation } from "@/features/task/relationships/queries/useTaskRelationships";
 import {
   groupRelationshipsByType,
   toRelationshipSections,

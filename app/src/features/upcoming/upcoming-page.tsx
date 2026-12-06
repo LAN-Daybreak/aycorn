@@ -13,7 +13,7 @@ import { useUpcomingFilters } from "@/features/upcoming/hooks/useUpcomingFilters
 import { applyClientFilters } from "@/features/upcoming/upcoming-grouping";
 import { UpcomingFilterDrawer } from "@/features/upcoming/upcoming-filter-drawer";
 import { UpcomingFiltersContext } from "@/features/upcoming/upcoming-filters-context";
-import { UpcomingBulkActionsToolbar } from "@/features/upcoming/upcoming-bulk-actions-toolbar";
+import { BulkActionsToolbar } from "@/features/task/bulk-actions-toolbar";
 import { UpcomingToolbar } from "@/features/upcoming/upcoming-page/toolbar";
 import { GroupByDropdown } from "@/features/upcoming/upcoming-page/group-by-dropdown";
 import { UpcomingListView } from "@/features/upcoming/upcoming-page/list-view";
@@ -22,17 +22,15 @@ import {
   UpcomingTaskScope,
   UpcomingTaskScopeProvider,
 } from "@/features/upcoming/upcoming-page/upcoming-task-scope";
-import { CalendarProvider } from "@/features/calendar/contexts/calendar-context";
-import { CalendarHostProvider } from "@/features/calendar/contexts/calendar-host-context";
-import { DndProvider } from "@/features/calendar/contexts/dnd-context";
+import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-context";
 import { useSharedSelection } from "@/hooks/useSelection";
-import { useAllProjectsQuery } from "@/queries/useAllProjectsQuery";
-import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useAllWorkflowsQuery";
-import { useAllStagesQuery } from "@/features/stage/queries/useAllStagesQuery";
-import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypesQuery";
-import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypeCategoriesQuery";
+import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
+import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useWorkflows";
+import { useAllStagesQuery } from "@/features/workflows/shared/queries/useWorkflows";
+import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypes";
+import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypes";
 import type { GroupingData } from "@/features/upcoming/upcoming-grouping";
-import type { Stage } from "@/types/types";
+import type { Stage, TaskWithProject } from "@/types/types";
 
 export type UpcomingLayout = "list" | "month";
 
@@ -94,12 +92,10 @@ export function UpcomingPage({ layout, setLayout }: Props) {
           />
 
           <UpcomingTaskScopeProvider lookup={taskScopeLookup}>
-            <CalendarProvider events={[]} users={[]} view="month">
-              <CalendarHostProvider
-                projectId={null}
-                TaskScope={UpcomingTaskScope}
-              >
-                <DndProvider>
+            <CalendarWorkspaceProvider
+              projectId={null}
+              TaskScope={UpcomingTaskScope}
+            >
                   <Tabs
                     value={layout}
                     onValueChange={(value) =>
@@ -151,13 +147,11 @@ export function UpcomingPage({ layout, setLayout }: Props) {
                       <UpcomingMonthView tasks={searched} />
                     </TabsContent>
                   </Tabs>
-                </DndProvider>
-              </CalendarHostProvider>
-            </CalendarProvider>
+            </CalendarWorkspaceProvider>
           </UpcomingTaskScopeProvider>
 
           {/* Bulk actions toolbar — must be inside PageContent to access SelectionContext */}
-          <UpcomingBulkActionsToolbar tasks={tasks} />
+          <UpcomingBulkToolbar tasks={tasks} />
           <ClearSelectionOnLayoutChange layout={layout} />
         </PageContent>
       </Page>
@@ -174,6 +168,22 @@ export function UpcomingPage({ layout, setLayout }: Props) {
         onClose={() => setFilterOpen(false)}
       />
     </UpcomingFiltersContext.Provider>
+  );
+}
+
+function UpcomingBulkToolbar({ tasks }: { tasks: TaskWithProject[] }) {
+  const { selectedIds, clearSelection } = useSharedSelection();
+  const selectedTasks = useMemo(
+    () => tasks.filter((t) => selectedIds.has(t.ID.toString())),
+    [tasks, selectedIds],
+  );
+  return (
+    <BulkActionsToolbar
+      selectedTasks={selectedTasks}
+      onClear={clearSelection}
+      projectId={null}
+      clearOnUpdate
+    />
   );
 }
 

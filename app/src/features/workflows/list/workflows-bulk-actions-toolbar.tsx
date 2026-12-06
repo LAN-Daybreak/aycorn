@@ -4,8 +4,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { BulkActionsToolbarBase } from "@/components/bulk-actions-toolbar-base";
 import { useSharedSelection } from "@/hooks/useSelection";
-import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useAllWorkflowsQuery";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
+import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useWorkflows";
+import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflows";
 
 export function WorkflowsBulkActionsToolbar() {
   const { selectedIds, clearSelection } = useSharedSelection();

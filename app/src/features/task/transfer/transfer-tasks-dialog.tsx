@@ -24,11 +24,11 @@ import {
 } from "@/components/ui/tooltip";
 import { StageIcon } from "@/features/stage/stage-visual";
 import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
-import { useAllStagesQuery } from "@/features/stage/queries/useAllStagesQuery";
-import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflowSettingsQuery";
-import { useProjectChecklistsQuery } from "@/features/task/transfer/queries/useProjectChecklistsQuery";
-import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransferMutation";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
+import { useAllStagesQuery } from "@/features/workflows/shared/queries/useWorkflows";
+import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
+import { useProjectChecklistsQuery } from "@/features/task/transfer/queries/useTaskTransfer";
+import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransfer";
 import { SelectDestinationProject } from "@/features/task/transfer/select-destination-project";
 import { TaskProperty } from "@/features/task/properties/task-property";
 import { pluralize } from "@/utils/pluralize";

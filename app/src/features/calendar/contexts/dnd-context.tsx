@@ -1,15 +1,19 @@
-import React, {
+import {
   createContext,
   type ReactNode,
   useCallback,
   useContext,
-  useRef,
-  useState,
   useMemo,
+  useState,
 } from "react";
 import { toast } from "sonner";
 import type { Task } from "@/types/types";
-import { useCalendarHost } from "@/features/calendar/contexts/calendar-host-context";
+import { CalendarProvider } from "@/features/calendar/contexts/calendar-context";
+import {
+  CalendarHostProvider,
+  useCalendarHost,
+  type CalendarHost,
+} from "@/features/calendar/contexts/calendar-host-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
 import { toApiDate } from "@/utils/date";
 
@@ -21,126 +25,79 @@ interface DragDropContextType {
   handleEventDrop: (date: Date, hour?: number, minute?: number) => void;
 }
 
-interface DndProviderProps {
-  children: ReactNode;
-}
+const DragDropContext = createContext<DragDropContextType | undefined>(undefined);
 
-const DragDropContext = createContext<DragDropContextType | undefined>(
-  undefined,
-);
+const calculateNewDates = (
+  event: Task,
+  targetDate: Date,
+  hour?: number,
+  minute?: number,
+) => {
+  const originalStart = new Date(event.TimePlannedStart ?? event.TimeCreated);
+  const originalEnd = new Date(
+    event.TimePlannedEnd ?? event.TimePlannedStart ?? event.TimeCreated,
+  );
+  const duration = originalEnd.getTime() - originalStart.getTime();
 
-export function DndProvider({ children }: DndProviderProps) {
+  const newStart = new Date(targetDate);
+  if (hour !== undefined) {
+    newStart.setHours(hour, minute || 0, 0, 0);
+  } else {
+    newStart.setHours(originalStart.getHours(), originalStart.getMinutes(), 0, 0);
+  }
+
+  return {
+    originalStart,
+    newStart,
+    newEnd: new Date(newStart.getTime() + duration),
+  };
+};
+
+export function DndProvider({ children }: { children: ReactNode }) {
   const { projectId } = useCalendarHost();
   const { update } = useTaskMutation(projectId);
+  const [draggedEvent, setDraggedEvent] = useState<Task | null>(null);
 
-  const [dragState, setDragState] = useState<{
-    draggedEvent: Task | null;
-    isDragging: boolean;
-  }>({ draggedEvent: null, isDragging: false });
-
-  const onEventDroppedRef = useRef<
-    ((event: Task, newStartDate: Date, newEndDate: Date) => void) | null
-  >(null);
-
-  const startDrag = useCallback((event: Task) => {
-    setDragState({ draggedEvent: event, isDragging: true });
-  }, []);
-
-  const endDrag = useCallback(() => {
-    setDragState({ draggedEvent: null, isDragging: false });
-  }, []);
-
-  const calculateNewDates = useCallback(
-    (event: Task, targetDate: Date, hour?: number, minute?: number) => {
-      const originalStart = new Date(
-        event.TimePlannedStart ?? event.TimeCreated,
-      );
-      const originalEnd = new Date(
-        event.TimePlannedEnd ?? event.TimePlannedStart ?? event.TimeCreated,
-      );
-      const duration = originalEnd.getTime() - originalStart.getTime();
-
-      const newStart = new Date(targetDate);
-      if (hour !== undefined) {
-        newStart.setHours(hour, minute || 0, 0, 0);
-      } else {
-        newStart.setHours(
-          originalStart.getHours(),
-          originalStart.getMinutes(),
-          0,
-          0,
-        );
-      }
-
-      return {
-        newStart,
-        newEnd: new Date(newStart.getTime() + duration),
-      };
-    },
-    [],
-  );
-
-  const isSamePosition = useCallback((date1: Date, date2: Date) => {
-    return date1.getTime() === date2.getTime();
-  }, []);
+  const startDrag = useCallback((event: Task) => setDraggedEvent(event), []);
+  const endDrag = useCallback(() => setDraggedEvent(null), []);
 
   const handleEventDrop = useCallback(
     (targetDate: Date, hour?: number, minute?: number) => {
-      const { draggedEvent } = dragState;
       if (!draggedEvent) return;
 
-      const { newStart, newEnd } = calculateNewDates(
+      const { originalStart, newStart, newEnd } = calculateNewDates(
         draggedEvent,
         targetDate,
         hour,
         minute,
       );
-      const originalStart = new Date(
-        draggedEvent.TimePlannedStart ?? draggedEvent.TimeCreated,
-      );
-
-      if (isSamePosition(originalStart, newStart)) {
-        endDrag();
-        return;
-      }
-
-      const callback = onEventDroppedRef.current;
-      if (callback) {
-        callback(draggedEvent, newStart, newEnd);
-      }
       endDrag();
-    },
-    [dragState, calculateNewDates, isSamePosition, endDrag],
-  );
+      if (originalStart.getTime() === newStart.getTime()) return;
 
-  const handleEventUpdate = useCallback(
-    (event: Task, newStartDate: Date, newEndDate: Date) => {
-      const updatedEvent = {
-        ...event,
-        TimePlannedStart: toApiDate(newStartDate),
-        TimePlannedEnd: toApiDate(newEndDate),
-      };
-      update.mutate(updatedEvent, {
-        onSuccess: () => toast.success("Task updated successfully"),
-        onError: () => toast.error("Failed to update task"),
-      });
+      update.mutate(
+        {
+          ...draggedEvent,
+          TimePlannedStart: toApiDate(newStart),
+          TimePlannedEnd: toApiDate(newEnd),
+        },
+        {
+          onSuccess: () => toast.success("Task updated successfully"),
+          onError: () => toast.error("Failed to update task"),
+        },
+      );
     },
-    [update],
+    [draggedEvent, endDrag, update],
   );
-
-  React.useEffect(() => {
-    onEventDroppedRef.current = handleEventUpdate;
-  }, [handleEventUpdate]);
 
   const contextValue = useMemo(
     () => ({
-      draggedEvent: dragState.draggedEvent,
-      isDragging: dragState.isDragging,
+      draggedEvent,
+      isDragging: draggedEvent !== null,
       startDrag,
       endDrag,
       handleEventDrop,
     }),
-    [dragState, startDrag, endDrag, handleEventDrop],
+    [draggedEvent, startDrag, endDrag, handleEventDrop],
   );
 
   return (
@@ -156,4 +113,18 @@ export function useDragDrop() {
     throw new Error("useDragDrop must be used within a DragDropProvider");
   }
   return context;
+}
+
+/** Composes CalendarProvider + CalendarHostProvider + DndProvider without remounting host state. */
+export function CalendarWorkspaceProvider({
+  children,
+  ...host
+}: CalendarHost & { children: ReactNode }) {
+  return (
+    <CalendarProvider>
+      <CalendarHostProvider {...host}>
+        <DndProvider>{children}</DndProvider>
+      </CalendarHostProvider>
+    </CalendarProvider>
+  );
 }

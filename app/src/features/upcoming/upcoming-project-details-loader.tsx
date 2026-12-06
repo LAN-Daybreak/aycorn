@@ -1,6 +1,6 @@
 import { useContext, useEffect } from "react";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
-import { useProjectDetailsQuery } from "@/queries/useProjectDetailsQuery";
+import { ProjectContext } from "@/contexts/project-context";
+import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
 import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
 
 export function UpcomingProjectDetailsLoader({

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { ProjectProvider } from "@/contexts/project/ProjectProvider";
-import { defaultProjectContextValue } from "@/contexts/project/ProjectContext";
+import { ProjectProvider } from "@/contexts/project-context";
+import { defaultProjectContextValue } from "@/contexts/project-context";
 import { UpcomingProjectDetailsLoader } from "@/features/upcoming/upcoming-project-details-loader";
 import type { ChecklistTask, Project } from "@/types/types";
 

@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import { useUnresolvedBlockerCount } from "@/features/task/relationships/queries/useUnresolvedBlockerCount";
+import { useUnresolvedBlockerCount } from "@/features/task/relationships/queries/useTaskRelationships";
 import { OctagonMinusIcon } from "lucide-react";
 import { priorityOutlineBadgeClass } from "../properties/task-priority-palette";
 

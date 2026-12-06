@@ -1,7 +1,7 @@
 import type { Checklist, Task } from "@/types/types";
 import { useContext, useState } from "react";
-import { TaskContext } from "@/contexts/task/TaskContext";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
+import { TaskContext } from "@/contexts/task-context";
+import { ProjectContext } from "@/contexts/project-context";
 import { ChevronDown, GoalIcon, LandPlotIcon, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {

@@ -8,8 +8,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
-import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransferMutation";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
+import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransfer";
 import { pluralize } from "@/utils/pluralize";
 
 type Props = {
