@@ -211,6 +211,11 @@ func (s *TaskService) CreateChecklistTask(task *models.ChecklistTask) (*models.C
 }
 
 func (s *TaskService) UpdateTask(updatedTask *models.ChecklistTask) (bool, error) {
+	// Legacy rows with NULL priority scan as "" via COALESCE; heal them to
+	// "Medium" on save while still rejecting any invalid non-empty priority.
+	if updatedTask.Priority == "" {
+		updatedTask.Priority = "Medium"
+	}
 	if err := validateTaskPriority(updatedTask.Priority); err != nil {
 		return false, err
 	}
@@ -328,10 +333,10 @@ func (s *TaskService) BulkUpdate(ids []int, changes map[string]any) (models.Bulk
 	}
 
 	filtered := map[string]any{}
-	for jsonKey, dbCol := range bulkTaskUpdatableColumns {
-		v, ok := changes[jsonKey]
-		if !ok {
-			continue
+	for jsonKey, v := range changes {
+		dbCol, allowed := bulkTaskUpdatableColumns[jsonKey]
+		if !allowed {
+			return models.BulkResult{}, fmt.Errorf("%w: unknown field %q", ErrInvalidBulkValue, jsonKey)
 		}
 		validated, err := validateBulkTaskField(dbCol, v)
 		if err != nil {

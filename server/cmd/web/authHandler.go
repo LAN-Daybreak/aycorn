@@ -79,12 +79,12 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSessionCookie(w, r, token, maxAge)
+	app.setSessionCookie(w, r, token, maxAge)
 	writeJSON(w, http.StatusOK, authUserResponse{User: user})
 }
 
 func (app *app) postAuthLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := readSessionCookie(r); err == nil && cookie.Value != "" {
+	if cookie, err := app.readSessionCookie(r); err == nil && cookie.Value != "" {
 		if err := app.authService.Logout(cookie.Value); err != nil {
 			log.Println("logout:", err)
 			writeJSON(w, http.StatusInternalServerError, authErrorResponse{
@@ -94,7 +94,7 @@ func (app *app) postAuthLogout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	clearSessionCookie(w, r)
+	app.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -112,7 +112,7 @@ func (app *app) getAuthMe(w http.ResponseWriter, r *http.Request) {
 
 func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r.Context())
-	cookie, err := readSessionCookie(r)
+	cookie, err := app.readSessionCookie(r)
 	if user == nil || err != nil || cookie.Value == "" {
 		writeJSON(w, http.StatusUnauthorized, authErrorResponse{
 			Error:   "unauthorized",
@@ -196,6 +196,6 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSessionCookie(w, r, newToken, maxAge)
+	app.setSessionCookie(w, r, newToken, maxAge)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

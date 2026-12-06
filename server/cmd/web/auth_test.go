@@ -354,9 +354,16 @@ func TestCSRFOriginCheck(t *testing.T) {
 		t.Fatalf("HTTPS POST with http Origin: got %d, want 403", tlsMismatchRec.Code)
 	}
 
-	// Proxied HTTPS (X-Forwarded-Proto: https) with http:// Origin -> 403, with https:// -> 200.
+	// Proxied HTTPS (X-Forwarded-Proto: https from a trusted proxy) with http:// Origin -> 403, with https:// -> 200.
+	trusted, err := parseTrustedProxies("127.0.0.1/32")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+	a.trustedProxies = trusted
+
 	xfpMismatch := httptest.NewRequest(http.MethodPost, "http://aycorn.example/api/project-folder", nil)
 	xfpMismatch.Host = "aycorn.example"
+	xfpMismatch.RemoteAddr = "127.0.0.1:40000"
 	xfpMismatch.Header.Set("X-Forwarded-Proto", "https")
 	xfpMismatch.Header.Set("Origin", "http://aycorn.example")
 	xfpMismatch.AddCookie(cookie)
@@ -368,6 +375,7 @@ func TestCSRFOriginCheck(t *testing.T) {
 
 	xfpMatch := httptest.NewRequest(http.MethodPost, "http://aycorn.example/api/project-folder", nil)
 	xfpMatch.Host = "aycorn.example:443"
+	xfpMatch.RemoteAddr = "127.0.0.1:40001"
 	xfpMatch.Header.Set("X-Forwarded-Proto", "https")
 	xfpMatch.Header.Set("Origin", "https://aycorn.example")
 	xfpMatch.AddCookie(&http.Cookie{Name: secureSessionCookieName, Value: token})
@@ -376,6 +384,7 @@ func TestCSRFOriginCheck(t *testing.T) {
 	if xfpMatchRec.Code != http.StatusOK {
 		t.Fatalf("X-Forwarded-Proto https POST with matching https Origin: got %d (%s), want 200", xfpMatchRec.Code, xfpMatchRec.Body.String())
 	}
+	a.trustedProxies = nil
 
 	// Matching Origin -> allowed.
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:5173/api/project-folder", nil)

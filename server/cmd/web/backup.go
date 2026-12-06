@@ -221,14 +221,15 @@ func runRestore(args []string) error {
 		return fmt.Errorf("usage: aycorn restore <snapshot.db>")
 	}
 
-	// Best-effort guard; the pre-restore snapshot below is the real protection.
-	if aycornRunning() {
-		return fmt.Errorf("an aycorn server appears to be running — stop it first (`make stop` or `pkill aycorn`) before restoring")
-	}
-
 	dbPath, err := resolveDBPath()
 	if err != nil {
 		return err
+	}
+
+	// Best-effort guard scoped to the target DB when lsof is available,
+	// falling back to process-name detection on minimal containers.
+	if dbInUse(dbPath) {
+		return fmt.Errorf("an aycorn server appears to be using %s — stop it first (`make stop` or `pkill aycorn`) before restoring", dbPath)
 	}
 
 	return restoreDB(args[0], dbPath)
@@ -271,10 +272,6 @@ func restoreDB(src, dbPath string) error {
 
 	if err := atomicRestoreFile(src, dbPath); err != nil {
 		return err
-	}
-
-	if err := clearRestoredSessions(dbPath); err != nil {
-		return fmt.Errorf("clear sessions in restored DB: %w", err)
 	}
 
 	if err := hardenDBFiles(dbPath); err != nil {
@@ -327,9 +324,36 @@ func integrityCheck(path string) error {
 	return nil
 }
 
+// dbInUse checks whether another process currently has dbPath (or its WAL) open.
+// When lsof is available this is scoped specifically to dbPath (catching both
+// installed `aycorn` binaries and `go run ./cmd/web` dev servers without
+// blocking restores of an unrelated database). On minimal containers without
+// lsof, it falls back to `pgrep -x aycorn`.
+func dbInUse(dbPath string) bool {
+	if _, err := exec.LookPath("lsof"); err == nil {
+		self := os.Getpid()
+		for _, target := range []string{dbPath, dbPath + "-wal"} {
+			if _, statErr := os.Stat(target); statErr != nil {
+				continue
+			}
+			out, err := exec.Command("lsof", "-t", "--", target).Output()
+			if err != nil {
+				continue
+			}
+			for _, field := range strings.Fields(string(out)) {
+				pid, err := strconv.Atoi(field)
+				if err == nil && pid != self {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return aycornRunning()
+}
+
 // aycornRunning best-effort detects an installed aycorn binary by process name.
-// It won't catch a `go run ./cmd/web` dev session (the process isn't named
-// "aycorn"); the pre-restore snapshot covers that gap. The current process is
+// Used as a fallback when lsof is not installed. The current process is
 // excluded so `aycorn restore` doesn't flag itself.
 func aycornRunning() bool {
 	out, err := exec.Command("pgrep", "-x", "aycorn").Output()
@@ -349,8 +373,9 @@ func aycornRunning() bool {
 	return false
 }
 
-// atomicRestoreFile stages src into a 0600 temp file alongside dst, fsyncs it,
-// atomically renames it into place, and removes stale -wal/-shm sidecar files.
+// atomicRestoreFile stages src into a 0600 temp file alongside dst, clears any
+// restored sessions inside the staged file before swap, removes stale -wal/-shm
+// sidecars, and atomically renames the staged file into place.
 func atomicRestoreFile(src, dst string) error {
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -371,6 +396,8 @@ func atomicRestoreFile(src, dst string) error {
 	defer func() {
 		if cleanup {
 			_ = os.Remove(tmpPath)
+			_ = os.Remove(tmpPath + "-wal")
+			_ = os.Remove(tmpPath + "-shm")
 		}
 	}()
 
@@ -389,15 +416,33 @@ func atomicRestoreFile(src, dst string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, dst); err != nil {
+
+	// Clear sessions in the staged temp file BEFORE swapping it into place so
+	// a failure leaves the live database untouched and never exposes revoked
+	// sessions.
+	if err := clearRestoredSessions(tmpPath); err != nil {
+		return fmt.Errorf("clear sessions in restored DB: %w", err)
+	}
+	for _, tmpSidecar := range []string{tmpPath + "-wal", tmpPath + "-shm"} {
+		if err := os.Remove(tmpSidecar); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove temp sidecar %s: %w", tmpSidecar, err)
+		}
+	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
 		return err
 	}
-	cleanup = false
 
+	// Remove stale destination WAL/SHM sidecars before rename so SQLite can
+	// never replay an old WAL onto the newly restored database.
 	for _, sidecar := range []string{dst + "-wal", dst + "-shm"} {
 		if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove stale sidecar %s: %w", sidecar, err)
 		}
 	}
+
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return err
+	}
+	cleanup = false
 	return os.Chmod(dst, 0o600)
 }

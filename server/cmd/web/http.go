@@ -21,7 +21,7 @@ const (
 
 // withCommon centralizes access logging (path only, never query strings) and
 // defense-in-depth security headers around the whole mux in routes().
-func withCommon(next http.Handler) http.Handler {
+func (app *app) withCommon(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Println(r.Method, r.URL.Path)
 
@@ -31,7 +31,7 @@ func withCommon(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		if isHTTPS(r) {
+		if app.isHTTPS(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		if isAPIPath(r.URL.Path) {

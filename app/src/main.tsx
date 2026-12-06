@@ -18,7 +18,7 @@ import {
   isUnauthorizedError,
 } from "@/features/auth/auth-session";
 
-const router = createRouter({
+export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
   scrollRestoration: true,
@@ -50,7 +50,9 @@ export const queryClient = new QueryClient({
 installAuthFetchInterceptor((requestEpoch) => {
   handleUnauthorized(queryClient, requestEpoch);
 });
-installAuthBroadcastListener(queryClient);
+installAuthBroadcastListener(queryClient, () => {
+  router.history.replace("/");
+});
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem>

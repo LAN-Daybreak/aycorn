@@ -107,6 +107,7 @@ export const broadcastAuthLogout = (): void => {
 
 export const installAuthBroadcastListener = (
   queryClient: QueryClient,
+  onLogout?: () => void,
 ): void => {
   if (authBroadcastInstalled || typeof BroadcastChannel === "undefined") {
     return;
@@ -124,7 +125,11 @@ export const installAuthBroadcastListener = (
         data.type === "logout"
       ) {
         clearAuthSession(queryClient);
-        window.history.replaceState(null, "", "/");
+        if (onLogout) {
+          onLogout();
+        } else {
+          window.history.replaceState(null, "", "/");
+        }
       }
     });
   } catch {

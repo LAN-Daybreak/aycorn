@@ -64,14 +64,14 @@ func normalizeOriginHost(host, scheme string) string {
 	return h
 }
 
-func requestScheme(r *http.Request) string {
-	if isHTTPS(r) {
+func (app *app) requestScheme(r *http.Request) string {
+	if app.isHTTPS(r) {
 		return "https"
 	}
 	return "http"
 }
 
-func originMatchesRequest(origin string, r *http.Request) bool {
+func (app *app) originMatchesRequest(origin string, r *http.Request) bool {
 	if r.Host == "" {
 		return false
 	}
@@ -86,7 +86,7 @@ func originMatchesRequest(origin string, r *http.Request) bool {
 	if u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	reqScheme := requestScheme(r)
+	reqScheme := app.requestScheme(r)
 	if originScheme != reqScheme {
 		return false
 	}
@@ -97,7 +97,7 @@ func originMatchesRequest(origin string, r *http.Request) bool {
 // whose Origin header is present and does not match the request's effective
 // origin (scheme + host + port). Requests without browser Origin/Sec-Fetch-Site
 // headers (e.g. non-browser clients) are allowed.
-func withCSRF(next http.Handler) http.Handler {
+func (app *app) withCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) && isMutatingMethod(r.Method) {
 			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
@@ -108,7 +108,7 @@ func withCSRF(next http.Handler) http.Handler {
 				return
 			}
 			if origin := r.Header.Get("Origin"); origin != "" {
-				if !originMatchesRequest(origin, r) {
+				if !app.originMatchesRequest(origin, r) {
 					writeJSON(w, http.StatusForbidden, authErrorResponse{
 						Error:   "forbidden",
 						Message: "Cross-origin request rejected.",
@@ -131,7 +131,7 @@ func (app *app) withAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		cookie, err := readSessionCookie(r)
+		cookie, err := app.readSessionCookie(r)
 		if err != nil || cookie.Value == "" {
 			writeJSON(w, http.StatusUnauthorized, authErrorResponse{
 				Error:   "unauthorized",
@@ -162,28 +162,49 @@ func (app *app) withAuth(next http.Handler) http.Handler {
 	})
 }
 
-func isHTTPS(r *http.Request) bool {
+func (app *app) isTrustedProxyRequest(r *http.Request) bool {
+	if len(app.trustedProxies) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil || host == "" {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	if host == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return isTrustedProxy(addr, app.trustedProxies)
+}
+
+func (app *app) isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
+	}
+	if !app.isTrustedProxyRequest(r) {
+		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
 // readSessionCookie reads __Host-aycorn_session on HTTPS requests (preventing
 // sibling-subdomain cookie shadowing) and aycorn_session on plain HTTP.
-func readSessionCookie(r *http.Request) (*http.Cookie, error) {
-	if isHTTPS(r) {
+func (app *app) readSessionCookie(r *http.Request) (*http.Cookie, error) {
+	if app.isHTTPS(r) {
 		return r.Cookie(secureSessionCookieName)
 	}
 	return r.Cookie(sessionCookieName)
 }
 
-func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
+func (app *app) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
 	secs := int(maxAge / time.Second)
 	if secs < 0 {
 		secs = 0
 	}
-	https := isHTTPS(r)
+	https := app.isHTTPS(r)
 	if https {
 		http.SetCookie(w, &http.Cookie{
 			Name:     secureSessionCookieName,
@@ -218,8 +239,8 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxA
 	})
 }
 
-func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	https := isHTTPS(r)
+func (app *app) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	https := app.isHTTPS(r)
 	if https {
 		http.SetCookie(w, &http.Cookie{
 			Name:     secureSessionCookieName,

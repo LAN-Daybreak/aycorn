@@ -109,7 +109,11 @@ export function InlineEquationElement(
       contentEditable={false}
     >
       {element.texExpression ? (
-        <div ref={katexRef} className="inline" />
+        <span
+          ref={(el) => {
+            katexRef.current = el as unknown as HTMLDivElement | null;
+          }}
+        />
       ) : (
         <span className="text-sm">equation</span>
       )}

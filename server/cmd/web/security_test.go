@@ -125,6 +125,17 @@ func TestSecurityHeadersCacheControlAndLogScrubbing(t *testing.T) {
 		t.Errorf("401 API Cache-Control = %q, want no-store", got)
 	}
 
+	// Untrusted peer sending X-Forwarded-Proto: https when AYCORN_TRUSTED_PROXIES
+	// is unset must NOT trigger HTTPS mode or HSTS.
+	spoofedXFP := httptest.NewRequest(http.MethodGet, "http://localhost:8000/healthz", nil)
+	spoofedXFP.RemoteAddr = "127.0.0.1:41234"
+	spoofedXFP.Header.Set("X-Forwarded-Proto", "https")
+	spoofedXFPRec := httptest.NewRecorder()
+	handler.ServeHTTP(spoofedXFPRec, spoofedXFP)
+	if got := spoofedXFPRec.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("untrusted X-Forwarded-Proto must not set HSTS, got %q", got)
+	}
+
 	// Non-API path gets security headers without API no-store override.
 	rootReq := httptest.NewRequest(http.MethodGet, "http://localhost:8000/healthz", nil)
 	rootRec := httptest.NewRecorder()
@@ -184,17 +195,41 @@ func TestCSRFSecFetchSiteDefenseInDepth(t *testing.T) {
 
 func TestHostCookiePrefixHardeningOnHTTPS(t *testing.T) {
 	a, _, handler := newTestApp(t, nil)
+	trusted, err := parseTrustedProxies("127.0.0.1/32")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+	a.trustedProxies = trusted
+
 	email := "host@example.invalid"
 	pw := "silver timber valley ridge"
 	if _, err := a.authService.CreateUser(email, "HostUser", pw); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
-	// Login over proxied HTTPS issues __Host-aycorn_session and expires aycorn_session.
+	// Untrusted peer spoofing X-Forwarded-Proto: https must NOT trigger __Host- cookie or HSTS.
+	untrustedRaw, _ := json.Marshal(map[string]string{"email": email, "password": pw})
+	untrustedReq := httptest.NewRequest(http.MethodPost, "http://aycorn.daybreak.build/api/auth/login", bytes.NewReader(untrustedRaw))
+	untrustedReq.Header.Set("X-Forwarded-Proto", "https")
+	untrustedReq.RemoteAddr = "198.51.100.7:50000"
+	untrustedRec := httptest.NewRecorder()
+	handler.ServeHTTP(untrustedRec, untrustedReq)
+	if untrustedRec.Code != http.StatusOK {
+		t.Fatalf("untrusted login: got %d (%s), want 200", untrustedRec.Code, untrustedRec.Body.String())
+	}
+	if findCookie(untrustedRec.Result(), secureSessionCookieName) != nil {
+		t.Fatal("untrusted X-Forwarded-Proto must not issue __Host- cookie")
+	}
+	if untrustedRec.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatal("untrusted X-Forwarded-Proto must not emit HSTS")
+	}
+
+	// Login over proxied HTTPS from a trusted proxy issues __Host-aycorn_session and expires aycorn_session.
 	raw, _ := json.Marshal(map[string]string{"email": email, "password": pw})
 	loginReq := httptest.NewRequest(http.MethodPost, "http://aycorn.daybreak.build/api/auth/login", bytes.NewReader(raw))
 	loginReq.Header.Set("X-Forwarded-Proto", "https")
-	loginReq.RemoteAddr = "203.0.113.20:50000"
+	loginReq.Header.Set("CF-Connecting-IP", "203.0.113.20")
+	loginReq.RemoteAddr = "127.0.0.1:50000"
 	loginRec := httptest.NewRecorder()
 	handler.ServeHTTP(loginRec, loginReq)
 	if loginRec.Code != http.StatusOK {
@@ -210,6 +245,7 @@ func TestHostCookiePrefixHardeningOnHTTPS(t *testing.T) {
 	// (blocks sibling-subdomain cookie shadowing).
 	shadowReq := httptest.NewRequest(http.MethodGet, "http://aycorn.daybreak.build/api/auth/me", nil)
 	shadowReq.Header.Set("X-Forwarded-Proto", "https")
+	shadowReq.RemoteAddr = "127.0.0.1:50001"
 	shadowReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: hostCookie.Value})
 	shadowRec := httptest.NewRecorder()
 	handler.ServeHTTP(shadowRec, shadowReq)
@@ -220,6 +256,7 @@ func TestHostCookiePrefixHardeningOnHTTPS(t *testing.T) {
 	// Sending __Host-aycorn_session on HTTPS succeeds.
 	okReq := httptest.NewRequest(http.MethodGet, "http://aycorn.daybreak.build/api/auth/me", nil)
 	okReq.Header.Set("X-Forwarded-Proto", "https")
+	okReq.RemoteAddr = "127.0.0.1:50002"
 	okReq.AddCookie(hostCookie)
 	okRec := httptest.NewRecorder()
 	handler.ServeHTTP(okRec, okReq)
@@ -230,6 +267,7 @@ func TestHostCookiePrefixHardeningOnHTTPS(t *testing.T) {
 	// Logout on HTTPS clears both __Host-aycorn_session and legacy aycorn_session.
 	logoutReq := httptest.NewRequest(http.MethodPost, "http://aycorn.daybreak.build/api/auth/logout", nil)
 	logoutReq.Header.Set("X-Forwarded-Proto", "https")
+	logoutReq.RemoteAddr = "127.0.0.1:50003"
 	logoutReq.AddCookie(hostCookie)
 	logoutRec := httptest.NewRecorder()
 	handler.ServeHTTP(logoutRec, logoutReq)
@@ -575,12 +613,15 @@ func TestBulkUpdateTaskPriorityValidationAndCoalesceDefense(t *testing.T) {
 		t.Fatalf("insert task: %v", err)
 	}
 
-	// Null priority, empty priority, unknown priority, bad stage/type values -> 400.
+	// Null priority, empty priority, unknown priority, unknown/lowercase keys, bad stage/type values -> 400.
 	badPayloads := []map[string]any{
 		{"Priority": nil},
 		{"Priority": ""},
 		{"Priority": "Critical"},
 		{"Priority": 123},
+		{"priority": nil},
+		{"priority": "Critical"},
+		{"unknownField": "x"},
 		{"Stage": 0},
 		{"Stage": 1.5},
 		{"Type": "abc"},
@@ -612,7 +653,8 @@ func TestBulkUpdateTaskPriorityValidationAndCoalesceDefense(t *testing.T) {
 		t.Fatalf("valid bulk update: got %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 
-	// Defense-in-depth: even if legacy DB has NULL priority, reads do not 500.
+	// Defense-in-depth: even if legacy DB has NULL priority, reads do not 500
+	// and saving the task with empty Priority heals it cleanly to "Medium".
 	if _, err := db.Exec(`UPDATE task SET priority = NULL WHERE id = ?;`, taskID); err != nil {
 		t.Fatalf("set legacy NULL priority: %v", err)
 	}
@@ -624,6 +666,30 @@ func TestBulkUpdateTaskPriorityValidationAndCoalesceDefense(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("GET %s with NULL priority row: got %d (%s), want 200", path, w.Code, w.Body.String())
 		}
+	}
+	healRaw, _ := json.Marshal(models.ChecklistTask{
+		Task: models.Task{
+			ID:        taskID,
+			Checklist: checklistID,
+			Stage:     openStageID,
+			Type:      models.TaskType{ID: typeID},
+			Name:      "Healed",
+			Priority:  "",
+		},
+	})
+	healReq := httptest.NewRequest(http.MethodPut, "http://localhost:8000/api/task", bytes.NewReader(healRaw))
+	healReq.AddCookie(cookie)
+	healRec := httptest.NewRecorder()
+	handler.ServeHTTP(healRec, healReq)
+	if healRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/task healing legacy NULL priority: got %d (%s), want 200", healRec.Code, healRec.Body.String())
+	}
+	var healedPrio string
+	if err := db.QueryRow(`SELECT priority FROM task WHERE id = ?;`, taskID).Scan(&healedPrio); err != nil {
+		t.Fatalf("query healed priority: %v", err)
+	}
+	if healedPrio != "Medium" {
+		t.Fatalf("healed priority = %q, want Medium", healedPrio)
 	}
 }
 

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { router } from "@/main";
 import { toast } from "sonner";
 import {
   AUTH_ME_QUERY_KEY,
@@ -111,7 +112,7 @@ export function useAuthMutations() {
     clearAycornLocalStorage();
     clearAuthSession(queryClient);
     broadcastAuthLogout();
-    window.history.replaceState(null, "", "/");
+    router.history.replace("/");
   };
 
   const login = useMutation<AuthUser, HttpError, { email: string; password: string }>({
