@@ -4,7 +4,7 @@ import {
   HoverCardTrigger,
   HoverCardContent,
 } from "@/components/ui/hover-card";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { LinkIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -12,7 +12,7 @@ import {
   stageBadgeClass,
   stageCalendarBadgeClass,
 } from "@/features/stage/stage-palette";
-import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationshipsQuery";
+import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
 import {
   groupRelationshipsByType,
   capitalize,

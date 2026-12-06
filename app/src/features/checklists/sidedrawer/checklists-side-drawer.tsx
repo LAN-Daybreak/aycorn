@@ -1,7 +1,7 @@
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import React, { useContext, useMemo } from "react";
 import { LandPlot } from "lucide-react";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
+import { ProjectContext } from "@/contexts/project-context";
 import {
   Drawer,
   DrawerContent,

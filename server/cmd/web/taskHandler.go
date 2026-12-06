@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,10 +12,6 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/timefmt"
 )
 
-// normalizedDateParam reads an optional RFC3339 date bound and converts it to
-// the canonical storage encoding, so the repo can compare it directly against
-// stored values. An empty param means "no bound"; a malformed one is a client
-// error, not a silently empty result set.
 func normalizedDateParam(q url.Values, key string) (string, error) {
 	raw := q.Get(key)
 	if raw == "" {
@@ -29,9 +24,6 @@ func normalizedDateParam(q url.Values, key string) (string, error) {
 	return normalized, nil
 }
 
-// presenceParam reads an optional date-presence filter. Empty means "no
-// constraint"; anything outside the known set is a client error rather than a
-// silently ignored param.
 func presenceParam(q url.Values, key string) (string, error) {
 	raw := q.Get(key)
 	if raw == "" || raw == "none" || raw == "any" {
@@ -40,9 +32,6 @@ func presenceParam(q url.Values, key string) (string, error) {
 	return "", fmt.Errorf("invalid %s: %q", key, raw)
 }
 
-// parseTaskFilters reads the task filter query params shared by every task
-// listing — the project-scoped one included — so a filter is parsed in exactly
-// one place. A malformed date or presence value is a client error.
 func parseTaskFilters(q url.Values) (*repos.TaskFilters, error) {
 	dates := map[string]string{}
 	for _, key := range []string{"plannedFrom", "plannedTo", "completedFrom", "completedTo"} {
@@ -63,25 +52,22 @@ func parseTaskFilters(q url.Values) (*repos.TaskFilters, error) {
 	}
 
 	return &repos.TaskFilters{
-		SearchQuery:    q.Get("search"),
-		ChecklistQuery: getQuerySlice(q, "checklist"),
-		TypeIDQuery:    getQuerySliceInt(q, "typeId"),
-		StageQuery:     getQuerySlice(q, "stage"),
-		PriorityQuery:  getQuerySlice(q, "priority"),
-		AssigneeQuery:  getQuerySlice(q, "assignee"),
-		ProjectIDQuery: getQuerySliceInt(q, "project"),
-		PlannedFrom:    dates["plannedFrom"],
-		PlannedTo:      dates["plannedTo"],
-		CompletedFrom:  dates["completedFrom"],
-		CompletedTo:    dates["completedTo"],
-
+		SearchQuery:       q.Get("search"),
+		ChecklistQuery:    getQuerySlice(q, "checklist"),
+		TypeIDQuery:       getQuerySliceInt(q, "typeId"),
+		StageQuery:        getQuerySlice(q, "stage"),
+		PriorityQuery:     getQuerySlice(q, "priority"),
+		AssigneeQuery:     getQuerySlice(q, "assignee"),
+		ProjectIDQuery:    getQuerySliceInt(q, "project"),
+		PlannedFrom:       dates["plannedFrom"],
+		PlannedTo:         dates["plannedTo"],
+		CompletedFrom:     dates["completedFrom"],
+		CompletedTo:       dates["completedTo"],
 		PlannedPresence:   presence["plannedPresence"],
 		CompletedPresence: presence["completedPresence"],
 	}, nil
 }
 
-// optionalIntParam reads an optional integer query param. Absent means nil; a
-// non-numeric value is a client error rather than a silently ignored filter.
 func optionalIntParam(q url.Values, key string) (*int, error) {
 	raw := q.Get(key)
 	if raw == "" {
@@ -100,14 +86,8 @@ func (app *app) getUpcomingTasks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
 	tasks, err := app.taskService.GetAllTasks(taskFilters)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, tasks)
+	respondOK(w, tasks, err)
 }
 
 func (app *app) getTaskFacets(w http.ResponseWriter, r *http.Request) {
@@ -116,226 +96,116 @@ func (app *app) getTaskFacets(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
 	facets, err := app.taskService.GetTaskFacets(projectID)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, facets)
+	respondOK(w, facets, err)
 }
 
 func (app *app) getAssignees(w http.ResponseWriter, r *http.Request) {
 	assignees, err := app.taskService.ListAssignees()
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, struct {
-		Assignees []string `json:"assignees"`
-	}{
-		Assignees: assignees,
-	})
+	respondOK(w, map[string][]string{"assignees": assignees}, err)
 }
 
 func (app *app) getTask(w http.ResponseWriter, r *http.Request) {
-	taskId, err := strconv.Atoi(r.PathValue("taskId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	taskId, ok := pathInt(w, r, "taskId")
+	if !ok {
 		return
 	}
-
 	task, err := app.taskService.GetTask(taskId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, task)
+	respondOK(w, task, err)
 }
 
 func (app *app) getTaskBody(w http.ResponseWriter, r *http.Request) {
-	taskId, err := strconv.Atoi(r.PathValue("taskId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	taskId, ok := pathInt(w, r, "taskId")
+	if !ok {
 		return
 	}
-
-	taskBody, err := app.taskService.GetTaskBody(taskId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, taskBody)
+	body, err := app.taskService.GetTaskBody(taskId)
+	respondOK(w, body, err)
 }
 
 func (app *app) putTaskBody(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-
-	taskId, err := strconv.Atoi(r.PathValue("taskId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	taskId, ok := pathInt(w, r, "taskId")
+	if !ok {
 		return
 	}
-
-	// The request body is the serialized Plate document (a JSON array) to store
-	// verbatim in the body column.
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		respondDecodeErr(w, err)
 		return
 	}
-
 	success, err := app.taskService.UpdateTaskBody(taskId, string(body))
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }
 
 func (app *app) postTask(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	task := models.ChecklistTask{}
-	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var task models.ChecklistTask
+	if !decodeJSON(w, r, &task) {
 		return
 	}
-
 	newTask, err := app.taskService.CreateChecklistTask(&task)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, newTask)
+	respondOK(w, newTask, err)
 }
 
 func (app *app) putTask(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	updatedTask := models.ChecklistTask{}
-	if err := json.NewDecoder(r.Body).Decode(&updatedTask); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var updatedTask models.ChecklistTask
+	if !decodeJSON(w, r, &updatedTask) {
 		return
 	}
-
 	success, err := app.taskService.UpdateTask(&updatedTask)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }
 
 func (app *app) bulkUpdateTasks(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
-		IDs     []int          `json:"ids"`
-		Changes map[string]any `json:"changes"`
-	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body bulkChangesBody
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.taskService.BulkUpdate(body.IDs, body.Changes)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) bulkDeleteTasks(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var ids []int
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
-
 	result, err := app.taskService.BulkDelete(ids)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
-// bulkMoveTasks repoints a selection at another project. `stage` is optional:
-// omit it when the destination project shares the source workflow (the tasks
-// keep their stages); send one when it doesn't, and it applies to every task.
 func (app *app) bulkMoveTasks(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs       []int `json:"ids"`
 		Checklist int   `json:"checklist"`
 		Stage     *int  `json:"stage"`
-	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.taskService.BulkMove(body.IDs, body.Checklist, body.Stage)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
-// bulkCopyTasks creates a new task per selected one. Both `checklist` and
-// `stage` are optional; omitting `checklist` keeps every copy in its source's
-// own project, which is the same-project "Duplicate".
 func (app *app) bulkCopyTasks(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs               []int `json:"ids"`
 		Checklist         *int  `json:"checklist"`
 		Stage             *int  `json:"stage"`
 		CopyRelationships bool  `json:"copyRelationships"`
-	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.taskService.BulkCopy(body.IDs, body.Checklist, body.Stage, body.CopyRelationships)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) deleteTask(w http.ResponseWriter, r *http.Request) {
-	taskId, err := strconv.Atoi(r.PathValue("taskId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	taskId, ok := pathInt(w, r, "taskId")
+	if !ok {
 		return
 	}
-
 	success, err := app.taskService.DeleteTask(taskId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }

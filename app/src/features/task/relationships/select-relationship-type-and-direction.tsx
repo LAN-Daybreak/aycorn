@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { LinkIcon } from "lucide-react";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import {
   Command,
   CommandEmpty,
@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useTaskRelationshipTypesQuery } from "@/features/task/relationships/queries/useTaskRelationshipTypesQuery";
+import { useTaskRelationshipTypesQuery } from "@/features/task/relationships/queries/useTaskRelationships";
 import { stageBadgeClass, stageStrokeClass } from "@/features/stage/stage-palette";
 import {
   RELATIONSHIP_BEHAVIORS,

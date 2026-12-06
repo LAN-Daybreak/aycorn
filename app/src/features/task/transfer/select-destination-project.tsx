@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
+import { CheckIcon, ChevronsUpDownIcon, PinIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -15,7 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ProjectIcon } from "@/features/projects/project-icon";
-import { useAllProjectsQuery } from "@/queries/useAllProjectsQuery";
+import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -88,6 +88,12 @@ export function SelectDestinationProject({
                 >
                   <ProjectIcon project={project} />
                   <span className="truncate">{project.Name}</span>
+                  {project.Pinned && (
+                    <PinIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-label="Pinned"
+                    />
+                  )}
                   <CheckIcon
                     className={cn(
                       "ml-auto size-4",

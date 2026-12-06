@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import {
   Drawer,
   DrawerContent,
+  DrawerDescription,
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
@@ -51,6 +52,7 @@ export function FilterDrawerFrame({
             Filters
             {activeCount > 0 && <Badge variant="secondary">{activeCount}</Badge>}
           </DrawerTitle>
+          <DrawerDescription className="sr-only">Filter tasks</DrawerDescription>
         </DrawerHeader>
 
         <div className="flex flex-col flex-1 overflow-y-auto px-3 pt-2 gap-4 justify-between">

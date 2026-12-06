@@ -6,6 +6,7 @@ import {
 } from "@/components/page/Page";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { McpSettingsPanel } from "@/features/mcp/mcp-settings-panel";
 import { EmptyPanel } from "@/features/settings/empty-panel";
 import { PreferencesPanel } from "@/features/settings/preferences-panel";
 import { createFileRoute } from "@tanstack/react-router";
@@ -21,12 +22,13 @@ function RouteComponent() {
       <PageContent>
         <PageTitle
           title="Settings"
-          description="Manage your preferences, AI behavior, and notifications."
+          description="Manage your preferences, MCP access, AI behavior, and notifications."
         />
 
         <Tabs defaultValue="preferences" className="flex-1 min-h-0">
           <TabsList>
             <TabsTrigger value="preferences">Preferences</TabsTrigger>
+            <TabsTrigger value="mcp">MCP &amp; Tokens</TabsTrigger>
             <TabsTrigger value="ai">Aycorn AI</TabsTrigger>
             <TabsTrigger value="notifications">Notifications</TabsTrigger>
           </TabsList>
@@ -35,6 +37,10 @@ function RouteComponent() {
 
           <TabsContent value="preferences" className="pt-4">
             <PreferencesPanel />
+          </TabsContent>
+
+          <TabsContent value="mcp" className="pt-4">
+            <McpSettingsPanel />
           </TabsContent>
 
           <TabsContent value="ai" className="pt-4">

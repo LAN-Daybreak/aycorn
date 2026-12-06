@@ -26,6 +26,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { copyToClipboard } from "@/utils/clipboard";
 
 export function CodeBlockElement(props: PlateElementProps<TCodeBlockElement>) {
   const { editor, element } = props;
@@ -167,10 +168,11 @@ function CopyButton({
   return (
     <Button
       onClick={() => {
-        void navigator.clipboard.writeText(
+        void copyToClipboard(
           typeof value === "function" ? value() : value,
-        );
-        setHasCopied(true);
+        )
+          .then(() => setHasCopied(true))
+          .catch(() => {});
       }}
       {...props}
     >

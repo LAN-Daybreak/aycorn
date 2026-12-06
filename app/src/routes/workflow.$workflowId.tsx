@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Page, PageContent, PageHeader } from "@/components/page/Page";
-import { useWorkflowDetailsQuery } from "@/features/workflows/shared/queries/useWorkflowDetailsQuery";
+import { useWorkflowDetailsQuery } from "@/features/workflows/shared/queries/useWorkflows";
 import { WorkflowPageHeader } from "@/features/workflows/details/workflow-page-header";
 import { StageTypeSummary } from "@/features/workflows/details/stage-type-summary";
 import { StageList } from "@/features/workflows/details/stage-list";

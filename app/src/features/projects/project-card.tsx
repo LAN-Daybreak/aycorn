@@ -1,8 +1,10 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { PinIcon } from "lucide-react";
 import { toast } from "sonner";
 import { EditableHeader } from "@/components/EditableHeader";
 import { RelativeTimeWithTooltip } from "@/components/relative-time-with-tooltip";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardAction,
@@ -17,8 +19,10 @@ import {
 } from "@/components/ui/tooltip";
 import { useFocusAndSelect } from "@/hooks/useFocusAndSelect";
 import { selectedItemClasses } from "@/hooks/useSelection";
-import { useProjectMutation } from "@/queries/useProjectMutation";
-import { useAllProjectsMutation } from "@/queries/useAllProjectsMutation";
+import {
+  useProjectMutation,
+  useAllProjectsMutation,
+} from "@/features/projects/queries/useProjects";
 import { ProjectCardMenu } from "@/features/projects/project-card-menu";
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
 import { cn } from "@/lib/utils";
@@ -170,6 +174,33 @@ export function ProjectCard({
           </CardTitle>
 
           <CardAction className="pointer-events-auto flex items-center gap-0.5">
+            {project.Pinned && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Unpin project"
+                    disabled={setPinned.isPending}
+                    className="text-muted-foreground hover:text-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      handleTogglePin();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.stopPropagation();
+                      }
+                    }}
+                  >
+                    <PinIcon className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Unpin project</TooltipContent>
+              </Tooltip>
+            )}
             {children}
             <ProjectCardMenu
               project={project}

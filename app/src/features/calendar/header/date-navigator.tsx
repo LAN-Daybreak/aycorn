@@ -7,7 +7,7 @@ import { useCalendar } from "@/features/calendar/contexts/calendar-context";
 
 import { navigateDate } from "@/features/calendar/helpers";
 
-import type { TCalendarView } from "@/features/calendar/types";
+import type { TCalendarView } from "@/features/calendar/interfaces";
 import { Settings } from "../settings/settings";
 
 interface IProps {

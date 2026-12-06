@@ -13,8 +13,8 @@ Parse as follows:
 Run these git commands:
 
 ```bash
-# Find the most recent tag (comparison base)
-git describe --tags --abbrev=0
+# Find the most recent tag reachable from the target branch (comparison base)
+git describe --tags --abbrev=0 <branch>
 
 # Get all commits from that tag to the tip of the target branch
 git log <tag>..<branch> --oneline --no-merges
@@ -23,7 +23,7 @@ git log <tag>..<branch> --oneline --no-merges
 git diff --stat <tag>..<branch>
 ```
 
-Use the output to understand the scope of the release: what features landed, what files changed, whether there are any schema migrations (look for new files under `server/migrations/`), and what qualifies as "under the hood."
+Use the output to understand the scope of the release: what features landed, what files changed, whether there are any schema migrations (look for new files under `server/internal/migrations/sql/`), and what qualifies as "under the hood."
 
 ## Phase 2 — Draft (plain prose, no codeblock)
 
@@ -63,14 +63,14 @@ Follow these rules precisely — they are extracted from v0.1.0–v0.1.2 release
    ```
    Omit this section entirely if there are no schema changes.
 
-5. **Known limitations** — always include this one-liner:
+5. **Known limitations** — always include this one-liner (update it if the release changes any of these):
    ```
-   Known limitations — alpha quality, localhost-only, no auth.
+   Known limitations — alpha quality; all accounts share one workspace (no per-user data).
    ```
 
-6. **Full Changelog link** — include this as the final line only if you can resolve both the previous tag and the new version tag from git:
+6. **Full Changelog link** — include this as the final line only if you can resolve both the previous tag and the new version tag from git. Derive `<owner>/<repo>` from `git remote get-url origin`; don't hardcode it:
    ```
-   **Full Changelog**: https://github.com/waseem-polus/aycorn/compare/<prev-tag>...<new-version-tag>
+   **Full Changelog**: https://github.com/<owner>/<repo>/compare/<prev-tag>...<new-version-tag>
    ```
    If the new version tag doesn't exist yet (pre-release preview), construct the URL using the branch tip or omit the line.
 

@@ -1,7 +1,7 @@
 import { useState, useContext, useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { LinkIcon, PlusIcon } from "lucide-react";
 import {
   stageBadgeClass,
@@ -9,10 +9,10 @@ import {
 } from "@/features/stage/stage-palette";
 import { RelationshipTaskRow } from "@/features/task/relationships/task-relationships-drawer/relationship-task-row";
 import { SelectRelationshipTask } from "@/features/task/relationships/select-relationship-task";
-import { useCreateTaskRelationshipMutation } from "@/features/task/relationships/queries/useCreateTaskRelationshipMutation";
+import { useCreateTaskRelationshipMutation } from "@/features/task/relationships/queries/useTaskRelationships";
 import type { RelationshipSection } from "@/features/task/relationships/relationships-grouping";
 import type { TaskWithProject } from "@/types/types";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { TaskContext } from "@/contexts/task-context";
 
 export function RelationshipCategorySection({
   category,

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { LinkIcon } from "lucide-react";
 import { SelectRelationshipTask } from "@/features/task/relationships/select-relationship-task";
 import { SelectRelationshipTypeAndDirection } from "@/features/task/relationships/select-relationship-type-and-direction";
-import { useBulkCreateTaskRelationshipsMutation } from "@/features/task/relationships/queries/useBulkCreateTaskRelationshipsMutation";
+import { useBulkCreateTaskRelationshipsMutation } from "@/features/task/relationships/queries/useTaskRelationships";
 import { pluralize } from "@/utils/pluralize";
 import type { TaskWithProject } from "@/types/types";
 

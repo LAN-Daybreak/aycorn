@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { TaskContext } from "@/contexts/task-context";
 import type { ChecklistTask, Task } from "@/types/types";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 

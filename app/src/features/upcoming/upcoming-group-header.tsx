@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { cn } from "@/lib/utils";
 import type { TaskGroup } from "@/features/upcoming/upcoming-grouping";
 import TaskPriorityIcon from "@/features/task/properties/icons/TaskPriorityIcon";
