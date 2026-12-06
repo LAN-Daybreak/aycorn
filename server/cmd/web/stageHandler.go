@@ -1,9 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -31,8 +28,7 @@ func (app *app) postStage(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		Type string `json:"type"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -55,8 +51,7 @@ func (app *app) putStage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updatedStage := models.Stage{}
-	if err := json.NewDecoder(r.Body).Decode(&updatedStage); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &updatedStage) {
 		return
 	}
 	updatedStage.ID = stageId
@@ -82,8 +77,7 @@ func (app *app) deleteStage(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		MoveTasksTo *int `json:"moveTasksTo"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -103,8 +97,7 @@ func (app *app) bulkSetStageType(w http.ResponseWriter, r *http.Request) {
 		IDs  []int  `json:"ids"`
 		Type string `json:"type"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -124,8 +117,7 @@ func (app *app) bulkSetStageColor(w http.ResponseWriter, r *http.Request) {
 		IDs   []int  `json:"ids"`
 		Color string `json:"color"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -145,8 +137,7 @@ func (app *app) bulkSetStageIcon(w http.ResponseWriter, r *http.Request) {
 		IDs  []int  `json:"ids"`
 		Icon string `json:"icon"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -166,8 +157,7 @@ func (app *app) bulkDeleteStages(w http.ResponseWriter, r *http.Request) {
 		IDs          []int          `json:"ids"`
 		TaskMappings map[string]int `json:"taskMappings"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -204,8 +194,7 @@ func (app *app) bulkMoveStages(w http.ResponseWriter, r *http.Request) {
 		IDs      []int `json:"ids"`
 		BeforeID *int  `json:"beforeId"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -228,8 +217,7 @@ func (app *app) putWorkflowStagesOrder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	orderedIds := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&orderedIds); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &orderedIds) {
 		return
 	}
 

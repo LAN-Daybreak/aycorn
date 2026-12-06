@@ -69,6 +69,9 @@ var bulkTaskTypeUpdatableColumns = map[string]string{
 }
 
 func (s *TaskTypeService) BulkUpdate(ids []int, changes map[string]any) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -99,6 +102,12 @@ func (s *TaskTypeService) BulkUpdate(ids []int, changes map[string]any) (models.
 // matching how stage bulk-delete skips the open stage. Every non-default type
 // that still holds tasks must map to a surviving type.
 func (s *TaskTypeService) BulkDelete(ids []int, taskMappings map[int]int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
+	if err := checkBulkLimit(len(taskMappings)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil

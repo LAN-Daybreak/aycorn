@@ -218,6 +218,9 @@ func (s *ProjectService) CreateProject(workflowId int, folderId int) (int64, err
 }
 
 func (s *ProjectService) BulkSetPinned(ids []int, pinned bool) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -233,6 +236,9 @@ func (s *ProjectService) BulkSetPinned(ids []int, pinned bool) (models.BulkResul
 }
 
 func (s *ProjectService) BulkSetArchived(ids []int, archived bool) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -248,6 +254,9 @@ func (s *ProjectService) BulkSetArchived(ids []int, archived bool) (models.BulkR
 }
 
 func (s *ProjectService) BulkSetFolder(ids []int, folderId int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -274,6 +283,9 @@ var ErrInvalidPinnedOrder = errors.New("pinned order must be a permutation of th
 // full set, since ReorderPinned only rewrites the indices it is handed and a
 // partial list would leave duplicate sortIndex values behind.
 func (s *ProjectService) ReorderPinnedProjects(ids []int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 
 	current, err := s.ProjectRepo.PinnedIDs()
@@ -355,6 +367,9 @@ var bulkProjectUpdatableColumns = map[string]string{
 }
 
 func (s *ProjectService) BulkUpdate(ids []int, changes map[string]any) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -381,6 +396,9 @@ func (s *ProjectService) BulkUpdate(ids []int, changes map[string]any) (models.B
 }
 
 func (s *ProjectService) BulkDeleteProjects(ids []int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil

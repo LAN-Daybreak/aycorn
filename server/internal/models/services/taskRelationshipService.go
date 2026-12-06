@@ -73,6 +73,9 @@ func (s *TaskRelationshipService) UpdateRelationshipTypeNames(id int, fromName, 
 }
 
 func (s *TaskRelationshipService) BulkUpdateBehavior(ids []int, behavior string) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -92,6 +95,9 @@ func (s *TaskRelationshipService) BulkUpdateBehavior(ids []int, behavior string)
 }
 
 func (s *TaskRelationshipService) BulkDeleteRelationshipTypes(ids []int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -133,6 +139,9 @@ func (s *TaskRelationshipService) CreateRelationship(fromTaskID, toTaskID, typeI
 // insertion; both that and any exact-duplicate triple (already linked) count
 // toward Skipped rather than Failed.
 func (s *TaskRelationshipService) BulkCreateRelationships(typeID int, direction string, targetTaskID int, taskIDs []int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(taskIDs)); err != nil {
+		return models.BulkResult{}, err
+	}
 	taskIDs = dedupeInts(taskIDs)
 	total := len(taskIDs)
 	if total == 0 {

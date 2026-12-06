@@ -11,6 +11,7 @@ import { ItemTitle } from "@/components/ui/item";
 import { ProjectContext } from "@/contexts/project/ProjectContext";
 import { TaskContext } from "@/contexts/task/TaskContext";
 import { useTaskMutation } from "@/queries/useTaskMutation";
+import { handlePlainTextPaste } from "@/utils/plain-text-paste";
 
 export function ListViewTaskName() {
   const { state: task, setState: setTask } = useContext(TaskContext);
@@ -41,6 +42,7 @@ export function ListViewTaskName() {
               update.mutate(updated);
             }
           }}
+          onPaste={(e) => handlePlainTextPaste(e)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();

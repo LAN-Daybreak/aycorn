@@ -53,5 +53,8 @@ func (s *TaskTypeCategoryService) Delete(id int, transferCategoryID int) error {
 }
 
 func (s *TaskTypeCategoryService) Reorder(ids []int) error {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return err
+	}
 	return s.CategoryRepo.Reorder(ids)
 }

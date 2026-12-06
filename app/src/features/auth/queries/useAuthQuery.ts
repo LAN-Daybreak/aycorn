@@ -3,7 +3,9 @@ import { toast } from "sonner";
 import {
   AUTH_ME_QUERY_KEY,
   HttpError,
+  broadcastAuthLogout,
   clearAuthSession,
+  clearAycornLocalStorage,
   isUnauthorizedError,
   markNewAuthSession,
   trackSessionChange,
@@ -105,7 +107,15 @@ export function useAuthMeQuery() {
 export function useAuthMutations() {
   const queryClient = useQueryClient();
 
+  const finishLogout = () => {
+    clearAycornLocalStorage();
+    clearAuthSession(queryClient);
+    broadcastAuthLogout();
+    window.history.replaceState(null, "", "/");
+  };
+
   const login = useMutation<AuthUser, HttpError, { email: string; password: string }>({
+    gcTime: 0,
     // Tracked so a stale-401 check waits for the new cookie before signing out.
     mutationFn: ({ email, password }) =>
       trackSessionChange(requestLogin(email, password)),
@@ -129,11 +139,11 @@ export function useAuthMutations() {
       }
     },
     onSuccess: () => {
-      clearAuthSession(queryClient);
+      finishLogout();
     },
     onError: (error) => {
       if (isUnauthorizedError(error)) {
-        clearAuthSession(queryClient);
+        finishLogout();
         return;
       }
       toast.error(error.message || "Failed to sign out.");
@@ -147,6 +157,7 @@ export function useChangePasswordMutation() {
   const queryClient = useQueryClient();
 
   return useMutation<void, HttpError, { current: string; next: string }>({
+    gcTime: 0,
     // Tracked so a stale-401 check waits for the new cookie before signing out.
     mutationFn: ({ current, next }) =>
       trackSessionChange(requestPasswordChange(current, next)),

@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -14,7 +16,10 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 )
 
-const sessionCookieName = "aycorn_session"
+const (
+	sessionCookieName       = "aycorn_session"
+	secureSessionCookieName = "__Host-aycorn_session"
+)
 
 type authContextKey struct{}
 
@@ -88,12 +93,20 @@ func originMatchesRequest(origin string, r *http.Request) bool {
 	return normalizeOriginHost(u.Host, originScheme) == normalizeOriginHost(r.Host, reqScheme)
 }
 
-// withCSRF rejects mutating /api/* requests whose Origin header is present and
-// does not match the request's effective origin (scheme + host + port).
-// Requests without an Origin header (e.g. non-browser clients) are allowed.
+// withCSRF rejects mutating /api/* requests with Sec-Fetch-Site: cross-site or
+// whose Origin header is present and does not match the request's effective
+// origin (scheme + host + port). Requests without browser Origin/Sec-Fetch-Site
+// headers (e.g. non-browser clients) are allowed.
 func withCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) && isMutatingMethod(r.Method) {
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				writeJSON(w, http.StatusForbidden, authErrorResponse{
+					Error:   "forbidden",
+					Message: "Cross-origin request rejected.",
+				})
+				return
+			}
 			if origin := r.Header.Get("Origin"); origin != "" {
 				if !originMatchesRequest(origin, r) {
 					writeJSON(w, http.StatusForbidden, authErrorResponse{
@@ -118,7 +131,7 @@ func (app *app) withAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		cookie, err := r.Cookie(sessionCookieName)
+		cookie, err := readSessionCookie(r)
 		if err != nil || cookie.Value == "" {
 			writeJSON(w, http.StatusUnauthorized, authErrorResponse{
 				Error:   "unauthorized",
@@ -156,10 +169,43 @@ func isHTTPS(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
+// readSessionCookie reads __Host-aycorn_session on HTTPS requests (preventing
+// sibling-subdomain cookie shadowing) and aycorn_session on plain HTTP.
+func readSessionCookie(r *http.Request) (*http.Cookie, error) {
+	if isHTTPS(r) {
+		return r.Cookie(secureSessionCookieName)
+	}
+	return r.Cookie(sessionCookieName)
+}
+
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
 	secs := int(maxAge / time.Second)
 	if secs < 0 {
 		secs = 0
+	}
+	https := isHTTPS(r)
+	if https {
+		http.SetCookie(w, &http.Cookie{
+			Name:     secureSessionCookieName,
+			Value:    token,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   true,
+			MaxAge:   secs,
+		})
+		// Expire any legacy unprefixed cookie when operating over HTTPS.
+		http.SetCookie(w, &http.Cookie{
+			Name:     sessionCookieName,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   true,
+			MaxAge:   -1,
+			Expires:  time.Unix(0, 0),
+		})
+		return
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -167,31 +213,139 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxA
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   false,
 		MaxAge:   secs,
 	})
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	https := isHTTPS(r)
+	if https {
+		http.SetCookie(w, &http.Cookie{
+			Name:     secureSessionCookieName,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   true,
+			MaxAge:   -1,
+			Expires:  time.Unix(0, 0),
+		})
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   https,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 	})
 }
 
-func clientIP(r *http.Request) string {
+// parseTrustedProxies parses a comma-separated list of IP addresses or CIDRs
+// (e.g. "127.0.0.1/32,172.16.0.0/12,10.0.0.0/8") from AYCORN_TRUSTED_PROXIES.
+func parseTrustedProxies(envVal string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(envVal) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(envVal, ",")
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, raw := range parts {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			p, err := netip.ParsePrefix(entry)
+			if err != nil {
+				return nil, fmt.Errorf("invalid CIDR %q: %w", entry, err)
+			}
+			addr := p.Addr().Unmap()
+			bits := p.Bits()
+			if p.Addr().Is4In6() && bits >= 96 {
+				bits -= 96
+			}
+			prefixes = append(prefixes, netip.PrefixFrom(addr, bits).Masked())
+		} else {
+			addr, err := netip.ParseAddr(entry)
+			if err != nil {
+				return nil, fmt.Errorf("invalid IP %q: %w", entry, err)
+			}
+			addr = addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+	}
+	return prefixes, nil
+}
+
+func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
+	if !addr.IsValid() || len(trusted) == 0 {
+		return false
+	}
+	unmapped := addr.Unmap()
+	for _, p := range trusted {
+		if p.Contains(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractClientIP returns the client IP for rate limiting and lockout checks.
+// Proxy headers (CF-Connecting-IP, X-Forwarded-For) are honored ONLY when the
+// immediate peer (r.RemoteAddr) falls inside trustedProxies; otherwise they are
+// ignored completely to prevent IP spoofing.
+func extractClientIP(r *http.Request, trustedProxies []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
+	if err != nil || host == "" {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	if host == "" {
+		return "unknown"
+	}
+
+	remoteAddr, parseErr := netip.ParseAddr(host)
+	if parseErr != nil {
 		return host
 	}
-	if addr := strings.TrimSpace(r.RemoteAddr); addr != "" {
-		return addr
+	remoteAddr = remoteAddr.Unmap()
+
+	if !isTrustedProxy(remoteAddr, trustedProxies) {
+		return remoteAddr.String()
 	}
-	return "unknown"
+
+	// 1. Prefer CF-Connecting-IP when valid.
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		if cfAddr, err := netip.ParseAddr(cf); err == nil {
+			return cfAddr.Unmap().String()
+		}
+	}
+
+	// 2. Fall back to right-most untrusted hop in X-Forwarded-For.
+	xffHeaders := r.Header.Values("X-Forwarded-For")
+	for i := len(xffHeaders) - 1; i >= 0; i-- {
+		hops := strings.Split(xffHeaders[i], ",")
+		for j := len(hops) - 1; j >= 0; j-- {
+			hop := strings.TrimSpace(hops[j])
+			if hop == "" {
+				continue
+			}
+			hopAddr, err := netip.ParseAddr(hop)
+			if err != nil {
+				continue
+			}
+			hopAddr = hopAddr.Unmap()
+			if !isTrustedProxy(hopAddr, trustedProxies) {
+				return hopAddr.String()
+			}
+		}
+	}
+
+	return remoteAddr.String()
+}
+
+func (app *app) clientIP(r *http.Request) string {
+	return extractClientIP(r, app.trustedProxies)
 }

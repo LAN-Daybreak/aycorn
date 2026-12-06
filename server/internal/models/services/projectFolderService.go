@@ -75,5 +75,8 @@ func (s *ProjectFolderService) Delete(id int, transferFolderID int) error {
 }
 
 func (s *ProjectFolderService) Reorder(ids []int) error {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return err
+	}
 	return s.FolderRepo.Reorder(ids)
 }

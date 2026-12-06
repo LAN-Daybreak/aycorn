@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -34,9 +33,10 @@ type createRelationshipTypeBody struct {
 }
 
 func (app *app) postTaskRelationshipType(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
 	var body createRelationshipTypeBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -57,6 +57,8 @@ type updateRelationshipTypeBody struct {
 }
 
 func (app *app) putTaskRelationshipType(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -64,8 +66,7 @@ func (app *app) putTaskRelationshipType(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var body updateRelationshipTypeBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -86,6 +87,8 @@ type updateRelationshipTypeIconBody struct {
 }
 
 func (app *app) patchTaskRelationshipTypeIcon(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -93,8 +96,7 @@ func (app *app) patchTaskRelationshipTypeIcon(w http.ResponseWriter, r *http.Req
 	}
 
 	var body updateRelationshipTypeIconBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -116,6 +118,8 @@ type updateRelationshipTypeNamesBody struct {
 }
 
 func (app *app) patchTaskRelationshipTypeNames(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -123,8 +127,7 @@ func (app *app) patchTaskRelationshipTypeNames(w http.ResponseWriter, r *http.Re
 	}
 
 	var body updateRelationshipTypeNamesBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -149,8 +152,7 @@ func (app *app) bulkUpdateRelationshipTypeBehavior(w http.ResponseWriter, r *htt
 	defer r.Body.Close()
 
 	var body bulkUpdateRelationshipTypeBehaviorBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -167,8 +169,7 @@ func (app *app) bulkDeleteRelationshipTypes(w http.ResponseWriter, r *http.Reque
 	defer r.Body.Close()
 
 	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
 
@@ -238,9 +239,10 @@ func (app *app) deleteTaskRelationship(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *app) createTaskRelationship(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
 	var body createRelationshipBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -263,8 +265,7 @@ func (app *app) bulkCreateTaskRelationships(w http.ResponseWriter, r *http.Reque
 	defer r.Body.Close()
 
 	var body bulkCreateRelationshipBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 

@@ -13,6 +13,7 @@ import {
 import { AuthGate } from "@/features/auth/auth-gate";
 import {
   handleUnauthorized,
+  installAuthBroadcastListener,
   installAuthFetchInterceptor,
   isUnauthorizedError,
 } from "@/features/auth/auth-session";
@@ -49,6 +50,7 @@ export const queryClient = new QueryClient({
 installAuthFetchInterceptor((requestEpoch) => {
   handleUnauthorized(queryClient, requestEpoch);
 });
+installAuthBroadcastListener(queryClient);
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem>

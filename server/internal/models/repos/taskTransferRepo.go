@@ -39,6 +39,38 @@ func (repo *TaskRepo) ResolveDestination(checklistId int) (*TransferDestination,
 	return &dest, nil
 }
 
+// WorkflowIDsForTasks returns the distinct workflow IDs for the projects
+// owning the given tasks.
+func (repo *TaskRepo) WorkflowIDsForTasks(ids []int) ([]int, error) {
+	if len(ids) == 0 {
+		return []int{}, nil
+	}
+
+	placeholders, args := intIdPlaceholders(ids)
+	query := `
+		SELECT DISTINCT p.workflow
+		FROM task t
+		INNER JOIN checklist c ON c.id = t.checklist
+		INNER JOIN project p ON p.id = c.project
+		WHERE t.id IN (` + placeholders + `);
+	`
+	rows, err := repo.DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	workflowIDs := []int{}
+	for rows.Next() {
+		var wfID int
+		if err := rows.Scan(&wfID); err != nil {
+			return nil, err
+		}
+		workflowIDs = append(workflowIDs, wfID)
+	}
+	return workflowIDs, rows.Err()
+}
+
 // FindManyForTransfer loads the full rows a move/copy needs, body included.
 // Mirrors FindOneWithProject's column list — nullable text columns are
 // COALESCE'd because database/sql cannot scan NULL into a string.
@@ -61,7 +93,7 @@ func (repo *TaskRepo) FindManyForTransfer(ids []int) ([]models.TaskWithProject, 
 			t.hasTimePlannedEnd,
 			t.timeCompleted,
 			COALESCE(t.assignee, ''),
-			t.priority,
+			COALESCE(t.priority, ''),
 			t.stage,
 			t.checklist,
 			c.name,

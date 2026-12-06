@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -22,8 +21,7 @@ func (app *app) postTaskType(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	tt := models.TaskType{}
-	if err := json.NewDecoder(r.Body).Decode(&tt); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &tt) {
 		return
 	}
 
@@ -45,8 +43,7 @@ func (app *app) putTaskType(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tt := models.TaskType{}
-	if err := json.NewDecoder(r.Body).Decode(&tt); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &tt) {
 		return
 	}
 	tt.ID = id
@@ -71,8 +68,7 @@ func (app *app) deleteTaskType(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		TransferTypeID int `json:"transferTypeId"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -90,8 +86,7 @@ func (app *app) bulkUpdateTaskTypes(w http.ResponseWriter, r *http.Request) {
 		IDs     []int          `json:"ids"`
 		Changes map[string]any `json:"changes"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -110,8 +105,7 @@ func (app *app) bulkDeleteTaskTypes(w http.ResponseWriter, r *http.Request) {
 		IDs          []int          `json:"ids"`
 		TaskMappings map[string]int `json:"taskMappings"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 

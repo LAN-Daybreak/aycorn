@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -39,8 +38,7 @@ func (app *app) putProjectFolder(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		Name string `json:"name"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -64,8 +62,7 @@ func (app *app) deleteProjectFolder(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		TransferFolderID int `json:"transferFolderId"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -86,8 +83,7 @@ func (app *app) putProjectFolderReorder(w http.ResponseWriter, r *http.Request) 
 	body := struct {
 		IDs []int `json:"ids"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 

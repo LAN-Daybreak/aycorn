@@ -125,11 +125,12 @@ ORDER BY pin.sortIndex ASC, p.id ASC;`
 	return projects, nil
 }
 
-// UpdateProject deliberately does not write `pinned` or `archived`: pinning
-// lives in pinned_project, and archiving has to force-unpin in the same tx.
+// UpdateProject deliberately does not write `pinned`, `archived`, or `workflow`:
+// pinning lives in pinned_project, archiving has to force-unpin in the same tx,
+// and workflow switches must go through SwitchWorkflow so task stages are remapped.
 func (repo *ProjectRepo) UpdateProject(project *models.Project) (bool, error) {
-	query := "UPDATE project SET name = ?, workflow = ?, folder = ?, icon = ?, color = ? WHERE id = ?;"
-	res, err := repo.DB.Exec(query, project.Name, project.Workflow, project.Folder, project.Icon, project.Color, project.ID)
+	query := "UPDATE project SET name = ?, folder = ?, icon = ?, color = ? WHERE id = ?;"
+	res, err := repo.DB.Exec(query, project.Name, project.Folder, project.Icon, project.Color, project.ID)
 	if err != nil {
 		return false, err
 	}

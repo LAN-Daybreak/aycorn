@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -185,7 +184,7 @@ func (app *app) putTaskBody(w http.ResponseWriter, r *http.Request) {
 	// verbatim in the body column.
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		respondDecodeErr(w, err)
 		return
 	}
 
@@ -202,8 +201,7 @@ func (app *app) postTask(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	task := models.ChecklistTask{}
-	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &task) {
 		return
 	}
 
@@ -220,8 +218,7 @@ func (app *app) putTask(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	updatedTask := models.ChecklistTask{}
-	if err := json.NewDecoder(r.Body).Decode(&updatedTask); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &updatedTask) {
 		return
 	}
 
@@ -241,8 +238,7 @@ func (app *app) bulkUpdateTasks(w http.ResponseWriter, r *http.Request) {
 		IDs     []int          `json:"ids"`
 		Changes map[string]any `json:"changes"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -259,8 +255,7 @@ func (app *app) bulkDeleteTasks(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
 
@@ -284,8 +279,7 @@ func (app *app) bulkMoveTasks(w http.ResponseWriter, r *http.Request) {
 		Checklist int   `json:"checklist"`
 		Stage     *int  `json:"stage"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -310,8 +304,7 @@ func (app *app) bulkCopyTasks(w http.ResponseWriter, r *http.Request) {
 		Stage             *int  `json:"stage"`
 		CopyRelationships bool  `json:"copyRelationships"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 

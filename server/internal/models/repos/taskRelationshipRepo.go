@@ -264,16 +264,48 @@ func (repo *TaskRelationshipRepo) DeleteMany(ids []int) (int, error) {
 
 	placeholders, args := intIdPlaceholders(ids)
 
-	if _, err := tx.Exec(
-		"DELETE FROM task_relationship WHERE relationshipType IN ("+placeholders+");",
+	// Only non-system relationship types may be deleted. Select the eligible
+	// IDs first so system relationship links are never erased.
+	rows, err := tx.Query(
+		"SELECT id FROM task_relationship_type WHERE id IN ("+placeholders+") AND isSystem = 0;",
 		args...,
+	)
+	if err != nil {
+		return 0, err
+	}
+	eligible := []int{}
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		eligible = append(eligible, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	if len(eligible) == 0 {
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+
+	eligPlaceholders, eligArgs := intIdPlaceholders(eligible)
+
+	if _, err := tx.Exec(
+		"DELETE FROM task_relationship WHERE relationshipType IN ("+eligPlaceholders+");",
+		eligArgs...,
 	); err != nil {
 		return 0, err
 	}
 
 	res, err := tx.Exec(
-		"DELETE FROM task_relationship_type WHERE id IN ("+placeholders+") AND isSystem=0;",
-		args...,
+		"DELETE FROM task_relationship_type WHERE id IN ("+eligPlaceholders+") AND isSystem = 0;",
+		eligArgs...,
 	)
 	if err != nil {
 		return 0, err

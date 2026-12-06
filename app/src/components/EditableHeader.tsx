@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { handlePlainTextPaste } from "@/utils/plain-text-paste";
 import {
   forwardRef,
   useEffect,
@@ -60,6 +61,7 @@ export const EditableHeader = forwardRef(function (
         setValue(e.target.textContent ?? "");
         onBlur(e);
       }}
+      onPaste={(e) => handlePlainTextPaste(e)}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();

@@ -61,8 +61,8 @@ func (repo *TaskRepo) InProject(projectId int, taskFilters *TaskFilters) ([]mode
 		    t.hasTimePlannedStart,
 		    t.hasTimePlannedEnd,
 		    t.timeCompleted,
-		    t.assignee,
-		    t.priority,
+		    COALESCE(t.assignee, ''),
+		    COALESCE(t.priority, ''),
 			t.stage,
 			` + taskTypeSelect + `
 		FROM checklist c
@@ -147,9 +147,9 @@ func (repo *TaskRepo) CreateTask(newTask *models.ChecklistTask) (*models.Checkli
 }
 
 func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
-	// body is deliberately not updated here — it is written only through
-	// UpdateTaskBody so that property/name/stage/date edits (which often carry
-	// a task object with no loaded body) can never clobber the stored body.
+	// body and timeCompleted are deliberately not written here: body is owned
+	// by UpdateTaskBody (preventing property edits from clobbering rich text),
+	// and timeCompleted is managed by the stage-transition SQLite triggers.
 	query := `
 		UPDATE task SET
 			name = ?,
@@ -158,7 +158,6 @@ func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
 			timePlannedEnd = ?,
 			hasTimePlannedStart = ?,
 			hasTimePlannedEnd = ?,
-			timeCompleted = ?,
 			assignee = ?,
 			priority = ?,
 			type = ?,
@@ -174,7 +173,6 @@ func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
 		timefmt.Format(task.TimePlannedEnd),
 		task.HasTimePlannedStart,
 		task.HasTimePlannedEnd,
-		timefmt.Format(task.TimeCompleted),
 		task.Assignee,
 		task.Priority,
 		task.Type.ID,
@@ -214,7 +212,7 @@ func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 		SELECT
 			t.id,
 			t.name,
-			t.body,
+			COALESCE(t.body, '[]'),
 			t.timeCreated,
 			t.timeModified,
 			t.timePlannedStart,
@@ -222,8 +220,8 @@ func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 			t.hasTimePlannedStart,
 			t.hasTimePlannedEnd,
 			t.timeCompleted,
-			t.assignee,
-			t.priority,
+			COALESCE(t.assignee, ''),
+			COALESCE(t.priority, ''),
 			t.stage,
 			t.checklist,
 			c.name,
@@ -373,7 +371,7 @@ func (repo *TaskRepo) FindOneWithProject(taskId int) (*models.TaskWithProject, e
 			t.hasTimePlannedEnd,
 			t.timeCompleted,
 			COALESCE(t.assignee, ''),
-			t.priority,
+			COALESCE(t.priority, ''),
 			t.stage,
 			t.checklist,
 			c.name,
@@ -445,7 +443,7 @@ func (repo *TaskRepo) AllTasks(taskFilters *TaskFilters) ([]models.TaskWithProje
 		    t.hasTimePlannedEnd,
 		    t.timeCompleted,
 		    COALESCE(t.assignee, ''),
-		    t.priority,
+		    COALESCE(t.priority, ''),
 			t.stage,
 			` + taskTypeSelect + `
 		FROM checklist c

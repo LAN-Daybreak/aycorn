@@ -26,6 +26,10 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isMaxBytesError(err) {
+			writeMaxBytesError(w)
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, authErrorResponse{
 			Error:   "bad_request",
 			Message: services.ErrInvalidInput.Error(),
@@ -33,7 +37,7 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, token, maxAge, err := app.authService.Login(clientIP(r), body.Email, body.Password)
+	user, token, maxAge, err := app.authService.Login(app.clientIP(r), body.Email, body.Password)
 	if err != nil {
 		var rlErr *services.RateLimitError
 		if errors.As(err, &rlErr) {
@@ -80,7 +84,7 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *app) postAuthLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
+	if cookie, err := readSessionCookie(r); err == nil && cookie.Value != "" {
 		if err := app.authService.Logout(cookie.Value); err != nil {
 			log.Println("logout:", err)
 			writeJSON(w, http.StatusInternalServerError, authErrorResponse{
@@ -108,7 +112,7 @@ func (app *app) getAuthMe(w http.ResponseWriter, r *http.Request) {
 
 func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r.Context())
-	cookie, err := r.Cookie(sessionCookieName)
+	cookie, err := readSessionCookie(r)
 	if user == nil || err != nil || cookie.Value == "" {
 		writeJSON(w, http.StatusUnauthorized, authErrorResponse{
 			Error:   "unauthorized",
@@ -125,6 +129,10 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 		Next    string `json:"next"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isMaxBytesError(err) {
+			writeMaxBytesError(w)
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, authErrorResponse{
 			Error:   "bad_request",
 			Message: "Enter your current and new password.",
@@ -133,7 +141,7 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newToken, maxAge, err := app.authService.ChangePassword(
-		clientIP(r),
+		app.clientIP(r),
 		user.ID,
 		cookie.Value,
 		body.Current,

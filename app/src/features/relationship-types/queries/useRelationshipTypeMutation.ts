@@ -1,4 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  AUTH_ME_QUERY_KEY,
+  getAuthEpoch,
+  isAuthSessionCurrent,
+} from "@/features/auth/auth-session";
 import { BEHAVIOR_COLOR } from "@/features/relationship-types/behavior-constants";
 import type { BulkResult, TaskRelationshipType } from "@/types/types";
 
@@ -6,13 +11,23 @@ export function useRelationshipTypeMutation() {
   const queryClient = useQueryClient();
 
   const invalidate = () => {
+    if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ["taskRelationshipTypes"] });
   };
 
   // Patches the confirmed change into every cached list (across search/behavior
   // filter variants) instead of invalidating, so editing one row doesn't
   // refetch and re-render the whole table.
-  const patchType = (id: number, patch: Partial<TaskRelationshipType>) => {
+  const patchType = (
+    id: number,
+    patch: Partial<TaskRelationshipType>,
+    authEpoch: number | undefined,
+  ) => {
+    if (authEpoch === undefined || !isAuthSessionCurrent(queryClient, authEpoch)) {
+      return;
+    }
     queryClient.setQueriesData<TaskRelationshipType[]>(
       { queryKey: ["taskRelationshipTypes"] },
       (old) =>
@@ -57,14 +72,19 @@ export function useRelationshipTypeMutation() {
       });
       if (!res.ok) throw new Error(await res.text());
     },
-    onSuccess: (_data, type) => {
-      patchType(type.ID, {
-        FromName: type.FromName,
-        ToName: type.ToName,
-        Behavior: type.Behavior,
-        Icon: type.Icon,
-        Color: BEHAVIOR_COLOR[type.Behavior] ?? "gray",
-      });
+    onMutate: () => ({ authEpoch: getAuthEpoch() }),
+    onSuccess: (_data, type, context) => {
+      patchType(
+        type.ID,
+        {
+          FromName: type.FromName,
+          ToName: type.ToName,
+          Behavior: type.Behavior,
+          Icon: type.Icon,
+          Color: BEHAVIOR_COLOR[type.Behavior] ?? "gray",
+        },
+        context?.authEpoch,
+      );
     },
   });
 
@@ -77,7 +97,9 @@ export function useRelationshipTypeMutation() {
       });
       if (!res.ok) throw new Error(await res.text());
     },
-    onSuccess: (_data, { id, icon }) => patchType(id, { Icon: icon }),
+    onMutate: () => ({ authEpoch: getAuthEpoch() }),
+    onSuccess: (_data, { id, icon }, context) =>
+      patchType(id, { Icon: icon }, context?.authEpoch),
   });
 
   const updateRelationshipTypeNames = useMutation({
@@ -97,8 +119,9 @@ export function useRelationshipTypeMutation() {
       });
       if (!res.ok) throw new Error(await res.text());
     },
-    onSuccess: (_data, { id, fromName, toName }) =>
-      patchType(id, { FromName: fromName, ToName: toName }),
+    onMutate: () => ({ authEpoch: getAuthEpoch() }),
+    onSuccess: (_data, { id, fromName, toName }, context) =>
+      patchType(id, { FromName: fromName, ToName: toName }, context?.authEpoch),
   });
 
   const deleteRelationshipType = useMutation({

@@ -205,15 +205,20 @@ func TestLoginMeProtectedRouteAndLogoutFlow(t *testing.T) {
 		t.Fatalf("expected login cookie MaxAge=%d (90d), got %d", wantMaxAge, cookie.MaxAge)
 	}
 
-	// Valid login over HTTPS sets Secure=true.
+	// Valid login over HTTPS sets __Host-aycorn_session with Secure=true and
+	// expires any legacy aycorn_session cookie.
 	httpsReq := httptest.NewRequest(http.MethodPost, "https://aycorn.example/api/auth/login", bytes.NewReader(raw))
 	httpsReq.TLS = &tls.ConnectionState{}
 	httpsReq.RemoteAddr = "203.0.113.12:40002"
 	httpsRec := httptest.NewRecorder()
 	handler.ServeHTTP(httpsRec, httpsReq)
-	httpsCookie := findCookie(httpsRec.Result(), sessionCookieName)
-	if httpsCookie == nil || !httpsCookie.Secure {
-		t.Fatalf("expected Secure=true cookie on HTTPS request, got %+v", httpsCookie)
+	httpsCookie := findCookie(httpsRec.Result(), secureSessionCookieName)
+	if httpsCookie == nil || !httpsCookie.Secure || !httpsCookie.HttpOnly || httpsCookie.Path != "/" || httpsCookie.Domain != "" {
+		t.Fatalf("expected __Host-aycorn_session Secure=true cookie on HTTPS request, got %+v", httpsCookie)
+	}
+	legacyCookie := findCookie(httpsRec.Result(), sessionCookieName)
+	if legacyCookie == nil || legacyCookie.MaxAge >= 0 {
+		t.Fatalf("expected HTTPS login to expire legacy aycorn_session cookie, got %+v", legacyCookie)
 	}
 
 	// GET /api/auth/me with valid cookie -> 200 {user}.
@@ -365,7 +370,7 @@ func TestCSRFOriginCheck(t *testing.T) {
 	xfpMatch.Host = "aycorn.example:443"
 	xfpMatch.Header.Set("X-Forwarded-Proto", "https")
 	xfpMatch.Header.Set("Origin", "https://aycorn.example")
-	xfpMatch.AddCookie(cookie)
+	xfpMatch.AddCookie(&http.Cookie{Name: secureSessionCookieName, Value: token})
 	xfpMatchRec := httptest.NewRecorder()
 	handler.ServeHTTP(xfpMatchRec, xfpMatch)
 	if xfpMatchRec.Code != http.StatusOK {

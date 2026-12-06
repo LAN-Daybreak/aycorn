@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -19,8 +17,7 @@ func (app *app) postChecklist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct{ Name string }
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -37,8 +34,7 @@ func (app *app) putChecklist(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	updatedChecklist := models.Checklist{}
-	if err := json.NewDecoder(r.Body).Decode(&updatedChecklist); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &updatedChecklist) {
 		return
 	}
 
@@ -63,8 +59,7 @@ func (app *app) deleteChecklist(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		TransferChecklistID int `json:"transferChecklistId"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 

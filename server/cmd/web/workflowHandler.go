@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -54,8 +53,7 @@ func (app *app) putWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updatedWorkflow := models.Workflow{}
-	if err := json.NewDecoder(r.Body).Decode(&updatedWorkflow); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &updatedWorkflow) {
 		return
 	}
 	updatedWorkflow.ID = workflowId
@@ -73,8 +71,7 @@ func (app *app) bulkDeleteWorkflows(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
 
@@ -91,8 +88,7 @@ func (app *app) bulkDuplicateWorkflows(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
 

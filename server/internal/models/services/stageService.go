@@ -101,8 +101,9 @@ func partitionByOpen(stages []models.Stage) (actable []int, skipped int) {
 }
 
 // validateMoveDestinations rejects mappings whose destination is the source
-// itself, is one of the stages being deleted, or does not exist.
-func (s *StageService) validateMoveDestinations(mappings map[int]int, deleting map[int]struct{}) error {
+// itself, is one of the stages being deleted, does not exist, or belongs to a
+// different workflow than the source stage.
+func (s *StageService) validateMoveDestinations(mappings map[int]int, sourceWorkflows map[int]int, deleting map[int]struct{}) error {
 	if len(mappings) == 0 {
 		return nil
 	}
@@ -127,6 +128,16 @@ func (s *StageService) validateMoveDestinations(mappings map[int]int, deleting m
 	if len(found) != len(destIds) {
 		return ErrInvalidMoveDestination
 	}
+	destWorkflows := make(map[int]int, len(found))
+	for _, st := range found {
+		destWorkflows[st.ID] = st.Workflow
+	}
+	for from, to := range mappings {
+		srcWF, ok := sourceWorkflows[from]
+		if !ok || destWorkflows[to] != srcWF {
+			return ErrInvalidMoveDestination
+		}
+	}
 	return nil
 }
 
@@ -146,7 +157,8 @@ func (s *StageService) DeleteStage(id int, moveTasksTo *int) (bool, error) {
 
 	if moveTasksTo != nil {
 		mappings := map[int]int{id: *moveTasksTo}
-		if err := s.validateMoveDestinations(mappings, map[int]struct{}{id: {}}); err != nil {
+		sourceWorkflows := map[int]int{id: stage.Workflow}
+		if err := s.validateMoveDestinations(mappings, sourceWorkflows, map[int]struct{}{id: {}}); err != nil {
 			return false, err
 		}
 		affected, err := s.StageRepo.DeleteManyWithTaskMove([]int{id}, mappings)
@@ -157,6 +169,9 @@ func (s *StageService) DeleteStage(id int, moveTasksTo *int) (bool, error) {
 }
 
 func (s *StageService) ReorderStages(workflowId int, orderedStageIds []int) error {
+	if err := checkBulkLimit(len(orderedStageIds)); err != nil {
+		return err
+	}
 	orderedStageIds = dedupeInts(orderedStageIds)
 
 	current, err := s.StageRepo.ByWorkflow(workflowId, 0)
@@ -184,6 +199,9 @@ func (s *StageService) ReorderStages(workflowId int, orderedStageIds []int) erro
 }
 
 func (s *StageService) BulkSetType(ids []int, stageType string) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -212,6 +230,9 @@ func (s *StageService) BulkSetType(ids []int, stageType string) (models.BulkResu
 }
 
 func (s *StageService) BulkSetColor(ids []int, color string) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -230,6 +251,9 @@ func (s *StageService) BulkSetColor(ids []int, color string) (models.BulkResult,
 }
 
 func (s *StageService) BulkSetIcon(ids []int, icon string) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -245,6 +269,12 @@ func (s *StageService) BulkSetIcon(ids []int, icon string) (models.BulkResult, e
 }
 
 func (s *StageService) BulkDelete(ids []int, taskMappings map[int]int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
+	if err := checkBulkLimit(len(taskMappings)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -262,9 +292,12 @@ func (s *StageService) BulkDelete(ids []int, taskMappings map[int]int) (models.B
 		deleting[id] = struct{}{}
 	}
 
-	// Every stage being deleted that still holds tasks needs a destination.
+	// Every stage being deleted that still holds tasks needs a destination in
+	// the same workflow.
 	filteredMappings := map[int]int{}
+	sourceWorkflows := make(map[int]int, len(stages))
 	for _, stage := range stages {
+		sourceWorkflows[stage.ID] = stage.Workflow
 		if _, ok := deleting[stage.ID]; !ok || stage.TaskCount == 0 {
 			continue
 		}
@@ -275,7 +308,7 @@ func (s *StageService) BulkDelete(ids []int, taskMappings map[int]int) (models.B
 		filteredMappings[stage.ID] = dest
 	}
 
-	if err := s.validateMoveDestinations(filteredMappings, deleting); err != nil {
+	if err := s.validateMoveDestinations(filteredMappings, sourceWorkflows, deleting); err != nil {
 		return models.BulkResult{}, err
 	}
 
@@ -292,6 +325,9 @@ func (s *StageService) BulkDelete(ids []int, taskMappings map[int]int) (models.B
 }
 
 func (s *StageService) BulkMoveStages(workflowId int, ids []int, beforeId *int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil

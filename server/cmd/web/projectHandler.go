@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -105,8 +104,7 @@ func (app *app) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		WorkflowID    int            `json:"workflowId"`
 		StageMappings map[string]int `json:"stageMappings"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -134,8 +132,7 @@ func (app *app) putProject(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	updatedProject := models.Project{}
-	if err := json.NewDecoder(r.Body).Decode(&updatedProject); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &updatedProject) {
 		return
 	}
 
@@ -155,7 +152,10 @@ func (app *app) postProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID int `json:"workflowId"`
 		Folder     int `json:"folder"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.WorkflowID == 0 {
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.WorkflowID == 0 {
 		http.Error(w, "workflowId required", http.StatusBadRequest)
 		return
 	}
@@ -176,8 +176,7 @@ func (app *app) bulkSetProjectsPinned(w http.ResponseWriter, r *http.Request) {
 		IDs    []int `json:"ids"`
 		Pinned bool  `json:"pinned"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -197,8 +196,7 @@ func (app *app) bulkSetProjectsArchived(w http.ResponseWriter, r *http.Request) 
 		IDs      []int `json:"ids"`
 		Archived bool  `json:"archived"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -218,8 +216,7 @@ func (app *app) bulkSetProjectsFolder(w http.ResponseWriter, r *http.Request) {
 		IDs    []int `json:"ids"`
 		Folder int   `json:"folder"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -239,8 +236,7 @@ func (app *app) bulkUpdateProjects(w http.ResponseWriter, r *http.Request) {
 		IDs     []int          `json:"ids"`
 		Changes map[string]any `json:"changes"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -259,8 +255,7 @@ func (app *app) putPinnedProjectsOrder(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		IDs []int `json:"ids"`
 	}{}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -295,8 +290,7 @@ func (app *app) bulkDeleteProjects(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
 
