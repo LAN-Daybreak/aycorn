@@ -111,6 +111,14 @@ Add `cursor-text` to the `EditableHeader` className when it lives inside a `curs
 
 ## Feature Notes
 
+### Authentication (`features/auth/`)
+
+- **Auth gate (`auth-gate.tsx`)**: Wraps `<RouterProvider>` in `src/main.tsx`. On load, `useAuthMeQuery()` calls `GET /api/auth/me`; while pending it renders a centered spinner, on `401` (`null` user) it renders `<LoginPage />`, and on login success `useAuthMutations().login` sets the `["auth", "me"]` cache entry and invalidates all other queries so the app mounts with fresh data.
+- **Central 401 handling (`auth-session.ts` + `main.tsx`)**: Existing feature query/mutation hooks call raw `fetch("/api/...")` directly. To handle expired sessions centrally without editing every hook, `installAuthFetchInterceptor` wraps `window.fetch` once at startup and transitions back to `<LoginPage />` (clearing non-auth queries and setting `["auth", "me"]` to `null`) whenever any protected `/api/*` request returns `401`. `QueryCache` and `MutationCache` `onError` in `main.tsx` also check `isUnauthorizedError` (`HttpError` with `status === 401`) as defense-in-depth.
+- **Profile & password change (`/profile`, `profile-account-card.tsx`, `change-password-form.tsx`)**: Shows the signed-in user's read-only name and email alongside a "Change password" form (current, new, confirm) powered by `useChangePasswordMutation()` (`POST /api/auth/password`, invalidating `["auth", "me"]` on success). This form is a deliberate exception to the auto-save rule because changing a password requires confirming the current password. `400` validation/policy errors render inline without triggering the central `401` handler, while a `401` still returns to `<LoginPage />`.
+- **Sidebar footer (`sidebar-user-footer.tsx`)**: Rendered in `AppSidebar`'s `<SidebarFooter>`, showing a keyboard-reachable link (avatar initials, truncated name/email with tooltips) to `/profile` and a "Sign out" button calling `POST /api/auth/logout`.
+- **Cookies & Vite proxy**: All API calls are same-origin (`/api/*`), so cookies are sent automatically (`credentials: "same-origin"`), and Vite's dev proxy forwards `Cookie` / `Set-Cookie` and preserves `Host` to match the backend's `Origin` CSRF check.
+
 ### Task Types (`features/task-types/`)
 
 Task types belong to categories (`TaskTypeCategory`). The global task types page (`/task-types`) renders a collapsible, reorderable category section per category, each containing a card grid. Task type ordering within categories is deferred.
@@ -122,3 +130,8 @@ Two query hooks look similar but answer different questions:
 - `useProjectTaskTypesQuery(projectId)` — only the types that a task in that project *already uses*. Availability is not project-scoped, so this exists purely to keep the project's type **filters** from listing options that match nothing.
 
 `Task.Type` is an object in the client cache but a numeric column on the wire. Bulk changes travel as `Partial<Task>` (so optimistic patches stay well-shaped) and are converted at the fetch boundary by `toWireChanges` in `features/task/shared/shared-task-type.ts`, which also exports `sharedTaskType` for the by-ID mixed-selection check both bulk toolbars need.
+
+### Assignee Picker (`features/task/properties/task-assignee.tsx`)
+
+- **Query hook (`features/task/queries/useAssigneesQuery.ts`)**: `useAssigneesQuery()` fetches `GET /api/assignees` (`ASSIGNEES_QUERY_KEY = ["assignees"]`) for the picker's suggestions (all user account names merged with distinct task assignees). Invalidated by `useTaskMutation` and `useUpcomingBulkMutation` so newly typed assignees appear immediately without reload. Filter drawers keep using `useTaskFacetsQuery` so they only list assignees present on tasks.
+- **Combobox (`task-assignee.tsx`)**: Built with shadcn `Popover` (`PopoverAnchor` + `PopoverContent`) and `Command` (`shouldFilter={false}`), preserving free-text entry and both controlled (bulk toolbars) and uncontrolled (`TaskContext`) modes. Shows the signed-in user first with `(you)` via `useAuthMeQuery()`, supports full keyboard control (Arrows + Enter, Enter for custom text, Escape reverts without saving, Tab moves focus normally), and tracks committed state so selection/Enter never double-saves on blur.

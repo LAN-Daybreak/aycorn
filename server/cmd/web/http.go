@@ -10,12 +10,9 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 )
 
-// withCommon centralizes the cross-cutting handler preamble that was previously
-// copy-pasted into every handler: permissive CORS for the localhost SPA and
-// request logging. Applied once around the whole mux in routes().
+// withCommon centralizes request logging around the whole mux in routes().
 func withCommon(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 		log.Println(r.Method, r.RequestURI)
 		next.ServeHTTP(w, r)
 	})

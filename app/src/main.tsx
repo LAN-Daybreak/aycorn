@@ -1,10 +1,21 @@
 import { createRoot } from "react-dom/client";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { ThemeProvider } from "next-themes";
-import { routeTree } from "./routeTree.gen.ts";
-import "./index.css";
+import { routeTree } from "@/routeTree.gen";
+import "@/index.css";
 import "katex/dist/katex.min.css";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { AuthGate } from "@/features/auth/auth-gate";
+import {
+  handleUnauthorized,
+  installAuthFetchInterceptor,
+  isUnauthorizedError,
+} from "@/features/auth/auth-session";
 
 const router = createRouter({
   routeTree,
@@ -18,12 +29,33 @@ declare module "@tanstack/react-router" {
   }
 }
 
-export const queryClient = new QueryClient();
+export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError: (error) => {
+      if (isUnauthorizedError(error)) {
+        handleUnauthorized(queryClient);
+      }
+    },
+  }),
+  mutationCache: new MutationCache({
+    onError: (error) => {
+      if (isUnauthorizedError(error)) {
+        handleUnauthorized(queryClient);
+      }
+    },
+  }),
+});
+
+installAuthFetchInterceptor((requestEpoch) => {
+  handleUnauthorized(queryClient, requestEpoch);
+});
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <AuthGate>
+        <RouterProvider router={router} />
+      </AuthGate>
     </QueryClientProvider>
   </ThemeProvider>,
 );

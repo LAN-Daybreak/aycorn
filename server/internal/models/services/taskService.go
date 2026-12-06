@@ -3,6 +3,8 @@ package services
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 	"github.com/waseem-polus/aycorn/server/internal/models/repos"
@@ -15,6 +17,9 @@ type TaskService struct {
 	// StageRepo backs the move/copy validation in taskTransferService.go:
 	// stages are workflow-scoped, so a cross-project transfer has to check them.
 	StageRepo *repos.StageRepo
+	// AuthRepo backs ListAssignees so every user account appears as an assignee
+	// suggestion automatically without a separate assignee table.
+	AuthRepo *repos.AuthRepo
 }
 
 func (s *TaskService) GetAllTasks(filters *repos.TaskFilters) ([]models.TaskWithProject, error) {
@@ -23,6 +28,64 @@ func (s *TaskService) GetAllTasks(filters *repos.TaskFilters) ([]models.TaskWith
 
 func (s *TaskService) GetTaskFacets(projectID *int) (*models.TaskFacets, error) {
 	return s.TaskRepo.TaskFacets(projectID)
+}
+
+// ListAssignees returns the case-insensitively deduplicated, sorted union of
+// all non-empty user account names and distinct non-empty task.assignee values.
+// When a user name and a task string differ only in case, the user's spelling
+// is preserved.
+func (s *TaskService) ListAssignees() ([]string, error) {
+	seen := map[string]string{}
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if _, exists := seen[key]; !exists {
+			seen[key] = trimmed
+		}
+	}
+
+	if s.AuthRepo != nil {
+		userNames, err := s.AuthRepo.ListUserNames()
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range userNames {
+			add(name)
+		}
+	}
+
+	taskAssignees, err := s.TaskRepo.DistinctAssignees()
+	if err != nil {
+		return nil, err
+	}
+	// Trim and sort task assignees before deduplicating so a leading-space row
+	// (e.g. "  bob  ") can't outrank a cleaner spelling ("Bob") by ASCII order.
+	trimmedTasks := make([]string, 0, len(taskAssignees))
+	for _, name := range taskAssignees {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			trimmedTasks = append(trimmedTasks, trimmed)
+		}
+	}
+	sort.Strings(trimmedTasks)
+	for _, name := range trimmedTasks {
+		add(name)
+	}
+
+	result := make([]string, 0, len(seen))
+	for _, name := range seen {
+		result = append(result, name)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		li, lj := strings.ToLower(result[i]), strings.ToLower(result[j])
+		if li != lj {
+			return li < lj
+		}
+		return result[i] < result[j]
+	})
+	return result, nil
 }
 
 func (s *TaskService) GetTask(taskId int) (*models.TaskWithProject, error) {

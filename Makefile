@@ -7,7 +7,7 @@ UI_DIST  := $(SRV_DIR)/ui/dist
 # Falls back to "dev" when git isn't available or there are no tags yet.
 VERSION  := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: dev build build-app build-app-dev build-server typecheck install upgrade stop clean backup restore
+.PHONY: dev build build-app build-app-dev build-server typecheck install upgrade stop clean backup restore add-user
 
 # Development: build frontend with dev icon, then start Go server.
 # AYCORN_DB pins the dev DB to server/app.db so it doesn't touch the installed
@@ -63,6 +63,10 @@ backup:
 
 restore:
 	cd $(SRV_DIR) && AYCORN_DB=./app.db go run ./cmd/web restore $(SRC)
+
+# Create an account interactively in the DEV database (server/app.db).
+add-user:
+	cd $(SRV_DIR) && AYCORN_DB=./app.db go run ./cmd/web add-user
 
 clean:
 	rm -f $(BINARY)

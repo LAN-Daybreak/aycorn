@@ -126,6 +126,20 @@ func (app *app) getTaskFacets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, facets)
 }
 
+func (app *app) getAssignees(w http.ResponseWriter, r *http.Request) {
+	assignees, err := app.taskService.ListAssignees()
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, struct {
+		Assignees []string `json:"assignees"`
+	}{
+		Assignees: assignees,
+	})
+}
+
 func (app *app) getTask(w http.ResponseWriter, r *http.Request) {
 	taskId, err := strconv.Atoi(r.PathValue("taskId"))
 	if err != nil {

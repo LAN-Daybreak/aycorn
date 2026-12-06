@@ -41,6 +41,12 @@ The backend and frontend each carry their own `CLAUDE.md` that Claude Code auto-
 
 ---
 
+## Authentication
+
+All `/api/*` routes require a valid session cookie (`aycorn_session`), except `POST /api/auth/login` (and `OPTIONS`). Mutating `/api/*` requests reject mismatched `Origin` headers with `403`. Static SPA assets are served unauthenticated so the login page can load. Accounts are created interactively via CLI (`aycorn add-user` / `make add-user`); there is no sign-up endpoint or per-user data scoping (tasks remain shared across accounts). See [`server/CLAUDE.md`](server/CLAUDE.md) and [`app/CLAUDE.md`](app/CLAUDE.md) for layer details.
+
+---
+
 ## Bulk Actions
 
 This contract spans both layers, so it lives here.

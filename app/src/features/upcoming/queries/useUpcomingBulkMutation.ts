@@ -1,4 +1,5 @@
 import { queryClient } from "@/main";
+import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
 import type { BulkResult } from "@/types/types";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -6,6 +7,7 @@ import { toast } from "sonner";
 const invalidate = () => {
   queryClient.invalidateQueries({ queryKey: ["upcomingTasks"] });
   queryClient.invalidateQueries({ queryKey: ["taskFacets"] });
+  queryClient.invalidateQueries({ queryKey: ASSIGNEES_QUERY_KEY });
 };
 
 export function useUpcomingBulkMutation() {

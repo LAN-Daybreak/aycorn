@@ -10,6 +10,11 @@ func (app *app) routes() http.Handler {
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("POST /api/auth/login", app.postAuthLogin)
+	mux.HandleFunc("POST /api/auth/logout", app.postAuthLogout)
+	mux.HandleFunc("GET /api/auth/me", app.getAuthMe)
+	mux.HandleFunc("POST /api/auth/password", app.postAuthPassword)
+
 	mux.HandleFunc("GET /api/", app.getDashboard)
 
 	mux.HandleFunc("GET /api/project", app.getAllProjects)
@@ -40,6 +45,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/project-folder/{id}", app.putProjectFolder)
 	mux.HandleFunc("DELETE /api/project-folder/{id}", app.deleteProjectFolder)
 
+	mux.HandleFunc("GET /api/assignees", app.getAssignees)
 	mux.HandleFunc("GET /api/tasks", app.getUpcomingTasks)
 	mux.HandleFunc("GET /api/tasks/facets", app.getTaskFacets)
 	mux.HandleFunc("GET /api/task/{taskId}", app.getTask)
@@ -106,5 +112,5 @@ func (app *app) routes() http.Handler {
 		mux.Handle("GET /", spa)
 	}
 
-	return withCommon(mux)
+	return withCommon(withCSRF(app.withAuth(mux)))
 }
