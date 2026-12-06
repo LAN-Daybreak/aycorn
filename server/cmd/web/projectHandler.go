@@ -2,61 +2,39 @@ package main
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 )
 
 func (app *app) getAllProjects(w http.ResponseWriter, r *http.Request) {
-	// No `archived` param means "both" — only the projects page splits the two.
 	var archived *bool
 	if raw := r.URL.Query().Get("archived"); raw != "" {
 		value := raw == "true"
 		archived = &value
 	}
-
 	projects, err := app.projectService.GetAllProjects(archived)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, projects)
+	respondOK(w, projects, err)
 }
 
 func (app *app) getPinnedProjects(w http.ResponseWriter, r *http.Request) {
 	projects, err := app.projectService.GetPinnedProjects()
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, projects)
+	respondOK(w, projects, err)
 }
 
 func (app *app) getProjectChecklists(w http.ResponseWriter, r *http.Request) {
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	checklists, err := app.checklistService.GetChecklistsInProject(projectId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, checklists)
+	respondOK(w, checklists, err)
 }
 
 func (app *app) getProject(w http.ResponseWriter, r *http.Request) {
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	// The project comes from the path, so any "project" param in the query is
 	// ignored — GetProjectDetails scopes the task query itself.
 	taskFilters, err := parseTaskFilters(r.URL.Query())
@@ -66,88 +44,49 @@ func (app *app) getProject(w http.ResponseWriter, r *http.Request) {
 	}
 	taskFilters.ProjectIDQuery = nil
 
-	projectDetails, err := app.projectService.GetProjectDetails(projectId, taskFilters)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, projectDetails)
+	details, err := app.projectService.GetProjectDetails(projectId, taskFilters)
+	respondOK(w, details, err)
 }
 
 func (app *app) getProjectWorkflowSettings(w http.ResponseWriter, r *http.Request) {
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	settings, err := app.projectService.GetProjectWorkflowSettings(projectId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, settings)
+	respondOK(w, settings, err)
 }
 
 func (app *app) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
-	body := struct {
+	var body struct {
 		WorkflowID    int            `json:"workflowId"`
 		StageMappings map[string]int `json:"stageMappings"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	// Convert string-keyed stageMappings (JSON keys must be strings) to int keys.
-	mappings := map[int]int{}
-	for k, v := range body.StageMappings {
-		id, err := strconv.Atoi(k)
-		if err != nil {
-			http.Error(w, "invalid stageMappings key: "+k, http.StatusBadRequest)
-			return
-		}
-		mappings[id] = v
-	}
-
-	result, err := app.projectService.SwitchProjectWorkflow(projectId, body.WorkflowID, mappings)
-	if err != nil {
-		respondErr(w, err)
+	mappings, ok := parseIntMap(w, body.StageMappings, "stageMappings")
+	if !ok {
 		return
 	}
-
-	writeJSON(w, http.StatusOK, result)
+	result, err := app.projectService.SwitchProjectWorkflow(projectId, body.WorkflowID, mappings)
+	respondOK(w, result, err)
 }
 
 func (app *app) putProject(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	updatedProject := models.Project{}
+	var updatedProject models.Project
 	if !decodeJSON(w, r, &updatedProject) {
 		return
 	}
-
 	success, err := app.projectService.UpdateProject(&updatedProject)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }
 
 func (app *app) postProject(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
 	var body struct {
 		WorkflowID int `json:"workflowId"`
 		Folder     int `json:"folder"`
@@ -159,162 +98,89 @@ func (app *app) postProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "workflowId required", http.StatusBadRequest)
 		return
 	}
-
 	id, err := app.projectService.CreateProject(body.WorkflowID, body.Folder)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, id)
+	respondOK(w, id, err)
 }
 
 func (app *app) bulkSetProjectsPinned(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs    []int `json:"ids"`
 		Pinned bool  `json:"pinned"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.projectService.BulkSetPinned(body.IDs, body.Pinned)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) bulkSetProjectsArchived(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs      []int `json:"ids"`
 		Archived bool  `json:"archived"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.projectService.BulkSetArchived(body.IDs, body.Archived)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) bulkSetProjectsFolder(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs    []int `json:"ids"`
 		Folder int   `json:"folder"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.projectService.BulkSetFolder(body.IDs, body.Folder)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) bulkUpdateProjects(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
-		IDs     []int          `json:"ids"`
-		Changes map[string]any `json:"changes"`
-	}{}
+	var body bulkChangesBody
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.projectService.BulkUpdate(body.IDs, body.Changes)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) putPinnedProjectsOrder(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs []int `json:"ids"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.projectService.ReorderPinnedProjects(body.IDs)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) postDuplicateProjectConfig(w http.ResponseWriter, r *http.Request) {
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	id, err := app.projectService.DuplicateProjectConfig(projectId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, struct {
-		ID int `json:"id"`
-	}{ID: id})
+	respondOK(w, map[string]int{"id": id}, err)
 }
 
 func (app *app) bulkDeleteProjects(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	ids := []int{}
+	var ids []int
 	if !decodeJSON(w, r, &ids) {
 		return
 	}
-
 	result, err := app.projectService.BulkDeleteProjects(ids)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) deleteProject(w http.ResponseWriter, r *http.Request) {
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	success, err := app.projectService.DeleteProject(projectId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }

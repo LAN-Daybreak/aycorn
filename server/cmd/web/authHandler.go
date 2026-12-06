@@ -17,6 +17,41 @@ type authUserResponse struct {
 	User *models.User `json:"user"`
 }
 
+func writeAuthErr(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, authErrorResponse{Error: code, Message: msg})
+}
+
+// respondAuthErr maps auth service errors for both login and password change.
+// Note: ErrInvalidCredentials is login-only (401); ChangePassword returns
+// ErrWrongCurrentPassword (400) so a mistyped current password does not sign the user out.
+func respondAuthErr(w http.ResponseWriter, label string, err error) {
+	var rlErr *services.RateLimitError
+	var lockErr *services.LockError
+	var policyErr *services.PasswordPolicyError
+	switch {
+	case errors.As(err, &rlErr):
+		w.Header().Set("Retry-After", strconv.Itoa(rlErr.RetryAfterSeconds))
+		writeAuthErr(w, http.StatusTooManyRequests, "rate_limited", rlErr.Message)
+	case errors.As(err, &lockErr):
+		w.Header().Set("Retry-After", strconv.Itoa(lockErr.RetryAfterSeconds))
+		writeAuthErr(w, http.StatusTooManyRequests, "rate_limited", lockErr.Message)
+	case errors.Is(err, services.ErrUnauthorized):
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
+	case errors.Is(err, services.ErrInvalidCredentials):
+		writeAuthErr(w, http.StatusUnauthorized, "bad_credentials", "Wrong email or password.")
+	case errors.Is(err, services.ErrWrongCurrentPassword):
+		writeAuthErr(w, http.StatusBadRequest, "bad_credentials", err.Error())
+	case errors.Is(err, services.ErrInvalidInput),
+		errors.Is(err, services.ErrPasswordTooLong),
+		errors.Is(err, services.ErrPasswordUnchanged),
+		errors.As(err, &policyErr):
+		writeAuthErr(w, http.StatusBadRequest, "bad_request", err.Error())
+	default:
+		log.Println(label+":", err)
+		writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
+	}
+}
+
 func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
@@ -30,52 +65,13 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 			writeMaxBytesError(w)
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, authErrorResponse{
-			Error:   "bad_request",
-			Message: services.ErrInvalidInput.Error(),
-		})
+		writeAuthErr(w, http.StatusBadRequest, "bad_request", services.ErrInvalidInput.Error())
 		return
 	}
 
 	user, token, maxAge, err := app.authService.Login(app.clientIP(r), body.Email, body.Password)
 	if err != nil {
-		var rlErr *services.RateLimitError
-		if errors.As(err, &rlErr) {
-			w.Header().Set("Retry-After", strconv.Itoa(rlErr.RetryAfterSeconds))
-			writeJSON(w, http.StatusTooManyRequests, authErrorResponse{
-				Error:   "rate_limited",
-				Message: rlErr.Message,
-			})
-			return
-		}
-		var lockErr *services.LockError
-		if errors.As(err, &lockErr) {
-			w.Header().Set("Retry-After", strconv.Itoa(lockErr.RetryAfterSeconds))
-			writeJSON(w, http.StatusTooManyRequests, authErrorResponse{
-				Error:   "rate_limited",
-				Message: lockErr.Message,
-			})
-			return
-		}
-		if errors.Is(err, services.ErrInvalidInput) || errors.Is(err, services.ErrPasswordTooLong) {
-			writeJSON(w, http.StatusBadRequest, authErrorResponse{
-				Error:   "bad_request",
-				Message: err.Error(),
-			})
-			return
-		}
-		if errors.Is(err, services.ErrInvalidCredentials) {
-			writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-				Error:   "bad_credentials",
-				Message: "Wrong email or password.",
-			})
-			return
-		}
-		log.Println("login:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{
-			Error:   "internal_error",
-			Message: "Internal server error.",
-		})
+		respondAuthErr(w, "login", err)
 		return
 	}
 
@@ -87,10 +83,7 @@ func (app *app) postAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := app.readSessionCookie(r); err == nil && cookie.Value != "" {
 		if err := app.authService.Logout(cookie.Value); err != nil {
 			log.Println("logout:", err)
-			writeJSON(w, http.StatusInternalServerError, authErrorResponse{
-				Error:   "internal_error",
-				Message: "Internal server error.",
-			})
+			writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
 	}
@@ -101,10 +94,7 @@ func (app *app) postAuthLogout(w http.ResponseWriter, r *http.Request) {
 func (app *app) getAuthMe(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r.Context())
 	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-			Error:   "unauthorized",
-			Message: "Please sign in.",
-		})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 	writeJSON(w, http.StatusOK, authUserResponse{User: user})
@@ -114,10 +104,7 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r.Context())
 	cookie, err := app.readSessionCookie(r)
 	if user == nil || err != nil || cookie.Value == "" {
-		writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-			Error:   "unauthorized",
-			Message: "Please sign in.",
-		})
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
 	}
 
@@ -133,66 +120,15 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 			writeMaxBytesError(w)
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, authErrorResponse{
-			Error:   "bad_request",
-			Message: "Enter your current and new password.",
-		})
+		writeAuthErr(w, http.StatusBadRequest, "bad_request", "Enter your current and new password.")
 		return
 	}
 
 	newToken, maxAge, err := app.authService.ChangePassword(
-		app.clientIP(r),
-		user.ID,
-		cookie.Value,
-		body.Current,
-		body.Next,
+		app.clientIP(r), user.ID, cookie.Value, body.Current, body.Next,
 	)
 	if err != nil {
-		var rlErr *services.RateLimitError
-		if errors.As(err, &rlErr) {
-			w.Header().Set("Retry-After", strconv.Itoa(rlErr.RetryAfterSeconds))
-			writeJSON(w, http.StatusTooManyRequests, authErrorResponse{
-				Error:   "rate_limited",
-				Message: rlErr.Message,
-			})
-			return
-		}
-		var lockErr *services.LockError
-		if errors.As(err, &lockErr) {
-			w.Header().Set("Retry-After", strconv.Itoa(lockErr.RetryAfterSeconds))
-			writeJSON(w, http.StatusTooManyRequests, authErrorResponse{
-				Error:   "rate_limited",
-				Message: lockErr.Message,
-			})
-			return
-		}
-		if errors.Is(err, services.ErrUnauthorized) {
-			writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-				Error:   "unauthorized",
-				Message: "Please sign in.",
-			})
-			return
-		}
-		if errors.Is(err, services.ErrWrongCurrentPassword) {
-			writeJSON(w, http.StatusBadRequest, authErrorResponse{
-				Error:   "bad_credentials",
-				Message: err.Error(),
-			})
-			return
-		}
-		var policyErr *services.PasswordPolicyError
-		if errors.Is(err, services.ErrPasswordUnchanged) || errors.As(err, &policyErr) {
-			writeJSON(w, http.StatusBadRequest, authErrorResponse{
-				Error:   "bad_request",
-				Message: err.Error(),
-			})
-			return
-		}
-		log.Println("change password:", err)
-		writeJSON(w, http.StatusInternalServerError, authErrorResponse{
-			Error:   "internal_error",
-			Message: "Internal server error.",
-		})
+		respondAuthErr(w, "change password", err)
 		return
 	}
 

@@ -17,8 +17,10 @@ import {
 } from "@/components/ui/tooltip";
 import { useFocusAndSelect } from "@/hooks/useFocusAndSelect";
 import { selectedItemClasses } from "@/hooks/useSelection";
-import { useProjectMutation } from "@/queries/useProjectMutation";
-import { useAllProjectsMutation } from "@/queries/useAllProjectsMutation";
+import {
+  useProjectMutation,
+  useAllProjectsMutation,
+} from "@/features/projects/queries/useProjects";
 import { ProjectCardMenu } from "@/features/projects/project-card-menu";
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
 import { cn } from "@/lib/utils";

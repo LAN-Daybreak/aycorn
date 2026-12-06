@@ -22,43 +22,41 @@ type WorkflowSummary struct {
 	Stages       []models.Stage
 }
 
+type BulkDuplicateResult struct {
+	models.BulkResult
+	NewIDs []int `json:"newIds"`
+}
+
 const listStagePreviewLimit = 6
 
-var defaultWorkflowStageTypes = []string{"open", "doing", "done"}
-
-var ErrWorkflowInUse = errors.New("workflow is in use by one or more projects")
+var (
+	defaultWorkflowStageTypes = []string{"open", "doing", "done"}
+	ErrWorkflowInUse          = errors.New("workflow is in use by one or more projects")
+)
 
 func (s *WorkflowService) GetAllWorkflows() ([]WorkflowSummary, error) {
 	workflows, err := s.WorkflowRepo.All()
 	if err != nil {
 		return nil, err
 	}
-
-	summaries := []WorkflowSummary{}
+	summaries := make([]WorkflowSummary, 0, len(workflows))
 	for _, w := range workflows {
 		count, err := s.ProjectRepo.CountByWorkflow(w.ID)
 		if err != nil {
 			return nil, err
 		}
-
 		stageCount, err := s.StageRepo.CountByWorkflow(w.ID)
 		if err != nil {
 			return nil, err
 		}
-
 		stages, err := s.StageRepo.ByWorkflow(w.ID, listStagePreviewLimit)
 		if err != nil {
 			return nil, err
 		}
-
 		summaries = append(summaries, WorkflowSummary{
-			Workflow:     w,
-			ProjectCount: count,
-			StageCount:   stageCount,
-			Stages:       stages,
+			Workflow: w, ProjectCount: count, StageCount: stageCount, Stages: stages,
 		})
 	}
-
 	return summaries, nil
 }
 
@@ -67,47 +65,27 @@ func (s *WorkflowService) GetWorkflowDetails(id int) (*WorkflowSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	count, err := s.ProjectRepo.CountByWorkflow(id)
 	if err != nil {
 		return nil, err
 	}
-
 	stages, err := s.StageRepo.ByWorkflow(id, 0)
 	if err != nil {
 		return nil, err
 	}
-
-	return &WorkflowSummary{
-		Workflow:     *workflow,
-		ProjectCount: count,
-		Stages:       stages,
-	}, nil
+	return &WorkflowSummary{Workflow: *workflow, ProjectCount: count, Stages: stages}, nil
 }
 
 func (s *WorkflowService) CreateWorkflow() (int64, error) {
-	id, err := s.WorkflowRepo.Create("", "")
-	if err != nil {
-		return 0, err
-	}
-
+	stages := make([]models.Stage, len(defaultWorkflowStageTypes))
 	for i, stageType := range defaultWorkflowStageTypes {
-		defaults := repos.StageDefaults[stageType]
-		_, err := s.StageRepo.Create(&models.Stage{
-			Workflow:    int(id),
-			Name:        defaults.Name,
-			Description: defaults.Description,
-			Color:       defaults.Color,
-			Icon:        defaults.Icon,
-			Position:    i + 1,
-			Type:        defaults.Type,
-		})
-		if err != nil {
-			return 0, err
+		d := repos.StageDefaults[stageType]
+		stages[i] = models.Stage{
+			Name: d.Name, Description: d.Description, Color: d.Color, Icon: d.Icon,
+			Position: i + 1, Type: d.Type,
 		}
 	}
-
-	return id, nil
+	return s.WorkflowRepo.CreateWithStages("", "", stages)
 }
 
 func (s *WorkflowService) UpdateWorkflow(workflow *models.Workflow) (bool, error) {
@@ -122,7 +100,6 @@ func (s *WorkflowService) DeleteWorkflow(id int) (bool, error) {
 	if count > 0 {
 		return false, ErrWorkflowInUse
 	}
-
 	return s.WorkflowRepo.Delete(id)
 }
 
@@ -134,8 +111,7 @@ func (s *WorkflowService) BulkDeleteWorkflows(ids []int) (models.BulkResult, err
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
 	}
-
-	deletable := []int{}
+	var deletable []int
 	skipped := 0
 	for _, id := range ids {
 		count, err := s.ProjectRepo.CountByWorkflow(id)
@@ -143,31 +119,19 @@ func (s *WorkflowService) BulkDeleteWorkflows(ids []int) (models.BulkResult, err
 			return models.BulkResult{}, err
 		}
 		if count > 0 {
-			skipped++ // in use by a project: retrying won't help
+			skipped++
 			continue
 		}
 		deletable = append(deletable, id)
 	}
-
 	if len(deletable) == 0 {
 		return models.BulkResult{Skipped: skipped}, nil
 	}
-
 	affected, err := s.WorkflowRepo.DeleteMany(deletable)
 	if err != nil {
 		return models.BulkResult{}, err
 	}
-
-	return models.BulkResult{
-		Success: affected,
-		// (len(deletable) - affected) are ids that didn't exist.
-		Skipped: skipped + (len(deletable) - affected),
-	}, nil
-}
-
-type BulkDuplicateResult struct {
-	models.BulkResult
-	NewIDs []int `json:"newIds"`
+	return models.BulkResult{Success: affected, Skipped: skipped + (len(deletable) - affected)}, nil
 }
 
 func (s *WorkflowService) BulkDuplicateWorkflows(ids []int) (BulkDuplicateResult, error) {
@@ -175,18 +139,11 @@ func (s *WorkflowService) BulkDuplicateWorkflows(ids []int) (BulkDuplicateResult
 		return BulkDuplicateResult{}, err
 	}
 	ids = dedupeInts(ids)
-	if len(ids) == 0 {
-		return BulkDuplicateResult{NewIDs: []int{}}, nil
-	}
-
 	newIDs := []int{}
-	skipped := 0
-	failed := 0
-
+	skipped, failed := 0, 0
 	for _, id := range ids {
 		source, err := s.WorkflowRepo.FindOne(id)
 		if errors.Is(err, sql.ErrNoRows) {
-			// Source no longer exists — retrying won't help.
 			skipped++
 			continue
 		}
@@ -195,34 +152,22 @@ func (s *WorkflowService) BulkDuplicateWorkflows(ids []int) (BulkDuplicateResult
 			failed++
 			continue
 		}
-
 		stages, err := s.StageRepo.ByWorkflow(id, 0)
 		if err != nil {
 			log.Printf("BulkDuplicateWorkflows: load stages for workflow %d: %v", id, err)
 			failed++
 			continue
 		}
-
-		// One transaction per duplicate: workflow + all stages commit
-		// together or not at all (no orphaned partial workflows).
-		newID, err := s.WorkflowRepo.CreateWithStages(
-			source.Name+" (copy)", source.Description, stages,
-		)
+		newID, err := s.WorkflowRepo.CreateWithStages(source.Name+" (copy)", source.Description, stages)
 		if err != nil {
 			log.Printf("BulkDuplicateWorkflows: duplicate workflow %d: %v", id, err)
 			failed++
 			continue
 		}
-
 		newIDs = append(newIDs, int(newID))
 	}
-
 	return BulkDuplicateResult{
-		BulkResult: models.BulkResult{
-			Success: len(newIDs),
-			Skipped: skipped,
-			Failed:  failed,
-		},
-		NewIDs: newIDs,
+		BulkResult: models.BulkResult{Success: len(newIDs), Skipped: skipped, Failed: failed},
+		NewIDs:     newIDs,
 	}, nil
 }

@@ -5,9 +5,10 @@ import {
   isAuthSessionCurrent,
 } from "@/features/auth/auth-session";
 import type { Checklist, ChecklistDetails, ProjectDetails } from "@/types/types";
+import { apiJson } from "@/utils/api";
 import { useMutation } from "@tanstack/react-query";
 
-const invalidateQueries = (projectId: number) => {
+const invalidate = (projectId: number) => {
   if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
     return;
   }
@@ -16,25 +17,13 @@ const invalidateQueries = (projectId: number) => {
 
 export function useChecklistMutation(projectId: number) {
   const update = useMutation({
-    mutationFn: async (checklist: Checklist) => {
-      const res = await fetch("/api/checklist", {
-        method: "PUT",
-        body: JSON.stringify(checklist),
-      });
-      return await res.json();
-    },
-    onSuccess: () => invalidateQueries(projectId),
+    mutationFn: (checklist: Checklist) => apiJson("/api/checklist", { method: "PUT", body: checklist }),
+    onSuccess: () => invalidate(projectId),
   });
 
   const create = useMutation({
-    mutationFn: async (name: string = "") => {
-      const res = await fetch(`/api/checklist/${projectId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ Name: name }),
-      });
-      return await res.json();
-    },
+    mutationFn: (name: string = "") =>
+      apiJson<Checklist>(`/api/checklist/${projectId}`, { method: "POST", body: { Name: name } }),
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     onSuccess: (newChecklist: Checklist, _name, context) => {
       if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
@@ -52,26 +41,14 @@ export function useChecklistMutation(projectId: number) {
         };
         return { ...old, Checklists: [...old.Checklists, details] };
       });
-      invalidateQueries(projectId);
+      invalidate(projectId);
     },
   });
 
   const deleteChecklist = useMutation({
-    mutationFn: async ({
-      id,
-      transferChecklistId,
-    }: {
-      id: number;
-      transferChecklistId: number;
-    }) => {
-      const res = await fetch(`/api/checklist/${id}`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transferChecklistId }),
-      });
-      return await res.json();
-    },
-    onSuccess: () => invalidateQueries(projectId),
+    mutationFn: ({ id, transferChecklistId }: { id: number; transferChecklistId: number }) =>
+      apiJson(`/api/checklist/${id}`, { method: "DELETE", body: { transferChecklistId } }),
+    onSuccess: () => invalidate(projectId),
   });
 
   return { update, create, deleteChecklist };

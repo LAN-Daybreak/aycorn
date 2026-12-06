@@ -7,6 +7,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
@@ -81,6 +83,7 @@ func respondDecodeErr(w http.ResponseWriter, err error) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		respondDecodeErr(w, err)
 		return false
@@ -89,6 +92,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
 		respondDecodeErr(w, err)
 		return false
@@ -111,10 +115,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Write(res)
 }
 
-// httpStatusForError maps a known service/sentinel error to the correct HTTP
-// status. Anything unrecognized is a genuinely unexpected failure -> 500.
-// This is the single source of truth for error->status mapping, replacing the
-// per-handler errors.Is ladders.
 func httpStatusForError(err error) int {
 	switch {
 	case isMaxBytesError(err):
@@ -132,7 +132,9 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrTransferTypeRequired),
 		errors.Is(err, services.ErrInvalidTransferType),
 		errors.Is(err, services.ErrDefaultProjectFolder),
+		errors.Is(err, services.ErrDefaultTaskTypeCategory),
 		errors.Is(err, services.ErrInvalidTransferFolder),
+		errors.Is(err, services.ErrInvalidTransferCategory),
 		errors.Is(err, services.ErrInvalidPinnedOrder),
 		errors.Is(err, services.ErrInvalidTimestamp),
 		errors.Is(err, services.ErrInvalidDestinationStage),
@@ -141,8 +143,7 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidTaskBody),
 		errors.Is(err, services.ErrInvalidTaskPriority),
 		errors.Is(err, services.ErrInvalidBulkValue),
-		errors.Is(err, services.ErrInvalidTransferChecklist),
-		errors.Is(err, services.ErrDefaultTaskTypeCategory):
+		errors.Is(err, services.ErrInvalidTransferChecklist):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):
@@ -177,4 +178,70 @@ func respondErr(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, err.Error(), status)
+}
+
+func respondOK(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func respondStatus(w http.ResponseWriter, status int, err error) {
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	w.WriteHeader(status)
+}
+
+func pathInt(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
+	id, err := strconv.Atoi(r.PathValue(name))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return 0, false
+	}
+	return id, true
+}
+
+func parseIntMap(w http.ResponseWriter, raw map[string]int, label string) (map[int]int, bool) {
+	out := make(map[int]int, len(raw))
+	for k, v := range raw {
+		id, err := strconv.Atoi(k)
+		if err != nil {
+			msg := err.Error()
+			if label != "" {
+				msg = "invalid " + label + " key: " + k
+			}
+			http.Error(w, msg, http.StatusBadRequest)
+			return nil, false
+		}
+		out[id] = v
+	}
+	return out, true
+}
+
+type bulkChangesBody struct {
+	IDs     []int          `json:"ids"`
+	Changes map[string]any `json:"changes"`
+}
+
+func getQuerySlice(q url.Values, key string) []string {
+	values, ok := q[key]
+	if !ok || len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return []string{}
+	}
+	return values
+}
+
+func getQuerySliceInt(q url.Values, key string) []int {
+	strs := getQuerySlice(q, key)
+	ints := make([]int, 0, len(strs))
+	for _, s := range strs {
+		if v, err := strconv.Atoi(s); err == nil {
+			ints = append(ints, v)
+		}
+	}
+	return ints
 }

@@ -9,15 +9,30 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/models/repos"
 )
 
-var ErrDuplicateRelationship = errors.New("a relationship of this type already exists between these tasks")
-var ErrSystemType = errors.New("system relationship types cannot be deleted")
-var ErrTypeNotFound = errors.New("relationship type not found")
+var (
+	ErrDuplicateRelationship = errors.New("a relationship of this type already exists between these tasks")
+	ErrSystemType            = errors.New("system relationship types cannot be deleted")
+	ErrTypeNotFound          = errors.New("relationship type not found")
+)
 
-// behaviorColor maps each behavior to the canonical color for new types.
 var behaviorColor = map[string]string{
 	"blocking": "red",
 	"subtask":  "emerald",
 	"link":     "purple",
+}
+
+func colorForBehavior(behavior string) string {
+	if c := behaviorColor[behavior]; c != "" {
+		return c
+	}
+	return "gray"
+}
+
+func mapNoRows(err, target error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return target
+	}
+	return err
 }
 
 type TaskRelationshipService struct {
@@ -37,87 +52,36 @@ func (s *TaskRelationshipService) GetTaskRelationships(taskId int) (models.TaskR
 }
 
 func (s *TaskRelationshipService) CreateRelationshipType(fromName, toName, behavior, icon string) (int, error) {
-	color := behaviorColor[behavior]
-	if color == "" {
-		color = "gray"
-	}
-	return s.TaskRelationshipRepo.CreateType(fromName, toName, behavior, icon, color)
+	return s.TaskRelationshipRepo.CreateType(fromName, toName, behavior, icon, colorForBehavior(behavior))
 }
 
 func (s *TaskRelationshipService) UpdateRelationshipType(id int, fromName, toName, behavior, icon string) error {
-	color := behaviorColor[behavior]
-	if color == "" {
-		color = "gray"
-	}
-	err := s.TaskRelationshipRepo.UpdateType(id, fromName, toName, behavior, icon, color)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrTypeNotFound
-	}
-	return err
+	return mapNoRows(
+		s.TaskRelationshipRepo.UpdateType(id, fromName, toName, behavior, icon, colorForBehavior(behavior)),
+		ErrTypeNotFound,
+	)
 }
 
 func (s *TaskRelationshipService) UpdateRelationshipTypeIcon(id int, icon string) error {
-	err := s.TaskRelationshipRepo.UpdateTypeIcon(id, icon)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrTypeNotFound
-	}
-	return err
+	return mapNoRows(s.TaskRelationshipRepo.UpdateTypeIcon(id, icon), ErrTypeNotFound)
 }
 
 func (s *TaskRelationshipService) UpdateRelationshipTypeNames(id int, fromName, toName string) error {
-	err := s.TaskRelationshipRepo.UpdateTypeNames(id, fromName, toName)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSystemType
-	}
-	return err
+	return mapNoRows(s.TaskRelationshipRepo.UpdateTypeNames(id, fromName, toName), ErrSystemType)
 }
 
 func (s *TaskRelationshipService) BulkUpdateBehavior(ids []int, behavior string) (models.BulkResult, error) {
-	if err := checkBulkLimit(len(ids)); err != nil {
-		return models.BulkResult{}, err
-	}
-	ids = dedupeInts(ids)
-	if len(ids) == 0 {
-		return models.BulkResult{}, nil
-	}
-	color := behaviorColor[behavior]
-	if color == "" {
-		color = "gray"
-	}
-	affected, err := s.TaskRelationshipRepo.UpdateManyBehavior(ids, behavior, color)
-	if err != nil {
-		return models.BulkResult{}, err
-	}
-	return models.BulkResult{
-		Success: affected,
-		Skipped: len(ids) - affected,
-	}, nil
+	return runBulk(ids, func(ids []int) (int, error) {
+		return s.TaskRelationshipRepo.UpdateManyBehavior(ids, behavior, colorForBehavior(behavior))
+	})
 }
 
 func (s *TaskRelationshipService) BulkDeleteRelationshipTypes(ids []int) (models.BulkResult, error) {
-	if err := checkBulkLimit(len(ids)); err != nil {
-		return models.BulkResult{}, err
-	}
-	ids = dedupeInts(ids)
-	if len(ids) == 0 {
-		return models.BulkResult{}, nil
-	}
-	affected, err := s.TaskRelationshipRepo.DeleteMany(ids)
-	if err != nil {
-		return models.BulkResult{}, err
-	}
-	return models.BulkResult{
-		Success: affected,
-		Skipped: len(ids) - affected,
-	}, nil
+	return runBulk(ids, s.TaskRelationshipRepo.DeleteMany)
 }
 
 func (s *TaskRelationshipService) DeleteRelationshipType(id int) error {
-	err := s.TaskRelationshipRepo.DeleteType(id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSystemType
-	}
-	return err
+	return mapNoRows(s.TaskRelationshipRepo.DeleteType(id), ErrSystemType)
 }
 
 func (s *TaskRelationshipService) DeleteRelationship(id int) error {
@@ -132,40 +96,19 @@ func (s *TaskRelationshipService) CreateRelationship(fromTaskID, toTaskID, typeI
 	return err
 }
 
-// BulkCreateRelationships links every task in taskIDs to targetTaskID, using
-// direction to decide which side each selected task lands on (mirrors the
-// single-create fromTaskId/toTaskId resolution used by the relationships
-// drawer). A taskID equal to targetTaskID is dropped as a self-link before
-// insertion; both that and any exact-duplicate triple (already linked) count
-// toward Skipped rather than Failed.
 func (s *TaskRelationshipService) BulkCreateRelationships(typeID int, direction string, targetTaskID int, taskIDs []int) (models.BulkResult, error) {
-	if err := checkBulkLimit(len(taskIDs)); err != nil {
-		return models.BulkResult{}, err
-	}
-	taskIDs = dedupeInts(taskIDs)
-	total := len(taskIDs)
-	if total == 0 {
-		return models.BulkResult{}, nil
-	}
-
-	pairs := make([][2]int, 0, total)
-	for _, taskID := range taskIDs {
-		if taskID == targetTaskID {
-			continue
+	return runBulk(taskIDs, func(ids []int) (int, error) {
+		pairs := make([][2]int, 0, len(ids))
+		for _, taskID := range ids {
+			if taskID == targetTaskID {
+				continue
+			}
+			if direction == "from" {
+				pairs = append(pairs, [2]int{taskID, targetTaskID})
+			} else {
+				pairs = append(pairs, [2]int{targetTaskID, taskID})
+			}
 		}
-		if direction == "from" {
-			pairs = append(pairs, [2]int{taskID, targetTaskID})
-		} else {
-			pairs = append(pairs, [2]int{targetTaskID, taskID})
-		}
-	}
-
-	affected, err := s.TaskRelationshipRepo.CreateMany(pairs, typeID)
-	if err != nil {
-		return models.BulkResult{}, err
-	}
-	return models.BulkResult{
-		Success: affected,
-		Skipped: total - affected,
-	}, nil
+		return s.TaskRelationshipRepo.CreateMany(pairs, typeID)
+	})
 }

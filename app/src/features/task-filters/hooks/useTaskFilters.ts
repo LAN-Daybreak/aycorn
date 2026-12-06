@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocalStorage } from "@/features/calendar/hooks";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import {
   EMPTY_FILTERS,
   FILTER_DIMS,

@@ -14,10 +14,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useAllWorkflowsQuery";
-import { useAllProjectsMutation } from "@/queries/useAllProjectsMutation";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
-
+import {
+  useAllWorkflowsQuery,
+  useWorkflowMutation,
+} from "@/features/workflows/shared/queries/useWorkflows";
+import { useAllProjectsMutation } from "@/features/projects/queries/useProjects";
 type Props = {
   folderId?: number;
   onCreated?: (id: number) => void;

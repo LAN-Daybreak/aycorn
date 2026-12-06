@@ -15,7 +15,6 @@ import (
 
 	"github.com/pressly/goose/v3"
 	"github.com/waseem-polus/aycorn/server/internal/migrations"
-	"github.com/waseem-polus/aycorn/server/internal/models/repos"
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 	_ "modernc.org/sqlite"
 )
@@ -38,51 +37,10 @@ func newTestApp(t *testing.T, nowFn func() time.Time) (*app, *sql.DB, http.Handl
 		t.Fatalf("goose up: %v", err)
 	}
 
-	authRepo := &repos.AuthRepo{DB: db}
-	projectRepo := &repos.ProjectRepo{DB: db}
-	checklistRepo := &repos.ChecklistRepo{DB: db}
-	taskRepo := &repos.TaskRepo{DB: db}
-	workflowRepo := &repos.WorkflowRepo{DB: db}
-	stageRepo := &repos.StageRepo{DB: db}
-	taskTypeRepo := &repos.TaskTypeRepo{DB: db}
-	taskTypeCategoryRepo := &repos.TaskTypeCategoryRepo{DB: db}
-	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
-	projectFolderRepo := &repos.ProjectFolderRepo{DB: db}
-
-	authService := services.NewAuthService(authRepo)
-	authService.FailureDelay = func() {}
+	a := newApp(db)
+	a.authService.FailureDelay = func() {}
 	if nowFn != nil {
-		authService.Now = nowFn
-	}
-
-	a := &app{
-		authRepo:             authRepo,
-		projectRepo:          projectRepo,
-		checklistRepo:        checklistRepo,
-		workflowRepo:         workflowRepo,
-		stageRepo:            stageRepo,
-		taskTypeRepo:         taskTypeRepo,
-		taskTypeCategoryRepo: taskTypeCategoryRepo,
-		taskRelationshipRepo: taskRelationshipRepo,
-		projectFolderRepo:    projectFolderRepo,
-
-		authService: authService,
-		projectService: &services.ProjectService{
-			ProjectRepo:   projectRepo,
-			TaskRepo:      taskRepo,
-			ChecklistRepo: checklistRepo,
-			WorkflowRepo:  workflowRepo,
-			StageRepo:     stageRepo,
-			FolderRepo:    projectFolderRepo,
-		},
-		projectFolderService:    &services.ProjectFolderService{FolderRepo: projectFolderRepo},
-		checklistService:        &services.ChecklistService{ChecklistRepo: checklistRepo, TaskRepo: taskRepo},
-		taskService:             &services.TaskService{TaskRepo: taskRepo, TaskTypeRepo: taskTypeRepo, StageRepo: stageRepo, AuthRepo: authRepo},
-		workflowService:         &services.WorkflowService{WorkflowRepo: workflowRepo, ProjectRepo: projectRepo, StageRepo: stageRepo},
-		stageService:            &services.StageService{StageRepo: stageRepo},
-		taskTypeService:         &services.TaskTypeService{TaskTypeRepo: taskTypeRepo, CategoryRepo: taskTypeCategoryRepo},
-		taskTypeCategoryService: &services.TaskTypeCategoryService{CategoryRepo: taskTypeCategoryRepo},
-		taskRelationshipService: &services.TaskRelationshipService{TaskRelationshipRepo: taskRelationshipRepo},
+		a.authService.Now = nowFn
 	}
 
 	return a, db, a.routes()

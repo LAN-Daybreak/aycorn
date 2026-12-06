@@ -1,4 +1,3 @@
-import { queryClient } from "@/main";
 import {
   AUTH_ME_QUERY_KEY,
   getAuthEpoch,
@@ -6,48 +5,38 @@ import {
 } from "@/features/auth/auth-session";
 import type {
   BulkResult,
+  ChecklistTask,
   ProjectDetails,
   Task,
   TaskWithProject,
 } from "@/types/types";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   isUnchangedBy,
   toWireChanges,
 } from "@/features/task/shared/shared-task-type";
 import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
+import { parseTaskBody } from "@/queries/useTaskQuery";
+import { apiJson } from "@/utils/api";
 import type { Value } from "platejs";
 import { toast } from "sonner";
 
-const getSaveTaskQuery = (isNewTask: boolean) => {
-  const method = isNewTask ? "POST" : "PUT";
-  return async (task: Task) => {
-    // The body is written exclusively through the dedicated body endpoint
-    // (see `updateBody`). The general update PUT must never carry a body —
-    // most callers hold a task whose body was never loaded, so including it
-    // would clobber the stored body. New-task creation still sends it.
-    const { Body, ...rest } = task;
-    const payload = isNewTask ? { ...rest, Body: JSON.stringify(Body) } : rest;
-    const res = await fetch("/api/task", {
-      method: method,
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const message = await res.text();
-      throw new Error(message || "Failed to save task");
-    }
-    const result = await res.json();
-    // The PUT responds with whether a row was actually updated. A `false` means
-    // the id doesn't exist, so the edit was silently dropped — surface it
-    // instead of letting the caller believe the save landed.
-    if (!isNewTask && result !== true) {
-      throw new Error("Task not saved");
-    }
-    return result;
-  };
+const saveTask = async <T,>(isNewTask: boolean, task: Task): Promise<T> => {
+  // General PUT omits Body so callers without loaded body never clobber it.
+  const { Body, ...rest } = task;
+  const payload = isNewTask ? { ...rest, Body: JSON.stringify(Body) } : rest;
+  const result = await apiJson<T>("/api/task", {
+    method: isNewTask ? "POST" : "PUT",
+    body: payload,
+    errorMessage: "Failed to save task",
+  });
+  if (!isNewTask && result !== true) {
+    throw new Error("Task not saved");
+  }
+  return result;
 };
 
-const invalidateQueries = (projectId: number | null) => {
+const invalidateQueries = (queryClient: QueryClient, projectId: number | null) => {
   if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
     return;
   }
@@ -58,19 +47,17 @@ const invalidateQueries = (projectId: number | null) => {
   });
   queryClient.invalidateQueries({ queryKey: ["upcomingTasks"] });
   queryClient.invalidateQueries({ queryKey: ASSIGNEES_QUERY_KEY });
+  queryClient.invalidateQueries({ queryKey: ["taskFacets"] });
 };
 
-// /upcoming caches a flat task list per filter combination. Patch every cached
-// combination so cross-project surfaces (the upcoming month view's
-// drag-to-reschedule) update instantly instead of waiting on the refetch.
-const patchUpcomingCaches = (ids: Set<number>, changes: Partial<Task>) => {
-  // Never patch `Body` — the PUT drops it for the same reason: most callers hold
-  // a task whose body was never loaded (see `getSaveTaskQuery`).
+const patchUpcomingCaches = (
+  queryClient: QueryClient,
+  ids: Set<number>,
+  changes: Partial<Task>,
+) => {
   const safeChanges = { ...changes };
   delete safeChanges.Body;
-  const previous = queryClient.getQueriesData<TaskWithProject[]>({
-    queryKey: ["upcomingTasks"],
-  });
+  const previous = queryClient.getQueriesData<TaskWithProject[]>({ queryKey: ["upcomingTasks"] });
   queryClient.setQueriesData<TaskWithProject[]>(
     { queryKey: ["upcomingTasks"] },
     (old) => old?.map((t) => (ids.has(t.ID) ? { ...t, ...safeChanges } : t)),
@@ -78,24 +65,25 @@ const patchUpcomingCaches = (ids: Set<number>, changes: Partial<Task>) => {
   return previous;
 };
 
-// The project page caches its details per filter combination
-// (["projectDetails", projectId, filters, ...]), so the optimistic writers must
-// match by prefix — an exact ["projectDetails", projectId] lookup never hits.
+// Matches all filtered ["projectDetails", projectId, ...] caches by prefix.
+// When projectId is null (e.g. /upcoming), ["projectDetails", null] matches nothing
+// and is intentionally a no-op; onSettled invalidates all ["projectDetails"] caches.
 const patchDetailsCaches = (
+  queryClient: QueryClient,
   projectId: number | null,
   updater: (old: ProjectDetails) => ProjectDetails,
 ) => {
+  if (projectId === null) return undefined;
   const filter = { queryKey: ["projectDetails", projectId] };
   const previous = queryClient.getQueriesData<ProjectDetails>(filter);
-  queryClient.setQueriesData<ProjectDetails>(filter, (old) =>
-    old ? updater(old) : old,
-  );
+  queryClient.setQueriesData<ProjectDetails>(filter, (old) => (old ? updater(old) : old));
   return previous;
 };
 
-type CacheSnapshot = ReturnType<typeof queryClient.getQueriesData>;
+type CacheSnapshot = ReturnType<QueryClient["getQueriesData"]>;
 
 const restoreCaches = (
+  queryClient: QueryClient,
   previous: CacheSnapshot | undefined,
   authEpoch: number | undefined,
 ) => {
@@ -105,17 +93,12 @@ const restoreCaches = (
   previous?.forEach(([key, data]) => queryClient.setQueryData(key, data));
 };
 
-/**
- * `projectId` is `null` on cross-project surfaces (/upcoming), where there is no
- * single project-details cache to patch. The `["projectDetails", null]` prefix
- * the optimistic writers build matches no cached query, so it is inert; only
- * the upcoming lists and the invalidation above do real work in that case.
- */
 export function useTaskMutation(projectId: number | null) {
+  const queryClient = useQueryClient();
   const detailsKey = ["projectDetails", projectId];
 
   const update = useMutation({
-    mutationFn: getSaveTaskQuery(false),
+    mutationFn: (task: Task) => saveTask<boolean>(false, task),
     onMutate: async (task: Task) => {
       const authEpoch = getAuthEpoch();
       await queryClient.cancelQueries({ queryKey: detailsKey });
@@ -123,8 +106,8 @@ export function useTaskMutation(projectId: number | null) {
       if (!isAuthSessionCurrent(queryClient, authEpoch)) {
         return { previous: undefined, previousUpcoming: undefined, authEpoch };
       }
-      const previousUpcoming = patchUpcomingCaches(new Set([task.ID]), task);
-      const previous = patchDetailsCaches(projectId, (old) => {
+      const previousUpcoming = patchUpcomingCaches(queryClient, new Set([task.ID]), task);
+      const previous = patchDetailsCaches(queryClient, projectId, (old) => {
         const oldTask = old.Tasks.find((t) => t.ID === task.ID);
         let checklists = old.Checklists;
 
@@ -140,7 +123,7 @@ export function useTaskMutation(projectId: number | null) {
                 DoneCount: done,
                 Status: total === 0 ? "unused" : done === total ? "done" : "doing",
                 StageCounts: c.StageCounts
-                  .map((sc) => sc.StageID === task.Stage ? { ...sc, Count: sc.Count - 1 } : sc)
+                  .map((sc) => (sc.StageID === task.Stage ? { ...sc, Count: sc.Count - 1 } : sc))
                   .filter((sc) => sc.Count > 0),
               };
             }
@@ -154,7 +137,7 @@ export function useTaskMutation(projectId: number | null) {
                 DoneCount: done,
                 Status: done === total ? "done" : "doing",
                 StageCounts: existing
-                  ? c.StageCounts.map((sc) => sc.StageID === task.Stage ? { ...sc, Count: sc.Count + 1 } : sc)
+                  ? c.StageCounts.map((sc) => (sc.StageID === task.Stage ? { ...sc, Count: sc.Count + 1 } : sc))
                   : [...c.StageCounts, { StageID: task.Stage, Count: 1 }],
               };
             }
@@ -171,55 +154,40 @@ export function useTaskMutation(projectId: number | null) {
       return { previous, previousUpcoming, authEpoch };
     },
     onError: (_err, _task, context) => {
-      restoreCaches(context?.previous, context?.authEpoch);
-      restoreCaches(context?.previousUpcoming, context?.authEpoch);
+      restoreCaches(queryClient, context?.previous, context?.authEpoch);
+      restoreCaches(queryClient, context?.previousUpcoming, context?.authEpoch);
       toast.error("Failed to save task");
     },
     onSettled: (_data, _err, _task, context) => {
       if (context && !isAuthSessionCurrent(queryClient, context.authEpoch)) {
         return;
       }
-      invalidateQueries(projectId);
+      invalidateQueries(queryClient, projectId);
     },
   });
+
   const create = useMutation({
-    mutationFn: getSaveTaskQuery(true),
-    onSuccess: () => invalidateQueries(projectId),
-  });
-  const deleteTask = useMutation({
-    mutationFn: async (taskId: number) => {
-      const res = await fetch(`/api/task/${taskId}`, {
-        method: "DELETE",
-      });
-      return await res.json();
+    mutationFn: async (task: Task): Promise<ChecklistTask> => {
+      const created = await saveTask<ChecklistTask>(true, task);
+      return { ...created, Body: parseTaskBody(created.Body) };
     },
-    onSuccess: () => invalidateQueries(projectId),
+    onSuccess: () => invalidateQueries(queryClient, projectId),
+  });
+
+  const deleteTask = useMutation({
+    mutationFn: (taskId: number) => apiJson(`/api/task/${taskId}`, { method: "DELETE" }),
+    onSuccess: () => invalidateQueries(queryClient, projectId),
   });
 
   const bulkUpdate = useMutation({
-    mutationFn: async ({
-      tasks,
-      changes,
-    }: {
-      tasks: Task[];
-      changes: Partial<Task>;
-    }) => {
+    mutationFn: async ({ tasks, changes }: { tasks: Task[]; changes: Partial<Task> }) => {
       const targets = tasks.filter((t) => !isUnchangedBy(t, changes));
-      if (targets.length === 0) {
-        return { success: 0, failed: 0, skipped: 0 } as BulkResult;
-      }
-      const res = await fetch(`/api/task/bulk`, {
+      if (targets.length === 0) return { success: 0, failed: 0, skipped: 0 } as BulkResult;
+      return apiJson<BulkResult>("/api/task/bulk", {
         method: "PUT",
-        body: JSON.stringify({
-          ids: targets.map((t) => t.ID),
-          changes: toWireChanges(changes),
-        }),
+        body: { ids: targets.map((t) => t.ID), changes: toWireChanges(changes) },
+        errorMessage: "Failed to update tasks",
       });
-      if (!res.ok) {
-        const message = await res.text();
-        throw new Error(message || "Failed to update tasks");
-      }
-      return (await res.json()) as BulkResult;
     },
     onMutate: async ({ tasks, changes }: { tasks: Task[]; changes: Partial<Task> }) => {
       const authEpoch = getAuthEpoch();
@@ -229,37 +197,28 @@ export function useTaskMutation(projectId: number | null) {
         return { previous: undefined, previousUpcoming: undefined, authEpoch };
       }
       const ids = new Set(tasks.map((t) => t.ID));
-      const previousUpcoming = patchUpcomingCaches(ids, changes);
-      const previous = patchDetailsCaches(projectId, (old) => ({
+      const previousUpcoming = patchUpcomingCaches(queryClient, ids, changes);
+      const previous = patchDetailsCaches(queryClient, projectId, (old) => ({
         ...old,
         Tasks: old.Tasks.map((t) => (ids.has(t.ID) ? { ...t, ...changes } : t)),
       }));
       return { previous, previousUpcoming, authEpoch };
     },
     onError: (_err, _vars, context) => {
-      restoreCaches(context?.previous, context?.authEpoch);
-      restoreCaches(context?.previousUpcoming, context?.authEpoch);
+      restoreCaches(queryClient, context?.previous, context?.authEpoch);
+      restoreCaches(queryClient, context?.previousUpcoming, context?.authEpoch);
     },
     onSettled: (_data, _err, _vars, context) => {
       if (context && !isAuthSessionCurrent(queryClient, context.authEpoch)) {
         return;
       }
-      invalidateQueries(projectId);
+      invalidateQueries(queryClient, projectId);
     },
   });
 
   const updateBody = useMutation({
-    mutationFn: async ({ taskId, body }: { taskId: number; body: Value }) => {
-      const res = await fetch(`/api/task/body/${taskId}`, {
-        method: "PUT",
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const message = await res.text();
-        throw new Error(message || "Failed to save task body");
-      }
-      return await res.json();
-    },
+    mutationFn: ({ taskId, body }: { taskId: number; body: Value }) =>
+      apiJson(`/api/task/body/${taskId}`, { method: "PUT", body, errorMessage: "Failed to save task body" }),
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     onSuccess: (_data, { taskId, body }, context) => {
       if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
@@ -273,18 +232,9 @@ export function useTaskMutation(projectId: number | null) {
   });
 
   const bulkDelete = useMutation({
-    mutationFn: async (taskIds: number[]) => {
-      const res = await fetch(`/api/task/bulk/delete`, {
-        method: "POST",
-        body: JSON.stringify(taskIds),
-      });
-      if (!res.ok) {
-        const message = await res.text();
-        throw new Error(message || "Failed to delete tasks");
-      }
-      return (await res.json()) as BulkResult;
-    },
-    onSuccess: () => invalidateQueries(projectId),
+    mutationFn: (taskIds: number[]) =>
+      apiJson<BulkResult>("/api/task/bulk/delete", { method: "POST", body: taskIds, errorMessage: "Failed to delete tasks" }),
+    onSuccess: () => invalidateQueries(queryClient, projectId),
   });
 
   return { update, updateBody, create, deleteTask, bulkUpdate, bulkDelete };

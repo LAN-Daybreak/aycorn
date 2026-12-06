@@ -2,144 +2,82 @@ package main
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 )
 
 func (app *app) getAllTaskTypes(w http.ResponseWriter, r *http.Request) {
-	filter := r.URL.Query().Get("filter")
-	types, err := app.taskTypeService.GetAll(filter)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, types)
+	types, err := app.taskTypeService.GetAll(r.URL.Query().Get("filter"))
+	respondOK(w, types, err)
 }
 
 func (app *app) postTaskType(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	tt := models.TaskType{}
+	var tt models.TaskType
 	if !decodeJSON(w, r, &tt) {
 		return
 	}
-
 	created, err := app.taskTypeService.Create(&tt)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, created)
+	respondOK(w, created, err)
 }
 
 func (app *app) putTaskType(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	tt := models.TaskType{}
+	var tt models.TaskType
 	if !decodeJSON(w, r, &tt) {
 		return
 	}
 	tt.ID = id
-
-	ok, err := app.taskTypeService.Update(&tt)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, ok)
+	updated, err := app.taskTypeService.Update(&tt)
+	respondOK(w, updated, err)
 }
 
 func (app *app) deleteTaskType(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	body := struct {
+	var body struct {
 		TransferTypeID int `json:"transferTypeId"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	if err := app.taskTypeService.Delete(id, body.TransferTypeID); err != nil {
-		respondErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, true)
+	respondOK(w, true, app.taskTypeService.Delete(id, body.TransferTypeID))
 }
 
 func (app *app) bulkUpdateTaskTypes(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
-		IDs     []int          `json:"ids"`
-		Changes map[string]any `json:"changes"`
-	}{}
+	var body bulkChangesBody
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.taskTypeService.BulkUpdate(body.IDs, body.Changes)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) bulkDeleteTaskTypes(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	body := struct {
+	var body struct {
 		IDs          []int          `json:"ids"`
 		TaskMappings map[string]int `json:"taskMappings"`
-	}{}
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	mappings := map[int]int{}
-	for k, v := range body.TaskMappings {
-		id, err := strconv.Atoi(k)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		mappings[id] = v
-	}
-
-	result, err := app.taskTypeService.BulkDelete(body.IDs, mappings)
-	if err != nil {
-		respondErr(w, err)
+	mappings, ok := parseIntMap(w, body.TaskMappings, "")
+	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	result, err := app.taskTypeService.BulkDelete(body.IDs, mappings)
+	respondOK(w, result, err)
 }
 
-// getProjectTaskTypes lists the types the project's tasks already use, for the
-// project's type filters. Every type is usable in every project.
 func (app *app) getProjectTaskTypes(w http.ResponseWriter, r *http.Request) {
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	types, err := app.taskTypeService.GetInUseForProject(projectId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, types)
+	respondOK(w, types, err)
 }

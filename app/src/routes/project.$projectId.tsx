@@ -1,25 +1,26 @@
-import { Page, PageContent, PageHeader } from "@/components/page/Page";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ProjectProvider } from "@/contexts/project/ProjectProvider";
-import { ProjectDetails } from "@/components/project/project-details";
-import { ProjectHeader } from "@/components/project/project-header";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
 import { useContext } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Page, PageContent, PageHeader } from "@/components/page/Page";
+import { RelativeTimeWithTooltip } from "@/components/relative-time-with-tooltip";
+import { ProjectContext, ProjectProvider } from "@/contexts/project-context";
+import { ProjectDetails } from "@/features/projects/details/project-details";
 
 export const Route = createFileRoute("/project/$projectId")({
   component: RouteComponent,
-  validateSearch: (search: Record<string, unknown>): { view?: string } => {
-    return {
-      view: (search.view as string) ?? "list",
-    };
-  },
+  validateSearch: (search: Record<string, unknown>): { view?: string } => ({
+    view: (search.view as string) ?? "list",
+  }),
 });
 
 function ProjectPageHeader() {
   const { Project } = useContext(ProjectContext);
   return (
     <PageHeader breadcrumb={[{ label: "Projects", to: "/" }, Project.Name]}>
-      <ProjectHeader />
+      <RelativeTimeWithTooltip
+        className="hidden sm:flex"
+        date={Project.TimeModified}
+        label="Modified"
+      />
     </PageHeader>
   );
 }

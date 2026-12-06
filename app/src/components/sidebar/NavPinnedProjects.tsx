@@ -22,8 +22,10 @@ import {
   SidebarGroupLabel,
   SidebarMenu,
 } from "@/components/ui/sidebar";
-import { usePinnedProjectsQuery } from "@/queries/usePinnedProjectsQuery";
-import { useAllProjectsMutation } from "@/queries/useAllProjectsMutation";
+import {
+  usePinnedProjectsQuery,
+  useAllProjectsMutation,
+} from "@/features/projects/queries/useProjects";
 import { PinnedProjectItem } from "@/components/sidebar/nav-pinned-projects/pinned-project-item";
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
 import type { Project } from "@/types/types";

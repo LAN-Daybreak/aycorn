@@ -2,72 +2,43 @@ package main
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 )
 
 func (app *app) postChecklist(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	projectId, err := strconv.Atoi(r.PathValue("projectId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
 		return
 	}
-
 	var body struct{ Name string }
 	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
-
 	newChecklist, err := app.checklistService.CreateChecklist(projectId, body.Name)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, newChecklist)
+	respondOK(w, newChecklist, err)
 }
 
 func (app *app) putChecklist(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	updatedChecklist := models.Checklist{}
+	var updatedChecklist models.Checklist
 	if !decodeJSON(w, r, &updatedChecklist) {
 		return
 	}
-
 	success, err := app.checklistService.UpdateChecklist(&updatedChecklist)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }
 
 func (app *app) deleteChecklist(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	checklistId, err := strconv.Atoi(r.PathValue("checklistId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	checklistId, ok := pathInt(w, r, "checklistId")
+	if !ok {
 		return
 	}
-
-	body := struct {
+	var body struct {
 		TransferChecklistID int `json:"transferChecklistId"`
-	}{}
+	}
 	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
-
 	success, err := app.checklistService.DeleteChecklist(checklistId, body.TransferChecklistID)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, success)
+	respondOK(w, success, err)
 }

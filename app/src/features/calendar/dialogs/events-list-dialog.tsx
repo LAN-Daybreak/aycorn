@@ -13,8 +13,8 @@ import { formatTime } from "@/features/calendar/helpers";
 import type { ChecklistTask } from "@/types/types";
 import { getTaskColor, getTaskStartDate } from "@/features/calendar/interfaces";
 import { stageCalendarCellClass } from "@/features/stage/stage-palette";
-import { EventBullet } from "@/features/calendar/views/monthView";
-import { TaskProvider } from "@/contexts/task/TaskProvider";
+import { EventBullet } from "@/features/calendar/views/monthView/event-bullet";
+import { TaskProvider } from "@/contexts/task-context";
 import TaskEditorDrawer from "@/features/task/task-editor-drawer";
 
 interface EventListDialogProps {

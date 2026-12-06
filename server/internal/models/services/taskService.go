@@ -17,12 +17,27 @@ import (
 type TaskService struct {
 	TaskRepo     *repos.TaskRepo
 	TaskTypeRepo *repos.TaskTypeRepo
-	// StageRepo backs the move/copy validation in taskTransferService.go:
-	// stages are workflow-scoped, so a cross-project transfer has to check them.
-	StageRepo *repos.StageRepo
-	// AuthRepo backs ListAssignees so every user account appears as an assignee
-	// suggestion automatically without a separate assignee table.
-	AuthRepo *repos.AuthRepo
+	StageRepo    *repos.StageRepo
+	AuthRepo     *repos.AuthRepo
+}
+
+var (
+	ErrInvalidTimestamp    = errors.New("timestamp must be a valid RFC3339 date")
+	ErrInvalidTaskBody     = errors.New("task body must be a valid JSON array")
+	ErrInvalidTaskPriority = errors.New("priority must be one of: Urgent, High, Medium, Low")
+	ErrInvalidBulkValue    = errors.New("invalid value for bulk task update")
+)
+
+var bulkTaskUpdatableColumns = map[string]string{
+	"Stage":               "stage",
+	"Priority":            "priority",
+	"Type":                "type",
+	"Assignee":            "assignee",
+	"Checklist":           "checklist",
+	"TimePlannedStart":    "timePlannedStart",
+	"TimePlannedEnd":      "timePlannedEnd",
+	"HasTimePlannedStart": "hasTimePlannedStart",
+	"HasTimePlannedEnd":   "hasTimePlannedEnd",
 }
 
 func (s *TaskService) GetAllTasks(filters *repos.TaskFilters) ([]models.TaskWithProject, error) {
@@ -34,9 +49,8 @@ func (s *TaskService) GetTaskFacets(projectID *int) (*models.TaskFacets, error) 
 }
 
 // ListAssignees returns the case-insensitively deduplicated, sorted union of
-// all non-empty user account names and distinct non-empty task.assignee values.
-// When a user name and a task string differ only in case, the user's spelling
-// is preserved.
+// non-empty user account names and distinct non-empty task.assignee values,
+// with user spelling winning on case collisions.
 func (s *TaskService) ListAssignees() ([]string, error) {
 	seen := map[string]string{}
 	add := func(raw string) {
@@ -64,8 +78,6 @@ func (s *TaskService) ListAssignees() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Trim and sort task assignees before deduplicating so a leading-space row
-	// (e.g. "  bob  ") can't outrank a cleaner spelling ("Bob") by ASCII order.
 	trimmedTasks := make([]string, 0, len(taskAssignees))
 	for _, name := range taskAssignees {
 		if trimmed := strings.TrimSpace(name); trimmed != "" {
@@ -92,28 +104,12 @@ func (s *TaskService) ListAssignees() ([]string, error) {
 }
 
 func (s *TaskService) GetTask(taskId int) (*models.TaskWithProject, error) {
-	task, err := s.TaskRepo.FindOneWithProject(taskId)
-	if err != nil {
-		return nil, err
-	}
-	return task, nil
+	return s.TaskRepo.FindOneWithProject(taskId)
 }
 
 func (s *TaskService) GetTaskBody(taskId int) (string, error) {
-	taskBody, err := s.TaskRepo.GetTaskBody(taskId)
-	if err != nil {
-		return "[]", err
-	}
-
-	return taskBody, nil
+	return s.TaskRepo.GetTaskBody(taskId)
 }
-
-var (
-	ErrInvalidTimestamp    = errors.New("timestamp must be a valid RFC3339 date")
-	ErrInvalidTaskBody     = errors.New("task body must be a valid JSON array")
-	ErrInvalidTaskPriority = errors.New("priority must be one of: Urgent, High, Medium, Low")
-	ErrInvalidBulkValue    = errors.New("invalid value for bulk task update")
-)
 
 var validTaskPriorities = map[string]struct{}{
 	"Urgent": {},
@@ -201,13 +197,7 @@ func (s *TaskService) CreateChecklistTask(task *models.ChecklistTask) (*models.C
 		}
 		task.Type.ID = defaultID
 	}
-
-	newTask, err := s.TaskRepo.CreateTask(task)
-	if err != nil {
-		return nil, err
-	}
-
-	return newTask, nil
+	return s.TaskRepo.CreateTask(task)
 }
 
 func (s *TaskService) UpdateTask(updatedTask *models.ChecklistTask) (bool, error) {
@@ -222,45 +212,18 @@ func (s *TaskService) UpdateTask(updatedTask *models.ChecklistTask) (bool, error
 	if err := s.validateStageForChecklist(updatedTask.Checklist, updatedTask.Stage); err != nil {
 		return false, err
 	}
-	success, err := s.TaskRepo.UpdateTask(updatedTask)
-	if err != nil {
-		return false, err
-	}
-
-	return success, nil
+	return s.TaskRepo.UpdateTask(updatedTask)
 }
 
 func (s *TaskService) UpdateTaskBody(taskId int, body string) (bool, error) {
 	if err := validateTaskBody(body); err != nil {
 		return false, err
 	}
-	success, err := s.TaskRepo.UpdateTaskBody(taskId, body)
-	if err != nil {
-		return false, err
-	}
-
-	return success, nil
+	return s.TaskRepo.UpdateTaskBody(taskId, body)
 }
 
 func (s *TaskService) DeleteTask(taskId int) (bool, error) {
-	success, err := s.TaskRepo.DeleteTask(taskId)
-	if err != nil {
-		return false, err
-	}
-
-	return success, nil
-}
-
-var bulkTaskUpdatableColumns = map[string]string{
-	"Stage":               "stage",
-	"Priority":            "priority",
-	"Type":                "type",
-	"Assignee":            "assignee",
-	"Checklist":           "checklist",
-	"TimePlannedStart":    "timePlannedStart",
-	"TimePlannedEnd":      "timePlannedEnd",
-	"HasTimePlannedStart": "hasTimePlannedStart",
-	"HasTimePlannedEnd":   "hasTimePlannedEnd",
+	return s.TaskRepo.DeleteTask(taskId)
 }
 
 // normalizeBulkTimestamp converts a bulk-update timestamp value to the
@@ -324,98 +287,71 @@ func validateBulkTaskField(dbCol string, val any) (any, error) {
 }
 
 func (s *TaskService) BulkUpdate(ids []int, changes map[string]any) (models.BulkResult, error) {
-	if err := checkBulkLimit(len(ids)); err != nil {
-		return models.BulkResult{}, err
-	}
-	ids = dedupeInts(ids)
-	if len(ids) == 0 {
-		return models.BulkResult{}, nil
-	}
-
-	filtered := map[string]any{}
-	for jsonKey, v := range changes {
-		dbCol, allowed := bulkTaskUpdatableColumns[jsonKey]
-		if !allowed {
-			return models.BulkResult{}, fmt.Errorf("%w: unknown field %q", ErrInvalidBulkValue, jsonKey)
-		}
-		validated, err := validateBulkTaskField(dbCol, v)
-		if err != nil {
-			return models.BulkResult{}, err
-		}
-		filtered[dbCol] = validated
-	}
-	if len(filtered) == 0 {
-		return models.BulkResult{Skipped: len(ids)}, nil
-	}
-
-	if typeID, hasType := filtered["type"].(int); hasType && s.TaskTypeRepo != nil {
-		if _, err := s.TaskTypeRepo.FindOne(typeID); errors.Is(err, sql.ErrNoRows) {
-			return models.BulkResult{}, fmt.Errorf("%w: unknown task type", ErrInvalidBulkValue)
-		} else if err != nil {
-			return models.BulkResult{}, err
-		}
-	}
-
-	newChecklistID, hasChecklist := filtered["checklist"].(int)
-	newStageID, hasStage := filtered["stage"].(int)
-	switch {
-	case hasChecklist && hasStage:
-		if err := s.validateStageForChecklist(newChecklistID, newStageID); err != nil {
-			return models.BulkResult{}, err
-		}
-	case hasStage:
-		if s.StageRepo != nil {
-			stage, err := s.StageRepo.FindOne(newStageID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return models.BulkResult{}, ErrInvalidDestinationStage
+	return runBulk(ids, func(ids []int) (int, error) {
+		filtered := map[string]any{}
+		for jsonKey, v := range changes {
+			dbCol, allowed := bulkTaskUpdatableColumns[jsonKey]
+			if !allowed {
+				return 0, fmt.Errorf("%w: unknown field %q", ErrInvalidBulkValue, jsonKey)
 			}
+			validated, err := validateBulkTaskField(dbCol, v)
 			if err != nil {
-				return models.BulkResult{}, err
+				return 0, err
 			}
-			workflowIDs, err := s.TaskRepo.WorkflowIDsForTasks(ids)
-			if err != nil {
-				return models.BulkResult{}, err
+			filtered[dbCol] = validated
+		}
+		if len(filtered) == 0 {
+			return 0, nil
+		}
+
+		if typeID, hasType := filtered["type"].(int); hasType && s.TaskTypeRepo != nil {
+			if _, err := s.TaskTypeRepo.FindOne(typeID); errors.Is(err, sql.ErrNoRows) {
+				return 0, fmt.Errorf("%w: unknown task type", ErrInvalidBulkValue)
+			} else if err != nil {
+				return 0, err
 			}
-			for _, wfID := range workflowIDs {
-				if wfID != stage.Workflow {
-					return models.BulkResult{}, ErrInvalidDestinationStage
+		}
+
+		newChecklistID, hasChecklist := filtered["checklist"].(int)
+		newStageID, hasStage := filtered["stage"].(int)
+		switch {
+		case hasChecklist && hasStage:
+			if err := s.validateStageForChecklist(newChecklistID, newStageID); err != nil {
+				return 0, err
+			}
+		case hasStage:
+			if s.StageRepo != nil {
+				stage, err := s.StageRepo.FindOne(newStageID)
+				if errors.Is(err, sql.ErrNoRows) {
+					return 0, ErrInvalidDestinationStage
+				}
+				if err != nil {
+					return 0, err
+				}
+				workflowIDs, err := s.TaskRepo.WorkflowIDsForTasks(ids)
+				if err != nil {
+					return 0, err
+				}
+				for _, wfID := range workflowIDs {
+					if wfID != stage.Workflow {
+						return 0, ErrInvalidDestinationStage
+					}
 				}
 			}
+		case hasChecklist:
+			tasks, err := s.TaskRepo.FindManyForTransfer(ids)
+			if err != nil {
+				return 0, err
+			}
+			if _, err := s.resolveTransfer(tasks, newChecklistID, nil); err != nil {
+				return 0, err
+			}
 		}
-	case hasChecklist:
-		tasks, err := s.TaskRepo.FindManyForTransfer(ids)
-		if err != nil {
-			return models.BulkResult{}, err
-		}
-		if _, err := s.resolveTransfer(tasks, newChecklistID, nil); err != nil {
-			return models.BulkResult{}, err
-		}
-	}
 
-	affected, err := s.TaskRepo.UpdateManyFields(ids, filtered)
-	if err != nil {
-		return models.BulkResult{}, err
-	}
-	return models.BulkResult{
-		Success: affected,
-		Skipped: len(ids) - affected, // non-existent ids: retrying won't help
-	}, nil
+		return s.TaskRepo.UpdateManyFields(ids, filtered)
+	})
 }
 
 func (s *TaskService) BulkDelete(ids []int) (models.BulkResult, error) {
-	if err := checkBulkLimit(len(ids)); err != nil {
-		return models.BulkResult{}, err
-	}
-	ids = dedupeInts(ids)
-	if len(ids) == 0 {
-		return models.BulkResult{}, nil
-	}
-	affected, err := s.TaskRepo.DeleteMany(ids)
-	if err != nil {
-		return models.BulkResult{}, err
-	}
-	return models.BulkResult{
-		Success: affected,
-		Skipped: len(ids) - affected,
-	}, nil
+	return runBulk(ids, s.TaskRepo.DeleteMany)
 }

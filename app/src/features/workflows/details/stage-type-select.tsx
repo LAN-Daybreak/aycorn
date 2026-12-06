@@ -13,7 +13,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useStageMutation } from "@/features/workflows/shared/queries/useStageMutation";
+import { useStageMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { STAGE_TYPE_COLORS } from "@/features/workflows/shared/stage-type-rules";
 import {
   stageBadgeClass,

@@ -7,8 +7,8 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { TaskActionsMenu } from "@/features/task/header/task-actions-menu";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { ProjectContext } from "@/contexts/project-context";
+import { TaskContext } from "@/contexts/task-context";
 import { WorkflowStageChip } from "@/features/workflows/shared/workflow-stage-chip";
 import { useIsMobile } from "@/hooks/useMobile";
 import { useTaskMutation } from "@/queries/useTaskMutation";

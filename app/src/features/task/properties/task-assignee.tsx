@@ -17,7 +17,7 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { TaskContext } from "@/contexts/task-context";
 import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
 import { useAssigneesQuery } from "@/features/task/queries/useAssigneesQuery";
 import { cn } from "@/lib/utils";

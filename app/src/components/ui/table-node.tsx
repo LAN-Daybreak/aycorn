@@ -1352,12 +1352,6 @@ export function TableCellElement({
   );
 }
 
-export function TableCellHeaderElement(
-  props: React.ComponentProps<typeof TableCellElement>,
-) {
-  return <TableCellElement {...props} isHeader />;
-}
-
 const TableCellResizeControls = React.memo(function TableCellResizeControls({
   colIndex,
   rowIndex,
