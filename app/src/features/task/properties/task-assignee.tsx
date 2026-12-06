@@ -404,6 +404,12 @@ export function TaskAssignee({
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
         onMouseDown={(e) => e.preventDefault()}
+        // Inside the modal task drawer, its scroll lock listens for wheel /
+        // touchmove on document and blocks anything outside the drawer — this
+        // portalled list included. Stopping propagation here keeps the list
+        // scrollable without changing where the popover renders.
+        onWheel={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
         onEscapeKeyDown={() => {
           draftRef.current = lastCommittedRef.current;
           setDraft(lastCommittedRef.current);
