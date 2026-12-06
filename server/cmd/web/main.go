@@ -110,9 +110,14 @@ func findAvailablePort(host string, startPort int) (net.Listener, int, error) {
 }
 
 type app struct {
-	trustedProxies []netip.Prefix
+	publicURL         string
+	trustedProxies    []netip.Prefix
+	defaultLocation   *time.Location
+	mcpAllowedOrigins map[string]bool
 
 	authService             *services.AuthService
+	tokenService            *services.TokenService
+	oauthService            *services.OAuthService
 	projectService          *services.ProjectService
 	projectFolderService    *services.OrderedGroupService
 	checklistService        *services.ChecklistService
@@ -126,6 +131,8 @@ type app struct {
 
 func newApp(db *sql.DB) *app {
 	authRepo := &repos.AuthRepo{DB: db}
+	tokenRepo := &repos.TokenRepo{DB: db}
+	oauthRepo := &repos.OAuthRepo{DB: db}
 	projectRepo := &repos.ProjectRepo{DB: db}
 	checklistRepo := &repos.ChecklistRepo{DB: db}
 	taskRepo := &repos.TaskRepo{DB: db}
@@ -137,7 +144,10 @@ func newApp(db *sql.DB) *app {
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
 
 	return &app{
-		authService: services.NewAuthService(authRepo),
+		defaultLocation: time.Local,
+		authService:     services.NewAuthService(authRepo),
+		tokenService:    services.NewTokenService(tokenRepo, authRepo),
+		oauthService:    services.NewOAuthService(oauthRepo, authRepo),
 		projectService: &services.ProjectService{
 			ProjectRepo:   projectRepo,
 			TaskRepo:      taskRepo,
@@ -153,10 +163,12 @@ func newApp(db *sql.DB) *app {
 		},
 		checklistService: &services.ChecklistService{ChecklistRepo: checklistRepo},
 		taskService: &services.TaskService{
-			TaskRepo:     taskRepo,
-			TaskTypeRepo: taskTypeRepo,
-			StageRepo:    stageRepo,
-			AuthRepo:     authRepo,
+			TaskRepo:      taskRepo,
+			TaskTypeRepo:  taskTypeRepo,
+			StageRepo:     stageRepo,
+			ProjectRepo:   projectRepo,
+			ChecklistRepo: checklistRepo,
+			AuthRepo:      authRepo,
 		},
 		workflowService: &services.WorkflowService{
 			WorkflowRepo: workflowRepo,
@@ -247,6 +259,11 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "token":
+			if err := runTokenCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 	}
 
@@ -258,6 +275,9 @@ func main() {
 	log.Printf("Using database at %s", dbPath)
 
 	app := newApp(db)
+	app.publicURL = resolvePublicURL()
+	app.defaultLocation = resolveDefaultLocation()
+	app.mcpAllowedOrigins = resolveMCPAllowedOrigins()
 
 	userCount, err := app.authService.UserCount()
 	if err != nil {
@@ -272,7 +292,6 @@ func main() {
 		log.Fatalf("invalid AYCORN_TRUSTED_PROXIES: %v", err)
 	}
 	app.trustedProxies = trustedProxies
-
 	host := resolveHost()
 	ln, port, err := findAvailablePort(host, resolvePort())
 	if err != nil {

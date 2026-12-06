@@ -35,7 +35,8 @@ Implications an agent must account for:
 
 ## Authentication & Security
 
-- **Endpoints**: `POST /api/auth/login` (`{email, password}` → `{user}`; generic `401` `"Wrong email or password."` for both unknown email and wrong password; `429` with `Retry-After` when locked/rate-limited), `POST /api/auth/logout` (deletes session and clears cookie), `GET /api/auth/me` (`{user}` or `401`), `POST /api/auth/password` (`{current, next}` → `{ok: true}`; requires valid session + Origin check; wrong `current` returns `400` and counts toward the account's guessing lockout/failure delay; `next` must pass the password policy and differ from `current`; on success atomically updates the hash, revokes all of the user's sessions, and issues a fresh rotated session cookie for the requesting browser).
+- **Endpoints**: `POST /api/auth/login` (`{email, password}` → `{user}`; generic `401` `"Wrong email or password."` for both unknown email and wrong password; `429` with `Retry-After` when locked/rate-limited), `POST /api/auth/logout` (deletes session and clears cookie), `GET /api/auth/me` (`{user}` or `401`), `POST /api/auth/password` (`{current, next}` → `{ok: true}`; requires valid session + Origin check; wrong `current` returns `400` and counts toward the account's guessing lockout/failure delay; `next` must pass the password policy and differ from `current`; on success atomically updates the hash, revokes all of the user's sessions, Personal Access Tokens, and OAuth grants, and issues a fresh rotated session cookie for the requesting browser).
+- **MCP Server & Auth (`/mcp`, `/oauth/*`, `/api/tokens`)**: Embedded stateless Streamable HTTP MCP server at `/mcp` (`internal/mcpserver/`, official `github.com/modelcontextprotocol/go-sdk/mcp`) accepting both Personal Access Tokens (`ayc_...`, managed via Settings UI `/api/tokens` and `aycorn token create|list|revoke`) and OAuth 2.1 Bearer access tokens (`ayc_oat_...`). OAuth 2.1 supports RFC 9728 protected resource discovery (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`), RFC 8414 AS metadata (`/.well-known/oauth-authorization-server`), RFC 7591 Dynamic Client Registration (`POST /oauth/register`, public PKCE clients), consent flow (`GET/POST /api/oauth/authorize` backing the `/oauth/authorize` SPA screen with `X-Frame-Options: DENY` + `frame-ancestors 'none'`), PKCE `S256` token exchange & refresh rotation with reuse detection (`POST /oauth/token`), and RFC 7009 revocation (`POST /oauth/revoke`). Auth code replay revokes the code's token family (OAuth 2.1 §4.1.3). Only SHA-256 digests of PATs, auth codes, access tokens, and refresh tokens are stored. Configure `AYCORN_PUBLIC_URL` (recommended in production behind a reverse proxy/tunnel), `AYCORN_TRUSTED_PROXIES`, `AYCORN_TZ` (default IANA timezone for date-only planned dates), and `AYCORN_MCP_ALLOWED_ORIGINS` (optional extra browser origins allowed to call `/mcp`).
 - **Sessions**: 32 random bytes (`crypto/rand`, base64url); only the SHA-256 hex digest is stored in `session`. Over HTTPS (`r.TLS != nil`, or `X-Forwarded-Proto: https` from a peer in `AYCORN_TRUSTED_PROXIES`), the cookie is issued as `__Host-aycorn_session` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`) and any legacy `aycorn_session` cookie is expired; on HTTPS requests only `__Host-aycorn_session` is accepted (blocking sibling-subdomain cookie shadowing). Over plain HTTP (localhost dev), `aycorn_session` is used (`Secure: false`). Cookies are set once at issuance (login, password change) with `Max-Age` equal to the 90-day absolute limit. Server enforces 30-day idle and 90-day absolute expiry independently of `expires_at`, sliding `last_seen_at`/`expires_at` in SQLite every 10 minutes without reissuing `Set-Cookie` on ordinary requests.
 - **Middleware & HTTP hardening**: `routes()` wraps the mux in `app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux))))`, and `http.Server` enforces `ReadHeaderTimeout: 10s`, `ReadTimeout: 30s`, `WriteTimeout: 60s`, `IdleTimeout: 120s`, and `MaxHeaderBytes: 1 MiB`.
   - `withCommon` logs only `r.Method` and `r.URL.Path` (never query strings) and sets security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, `Content-Security-Policy`, `Strict-Transport-Security` over HTTPS, and `Cache-Control: no-store` on `/api/*`).
@@ -109,6 +110,19 @@ session   (token_hash PRIMARY KEY, user_id→user.id ON DELETE CASCADE,
            created_at, last_seen_at, expires_at)
 login_attempt (id, at, ip, account, user_id→user.id ON DELETE SET NULL,
                success, reason)
+api_token (id, user_id→user.id ON DELETE CASCADE, name, token_prefix,
+           token_hash UNIQUE, created_at, last_used_at, expires_at)
+oauth_client (client_id PRIMARY KEY, client_name, redirect_uris,
+              token_endpoint_auth_method, created_at, last_used_at)
+oauth_auth_code (code_hash PRIMARY KEY, family_id, client_id→oauth_client,
+                 user_id→user.id ON DELETE CASCADE, redirect_uri,
+                 code_challenge, code_challenge_method, scope, resource,
+                 created_at, expires_at, used_at)
+oauth_token (id, family_id, client_id→oauth_client,
+             user_id→user.id ON DELETE CASCADE, access_token_hash UNIQUE,
+             refresh_token_hash UNIQUE, scope, resource, created_at,
+             last_used_at, access_expires_at, refresh_expires_at,
+             rotated_at, revoked_at)
 ```
 
 Hierarchy & relationships:

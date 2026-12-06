@@ -21,8 +21,9 @@ const (
 	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
-// withCommon centralizes access logging (path only, never query strings) and
-// defense-in-depth security headers around the whole mux in routes().
+// withCommon centralizes access logging (path only, never query strings, so
+// OAuth codes/state are never logged) and defense-in-depth security headers
+// around the whole mux in routes().
 func (app *app) withCommon(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Println(r.Method, r.URL.Path)
@@ -39,7 +40,6 @@ func (app *app) withCommon(next http.Handler) http.Handler {
 		if isAPIPath(r.URL.Path) {
 			h.Set("Cache-Control", "no-store")
 		}
-
 		next.ServeHTTP(w, r)
 	})
 }

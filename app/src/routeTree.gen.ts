@@ -20,6 +20,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as WorkflowWorkflowIdRouteImport } from './routes/workflow.$workflowId'
 import { Route as TaskTaskIdRouteImport } from './routes/task.$taskId'
 import { Route as ProjectProjectIdRouteImport } from './routes/project.$projectId'
+import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as ProjectSettingsProjectIdRouteImport } from './routes/project.settings.$projectId'
 
 const WorkflowsRoute = WorkflowsRouteImport.update({
@@ -77,6 +78,11 @@ const ProjectProjectIdRoute = ProjectProjectIdRouteImport.update({
   path: '/project/$projectId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
+  id: '/oauth/authorize',
+  path: '/oauth/authorize',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProjectSettingsProjectIdRoute =
   ProjectSettingsProjectIdRouteImport.update({
     id: '/project/settings/$projectId',
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/upcoming': typeof UpcomingRoute
   '/usage': typeof UsageRoute
   '/workflows': typeof WorkflowsRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/project/$projectId': typeof ProjectProjectIdRoute
   '/task/$taskId': typeof TaskTaskIdRoute
   '/workflow/$workflowId': typeof WorkflowWorkflowIdRoute
@@ -107,6 +114,7 @@ export interface FileRoutesByTo {
   '/upcoming': typeof UpcomingRoute
   '/usage': typeof UsageRoute
   '/workflows': typeof WorkflowsRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/project/$projectId': typeof ProjectProjectIdRoute
   '/task/$taskId': typeof TaskTaskIdRoute
   '/workflow/$workflowId': typeof WorkflowWorkflowIdRoute
@@ -122,6 +130,7 @@ export interface FileRoutesById {
   '/upcoming': typeof UpcomingRoute
   '/usage': typeof UsageRoute
   '/workflows': typeof WorkflowsRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/project/$projectId': typeof ProjectProjectIdRoute
   '/task/$taskId': typeof TaskTaskIdRoute
   '/workflow/$workflowId': typeof WorkflowWorkflowIdRoute
@@ -138,6 +147,7 @@ export interface FileRouteTypes {
     | '/upcoming'
     | '/usage'
     | '/workflows'
+    | '/oauth/authorize'
     | '/project/$projectId'
     | '/task/$taskId'
     | '/workflow/$workflowId'
@@ -152,6 +162,7 @@ export interface FileRouteTypes {
     | '/upcoming'
     | '/usage'
     | '/workflows'
+    | '/oauth/authorize'
     | '/project/$projectId'
     | '/task/$taskId'
     | '/workflow/$workflowId'
@@ -166,6 +177,7 @@ export interface FileRouteTypes {
     | '/upcoming'
     | '/usage'
     | '/workflows'
+    | '/oauth/authorize'
     | '/project/$projectId'
     | '/task/$taskId'
     | '/workflow/$workflowId'
@@ -181,6 +193,7 @@ export interface RootRouteChildren {
   UpcomingRoute: typeof UpcomingRoute
   UsageRoute: typeof UsageRoute
   WorkflowsRoute: typeof WorkflowsRoute
+  OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   ProjectProjectIdRoute: typeof ProjectProjectIdRoute
   TaskTaskIdRoute: typeof TaskTaskIdRoute
   WorkflowWorkflowIdRoute: typeof WorkflowWorkflowIdRoute
@@ -266,6 +279,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectProjectIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/oauth/authorize': {
+      id: '/oauth/authorize'
+      path: '/oauth/authorize'
+      fullPath: '/oauth/authorize'
+      preLoaderRoute: typeof OauthAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/project/settings/$projectId': {
       id: '/project/settings/$projectId'
       path: '/project/settings/$projectId'
@@ -285,6 +305,7 @@ const rootRouteChildren: RootRouteChildren = {
   UpcomingRoute: UpcomingRoute,
   UsageRoute: UsageRoute,
   WorkflowsRoute: WorkflowsRoute,
+  OauthAuthorizeRoute: OauthAuthorizeRoute,
   ProjectProjectIdRoute: ProjectProjectIdRoute,
   TaskTaskIdRoute: TaskTaskIdRoute,
   WorkflowWorkflowIdRoute: WorkflowWorkflowIdRoute,
