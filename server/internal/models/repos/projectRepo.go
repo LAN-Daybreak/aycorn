@@ -54,6 +54,9 @@ func (repo *ProjectRepo) All(archived *bool) ([]models.Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Close on every path: the pool has a single connection (SetMaxOpenConns(1)),
+	// so a Rows leaked by an early return blocks every later query.
+	defer rows.Close()
 
 	projects := []models.Project{}
 
@@ -73,27 +76,17 @@ func (repo *ProjectRepo) All(archived *bool) ([]models.Project, error) {
 		return nil, err
 	}
 
-	defer rows.Close()
-
 	return projects, nil
 }
 
+// FindOne returns sql.ErrNoRows (→ 404) when the project doesn't exist.
 func (repo *ProjectRepo) FindOne(id int) (*models.Project, error) {
 	query := projectSelect + " WHERE p.id = ?;"
-	rows, err := repo.DB.Query(query, id)
-	if err != nil {
-		return nil, err
-	}
-
-	rows.Next()
 
 	project := models.Project{}
-	err = scanProject(rows, &project)
-	if err != nil {
+	if err := scanProject(repo.DB.QueryRow(query, id), &project); err != nil {
 		return nil, err
 	}
-
-	defer rows.Close()
 
 	return &project, nil
 }
@@ -109,6 +102,7 @@ ORDER BY pin.sortIndex ASC, p.id ASC;`
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 
 	projects := []models.Project{}
 
@@ -127,8 +121,6 @@ ORDER BY pin.sortIndex ASC, p.id ASC;`
 	if err != nil {
 		return nil, err
 	}
-
-	defer rows.Close()
 
 	return projects, nil
 }
