@@ -129,16 +129,16 @@ export function MonthEventBadge({
                 )}
               </div>
 
-              <div className="hidden sm:block">
-                {renderBadgeTime && (
+              {renderBadgeTime && task.HasTimePlannedStart && (
+                <div className="hidden sm:block">
                   <span>
                     {formatTime(
                       new Date(getTaskStartDate(task)),
                       use24HourFormat,
                     )}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
             </button>
           </TaskEditorDrawer>
         </TaskProvider>

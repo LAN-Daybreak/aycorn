@@ -12,10 +12,12 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useGroupedSortableBoard } from "@/components/grouped-board/use-grouped-sortable-board";
 import { DraggableGroupCard } from "@/components/grouped-board/draggable-group-card";
-import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
-import { useAllProjectsMutation } from "@/features/projects/queries/useProjects";
-import { useProjectFoldersQuery } from "@/features/projects/queries/useProjects";
-import { useProjectFolderMutation } from "@/features/projects/queries/useProjects";
+import {
+  useAllProjectsQuery,
+  useAllProjectsMutation,
+  useProjectFoldersQuery,
+  useProjectFolderMutation,
+} from "@/features/projects/queries/useProjects";
 import { ProjectCard } from "@/features/projects/project-card";
 import { ProjectFolderSection } from "@/features/projects/project-folder-section";
 import { ProjectsBulkActionsToolbar } from "@/features/projects/projects-bulk-actions-toolbar";

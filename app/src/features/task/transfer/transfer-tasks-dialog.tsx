@@ -27,8 +27,10 @@ import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { useAllStagesQuery } from "@/features/workflows/shared/queries/useWorkflows";
 import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
-import { useProjectChecklistsQuery } from "@/features/task/transfer/queries/useTaskTransfer";
-import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransfer";
+import {
+  useProjectChecklistsQuery,
+  useTaskTransferMutation,
+} from "@/features/task/transfer/queries/useTaskTransfer";
 import { SelectDestinationProject } from "@/features/task/transfer/select-destination-project";
 import { TaskProperty } from "@/features/task/properties/task-property";
 import { pluralize } from "@/utils/pluralize";

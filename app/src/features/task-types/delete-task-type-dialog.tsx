@@ -1,8 +1,10 @@
 import { DynamicIcon, type IconName } from "lucide-react/dynamic";
 import { TransferDeleteDialog } from "@/components/transfer-delete-dialog";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
-import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypes";
+import {
+  useTaskTypesQuery,
+  useTaskTypeMutation,
+} from "@/features/task-types/queries/useTaskTypes";
 import { cn } from "@/lib/utils";
 import type { TaskTypeGlobal } from "@/types/types";
 import { toast } from "sonner";

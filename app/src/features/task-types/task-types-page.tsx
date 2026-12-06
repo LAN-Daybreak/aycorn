@@ -15,10 +15,10 @@ import { DraggableGroupCard } from "@/components/grouped-board/draggable-group-c
 import {
   useTaskTypesQuery,
   type TaskTypeUsageFilter,
+  useTaskTypeMutation,
+  useTaskTypeCategoriesQuery,
+  useTaskTypeCategoryMutation,
 } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeCategoryMutation } from "@/features/task-types/queries/useTaskTypes";
 import { TaskTypeCard } from "@/features/task-types/task-type-card";
 import { TaskTypeCategorySection } from "@/features/task-types/task-type-category-section";
 import { TaskTypesBulkActionsToolbar } from "@/features/task-types/task-types-bulk-actions-toolbar";

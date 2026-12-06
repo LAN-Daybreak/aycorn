@@ -1,8 +1,10 @@
 import type { Task, TaskType, TaskTypeCategory } from "@/types/types";
 import { useContext, useMemo, useState } from "react";
 import { TaskContext } from "@/contexts/task-context";
-import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypes";
+import {
+  useTaskTypesQuery,
+  useTaskTypeCategoriesQuery,
+} from "@/features/task-types/queries/useTaskTypes";
 import { DynamicIcon, type IconName } from "lucide-react/dynamic";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
 import {

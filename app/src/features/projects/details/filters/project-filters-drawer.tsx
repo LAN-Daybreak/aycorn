@@ -7,8 +7,10 @@ import { FilterDrawerFrame } from "@/features/task-filters/filter-drawer-frame";
 import { ChecklistSection } from "@/features/task-filters/sections/checklist-section";
 import { TaskFilterSections } from "@/features/task-filters/task-filter-sections";
 import { useTaskFacetsQuery } from "@/features/task-filters/queries/useTaskFacetsQuery";
-import { useProjectTaskTypesQuery } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypes";
+import {
+  useProjectTaskTypesQuery,
+  useTaskTypeCategoriesQuery,
+} from "@/features/task-types/queries/useTaskTypes";
 import { useProjectFiltersContext } from "@/features/projects/details/filters/project-filters-context";
 
 /**

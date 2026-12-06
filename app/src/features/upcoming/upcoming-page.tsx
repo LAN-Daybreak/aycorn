@@ -25,10 +25,14 @@ import {
 import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-context";
 import { useSharedSelection } from "@/hooks/useSelection";
 import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
-import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useWorkflows";
-import { useAllStagesQuery } from "@/features/workflows/shared/queries/useWorkflows";
-import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypes";
+import {
+  useAllStagesQuery,
+  useAllWorkflowsQuery,
+} from "@/features/workflows/shared/queries/useWorkflows";
+import {
+  useTaskTypeCategoriesQuery,
+  useTaskTypesQuery,
+} from "@/features/task-types/queries/useTaskTypes";
 import type { GroupingData } from "@/features/upcoming/upcoming-grouping";
 import type { Stage, TaskWithProject } from "@/types/types";
 

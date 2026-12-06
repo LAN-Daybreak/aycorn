@@ -120,7 +120,7 @@ export function BulkDeleteWithTransferDialog<T extends TaskMappingItem>({
                 <span className="font-bold">
                   {withTasks.length} {noun(withTasks.length)}
                 </span>{" "}
-                hold tasks that must be moved to {descriptionTarget} before deletion.
+                {withTasks.length === 1 ? "holds" : "hold"} tasks that must be moved to {descriptionTarget} before deletion.
                 This action cannot be undone.
               </>
             ) : (

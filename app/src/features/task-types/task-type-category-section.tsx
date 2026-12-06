@@ -10,8 +10,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CollapsibleGroupSection } from "@/components/collapsible-group-section";
 import { DeleteTaskTypeCategoryDialog } from "@/features/task-types/delete-task-type-category-dialog";
-import { useTaskTypeCategoryMutation } from "@/features/task-types/queries/useTaskTypes";
-import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypes";
+import {
+  useTaskTypeCategoryMutation,
+  useTaskTypeMutation,
+} from "@/features/task-types/queries/useTaskTypes";
 import type { TaskTypeCategory, TaskTypeGlobal } from "@/types/types";
 
 type Props = {

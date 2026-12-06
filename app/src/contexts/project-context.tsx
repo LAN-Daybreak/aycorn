@@ -65,7 +65,14 @@ export function ProjectProvider({
   defaultState?: Project;
   children: React.ReactNode;
 }) {
+  const [prevDefault, setPrevDefault] = useState(defaultState);
   const [Project, SetProject] = useState<Project>(defaultState);
+  if (defaultState !== prevDefault) {
+    setPrevDefault(defaultState);
+    if (defaultState.ID !== 0) {
+      SetProject(defaultState);
+    }
+  }
   const [Workflow, SetWorkflow] = useState<Workflow>(
     defaultProjectContextValue.Workflow,
   );
