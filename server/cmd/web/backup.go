@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +24,10 @@ import (
 // defaultBackupKeep is how many rotating snapshots to retain in the backups dir
 // when AYCORN_BACKUP_KEEP is unset.
 const defaultBackupKeep = 10
+
+// defaultBackupInterval is how often Aycorn writes a scheduled automatic
+// snapshot when AYCORN_BACKUP_INTERVAL is unset.
+const defaultBackupInterval = 24 * time.Hour
 
 // resolveBackupDir returns the directory snapshots live in: a "backups" folder
 // alongside the DB file. So `make dev` snapshots land in server/backups/ and an
@@ -43,6 +50,29 @@ func backupKeep() int {
 		}
 	}
 	return defaultBackupKeep
+}
+
+// parseBackupInterval parses AYCORN_BACKUP_INTERVAL.
+// Empty/unset defaults to defaultBackupInterval (24h).
+// "0" (or any zero duration like "0s") disables scheduled backups cleanly.
+// Negative or invalid durations return an error.
+func parseBackupInterval(raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return defaultBackupInterval, nil
+	}
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid duration %q: %w", raw, err)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("duration %q must not be negative", raw)
+	}
+	return d, nil
+}
+
+func resolveBackupInterval() (time.Duration, error) {
+	return parseBackupInterval(os.Getenv("AYCORN_BACKUP_INTERVAL"))
 }
 
 // ensurePrivateDir creates dir with 0700 permissions and tightens an existing
@@ -87,14 +117,14 @@ func snapshot(db *sql.DB, dest string) error {
 	return nil
 }
 
-// rotateBackups keeps only the newest keep snapshots matching app-*.db in dir,
-// deleting the rest. keep <= 0 means keep everything. The timestamp in each
-// filename is fixed-width, so a lexical sort is chronological.
-func rotateBackups(dir string, keep int) {
+// rotateBackupsMatching keeps only the newest keep snapshots matching pattern
+// in dir, deleting the rest. keep <= 0 means keep everything. The timestamp in
+// each filename is fixed-width, so a lexical sort is chronological.
+func rotateBackupsMatching(dir, pattern string, keep int) {
 	if keep <= 0 {
 		return
 	}
-	matches, err := filepath.Glob(filepath.Join(dir, "app-*.db"))
+	matches, err := filepath.Glob(filepath.Join(dir, pattern))
 	if err != nil {
 		log.Printf("backup rotation: %v", err)
 		return
@@ -108,6 +138,94 @@ func rotateBackups(dir string, keep int) {
 			log.Printf("backup rotation: could not remove %s: %v", old, err)
 		}
 	}
+}
+
+// rotateBackups keeps only the newest keep snapshots matching app-*.db in dir,
+// deleting the rest.
+func rotateBackups(dir string, keep int) {
+	rotateBackupsMatching(dir, "app-*.db", keep)
+}
+
+// startBackupScheduler launches a background goroutine that takes periodic
+// database snapshots into resolveBackupDir(dbPath) on the given interval.
+// The first snapshot runs after one full interval (never immediately on boot).
+// It stops cleanly when ctx is canceled and closes the returned channel once
+// any in-flight snapshot finishes. If interval <= 0, no goroutine is started
+// and an already-closed channel is returned.
+func startBackupScheduler(ctx context.Context, db *sql.DB, dbPath string, interval time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	if interval <= 0 {
+		close(done)
+		return done
+	}
+
+	backupDir := resolveBackupDir(dbPath)
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		var lastSec string
+		var seq int
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if ctx.Err() != nil {
+					return
+				}
+				dest, nextSec, nextSeq := nextAutoBackupPath(backupDir, time.Now(), lastSec, seq)
+				lastSec, seq = nextSec, nextSeq
+				if err := takeAutoBackup(db, backupDir, dest); err != nil {
+					log.Printf("Automatic backup failed: %v", err)
+				}
+			}
+		}
+	}()
+	return done
+}
+
+// nextAutoBackupPath picks a unique, chronologically sortable app-*-auto.db
+// filename inside backupDir. In normal operation (interval >= 1s) it produces
+// app-YYYYMMDD-HHMMSS-auto.db; if multiple snapshots occur in the same second,
+// it appends a fixed-width sequence (.001, .002, ...) before -auto.db so ASCII
+// sort order remains strictly chronological ('-' < '.').
+func nextAutoBackupPath(backupDir string, now time.Time, lastSec string, seq int) (string, string, int) {
+	ts := now.Format("20060102-150405")
+	if ts != lastSec {
+		lastSec = ts
+		seq = 0
+	} else {
+		seq++
+	}
+
+	for {
+		var name string
+		if seq == 0 {
+			name = fmt.Sprintf("app-%s-auto.db", ts)
+		} else {
+			name = fmt.Sprintf("app-%s.%03d-auto.db", ts, seq)
+		}
+		dest := filepath.Join(backupDir, name)
+		if _, err := os.Stat(dest); os.IsNotExist(err) {
+			return dest, lastSec, seq
+		}
+		seq++
+	}
+}
+
+func takeAutoBackup(db *sql.DB, backupDir, dest string) error {
+	if err := ensurePrivateDir(backupDir); err != nil {
+		return fmt.Errorf("prepare backup dir: %w", err)
+	}
+	if err := snapshot(db, dest); err != nil {
+		return err
+	}
+	rotateBackupsMatching(backupDir, "app-*-auto.db", backupKeep())
+	log.Printf("Automatic backup written to %s", dest)
+	return nil
 }
 
 // latestMigrationVersion returns the highest migration version embedded in the
@@ -285,26 +403,125 @@ func restoreDB(src, dbPath string) error {
 	return nil
 }
 
-// clearRestoredSessions removes any rows from the session table (if present) in
-// a restored database so previously revoked or pre-snapshot sessions cannot be
-// reactivated after a rollback.
-func clearRestoredSessions(dbPath string) error {
+// clearTables deletes all rows from each named table that exists in the SQLite
+// database at dbPath. Callers must pass only trusted static table names.
+func clearTables(dbPath string, tables ...string) error {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 
-	var exists int
-	err = db.QueryRow("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session';").Scan(&exists)
-	if err == sql.ErrNoRows {
-		return nil
+	if _, err := db.Exec("PRAGMA secure_delete = ON;"); err != nil {
+		return fmt.Errorf("enable secure_delete: %w", err)
 	}
+
+	for _, table := range tables {
+		var exists int
+		err := db.QueryRow("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?;", table).Scan(&exists)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("check table %s: %w", table, err)
+		}
+		if _, err := db.Exec("DELETE FROM " + table + ";"); err != nil {
+			return fmt.Errorf("clear table %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// clearRestoredSessions removes any rows from the session table (if present) in
+// a restored database so previously revoked or pre-snapshot sessions cannot be
+// reactivated after a rollback.
+func clearRestoredSessions(dbPath string) error {
+	return clearTables(dbPath, "session")
+}
+
+// scrubBackupCredentials removes active sessions, Personal Access Tokens, and
+// OAuth authorization codes/tokens from a downloadable snapshot while keeping
+// user accounts intact so the snapshot can be restored with `aycorn restore`.
+func scrubBackupCredentials(dbPath string) error {
+	return clearTables(dbPath, "session", "api_token", "oauth_auth_code", "oauth_token")
+}
+
+// getBackup streams a fresh, consistent SQLite snapshot of the live database
+// with active auth credentials scrubbed. Protected by app.withAuth and
+// Cache-Control: no-store via routes().
+func (app *app) getBackup(w http.ResponseWriter, r *http.Request) {
+	if app.db == nil {
+		respondErr(w, errors.New("backup download: database not configured"))
+		return
+	}
+
+	var tmpBase string
+	if app.dbPath != "" {
+		backupDir := resolveBackupDir(app.dbPath)
+		if err := ensurePrivateDir(backupDir); err != nil {
+			respondErr(w, fmt.Errorf("backup download: prepare backup dir: %w", err))
+			return
+		}
+		tmpBase = backupDir
+	}
+
+	tmpDir, err := os.MkdirTemp(tmpBase, ".aycorn-download-*")
 	if err != nil {
-		return err
+		respondErr(w, fmt.Errorf("backup download: create temp dir: %w", err))
+		return
 	}
-	_, err = db.Exec("DELETE FROM session;")
-	return err
+	defer os.RemoveAll(tmpDir)
+
+	if err := os.Chmod(tmpDir, 0o700); err != nil {
+		respondErr(w, fmt.Errorf("backup download: chmod temp dir: %w", err))
+		return
+	}
+
+	tmpFile := filepath.Join(tmpDir, "backup.db")
+	if err := snapshot(app.db, tmpFile); err != nil {
+		respondErr(w, fmt.Errorf("backup download: %w", err))
+		return
+	}
+	if err := scrubBackupCredentials(tmpFile); err != nil {
+		respondErr(w, fmt.Errorf("backup download: scrub credentials: %w", err))
+		return
+	}
+	for _, sidecar := range []string{tmpFile + "-wal", tmpFile + "-shm"} {
+		if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
+			respondErr(w, fmt.Errorf("backup download: remove temp sidecar: %w", err))
+			return
+		}
+	}
+	if err := os.Chmod(tmpFile, 0o600); err != nil {
+		respondErr(w, fmt.Errorf("backup download: chmod snapshot: %w", err))
+		return
+	}
+
+	f, err := os.Open(tmpFile)
+	if err != nil {
+		respondErr(w, fmt.Errorf("backup download: open snapshot: %w", err))
+		return
+	}
+	defer f.Close()
+
+	fi, err := f.Stat()
+	if err != nil {
+		respondErr(w, fmt.Errorf("backup download: stat snapshot: %w", err))
+		return
+	}
+
+	filename := fmt.Sprintf("aycorn-%s.db", time.Now().Format("20060102-150405"))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
+	w.WriteHeader(http.StatusOK)
+
+	if r.Method == http.MethodHead {
+		return
+	}
+	if _, err := io.Copy(w, f); err != nil {
+		log.Printf("backup download: stream response: %v", err)
+	}
 }
 
 // integrityCheck opens path as a SQLite DB and runs PRAGMA integrity_check.
