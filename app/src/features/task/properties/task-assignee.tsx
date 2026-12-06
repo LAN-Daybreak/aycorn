@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Plus, User, X } from "lucide-react";
 import {
   Command,
@@ -69,11 +69,12 @@ export function TaskAssignee({
   const [hasTyped, setHasTyped] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
 
-  const listboxId = useId();
   const anchorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverContentRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  // State (not a ref) so the effect below re-runs once the portalled list
+  // actually mounts, which can be a commit after `open` flips.
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
 
   // Refs track the latest draft and committed value synchronously so selecting
   // a suggestion or pressing Enter never double-saves when blur fires later.
@@ -163,11 +164,32 @@ export function TaskAssignee({
   const activeOptionKey =
     effectiveActiveIndex >= 0 ? options[effectiveActiveIndex].key : "";
 
+  // cmdk owns the ids of its List and Items (it overwrites any `id` prop) and
+  // only wires aria-activedescendant onto its own Command.Input, so mirror its
+  // ids onto our external input. Items are looked up by our own
+  // data-option-index rather than cmdk's aria-selected, which can lag a commit.
   useEffect(() => {
-    if (!open || effectiveActiveIndex < 0) return;
-    const selected = listRef.current?.querySelector('[data-selected="true"]');
-    selected?.scrollIntoView({ block: "nearest" });
-  }, [open, effectiveActiveIndex]);
+    const input = inputRef.current;
+    if (!input) return;
+    const activeItem =
+      listEl && effectiveActiveIndex >= 0
+        ? listEl.querySelector<HTMLElement>(
+            `[data-option-index="${effectiveActiveIndex}"]`,
+          )
+        : null;
+
+    if (listEl?.id) {
+      input.setAttribute("aria-controls", listEl.id);
+    } else {
+      input.removeAttribute("aria-controls");
+    }
+    if (activeItem?.id) {
+      input.setAttribute("aria-activedescendant", activeItem.id);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+    activeItem?.scrollIntoView({ block: "nearest" });
+  }, [listEl, effectiveActiveIndex, activeOptionKey]);
 
   const persist = (nextValue: string) => {
     if (isControlled) {
@@ -295,6 +317,17 @@ export function TaskAssignee({
     setActiveIndex(-1);
   };
 
+  // cmdk's Item attaches its own onPointerMove after our props (and disables it
+  // via disablePointerSelection), so hover is tracked on the list instead.
+  const handleListPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const item =
+      e.target instanceof Element
+        ? e.target.closest<HTMLElement>("[data-option-index]")
+        : null;
+    if (!item) return;
+    setActiveIndex(Number(item.dataset.optionIndex));
+  };
+
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (!nextOpen) {
@@ -321,7 +354,6 @@ export function TaskAssignee({
             role="combobox"
             aria-expanded={open}
             aria-autocomplete="list"
-            aria-controls={listboxId}
             autoComplete="off"
             value={draft}
             placeholder={placeholder}
@@ -389,7 +421,10 @@ export function TaskAssignee({
           disablePointerSelection
           value={activeOptionKey || NO_SELECTION_KEY}
         >
-          <CommandList ref={listRef} id={listboxId}>
+          <CommandList
+            ref={setListEl}
+            onPointerMove={handleListPointerMove}
+          >
             <CommandEmpty>No assignees yet.</CommandEmpty>
             {suggestionOptions.length > 0 && (
               <CommandGroup>
@@ -397,7 +432,7 @@ export function TaskAssignee({
                   <CommandItem
                     key={option.key}
                     value={option.key}
-                    onPointerMove={() => setActiveIndex(idx)}
+                    data-option-index={idx}
                     onSelect={() => commit(option.value)}
                   >
                     <Check
@@ -423,7 +458,7 @@ export function TaskAssignee({
                 <CommandItem
                   key={customOption.key}
                   value={customOption.key}
-                  onPointerMove={() => setActiveIndex(suggestionOptions.length)}
+                  data-option-index={suggestionOptions.length}
                   onSelect={() => commit(customOption.value)}
                 >
                   <Plus className="size-4 shrink-0" />
