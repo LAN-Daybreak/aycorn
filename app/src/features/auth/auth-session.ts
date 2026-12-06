@@ -43,13 +43,98 @@ const isProtectedApiRequest = (input: RequestInfo | URL): boolean => {
 };
 
 export const clearAuthSession = (queryClient: QueryClient): void => {
-  void queryClient.cancelQueries({
-    predicate: (query) => query.queryKey[0] !== "auth",
-  });
+  markNewAuthSession();
+  void queryClient.cancelQueries();
   queryClient.setQueryData(AUTH_ME_QUERY_KEY, null);
   queryClient.removeQueries({
     predicate: (query) => query.queryKey[0] !== "auth",
   });
+  queryClient.getMutationCache().clear();
+};
+
+export const isAuthSessionCurrent = (
+  queryClient: QueryClient,
+  expectedEpoch: number,
+): boolean =>
+  expectedEpoch === authEpoch &&
+  queryClient.getQueryData(AUTH_ME_QUERY_KEY) !== null;
+
+const AYCORN_LOCAL_STORAGE_PREFIX = "aycorn.";
+
+export const clearAycornLocalStorage = (): void => {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith(AYCORN_LOCAL_STORAGE_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors in restricted browsing contexts.
+  }
+};
+
+const AUTH_BROADCAST_CHANNEL_NAME = "aycorn-auth";
+
+type AuthBroadcastMessage = {
+  type: "logout";
+};
+
+let authBroadcastChannel: BroadcastChannel | null = null;
+let authBroadcastInstalled = false;
+
+export const broadcastAuthLogout = (): void => {
+  if (typeof BroadcastChannel === "undefined") {
+    return;
+  }
+  const message: AuthBroadcastMessage = { type: "logout" };
+  try {
+    if (authBroadcastChannel) {
+      authBroadcastChannel.postMessage(message);
+      return;
+    }
+    const channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL_NAME);
+    channel.postMessage(message);
+    channel.close();
+  } catch {
+    // Ignore BroadcastChannel errors in restricted browsing contexts.
+  }
+};
+
+export const installAuthBroadcastListener = (
+  queryClient: QueryClient,
+  onLogout?: () => void,
+): void => {
+  if (authBroadcastInstalled || typeof BroadcastChannel === "undefined") {
+    return;
+  }
+  authBroadcastInstalled = true;
+  try {
+    const channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL_NAME);
+    authBroadcastChannel = channel;
+    channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+      const data = event.data;
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "type" in data &&
+        data.type === "logout"
+      ) {
+        clearAuthSession(queryClient);
+        if (onLogout) {
+          onLogout();
+        } else {
+          window.history.replaceState(null, "", "/");
+        }
+      }
+    });
+  } catch {
+    // Ignore BroadcastChannel errors in restricted browsing contexts.
+  }
 };
 
 // A 401 only means "sign out" if the session is really gone. Two things can

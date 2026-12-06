@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AUTH_ME_QUERY_KEY } from "@/features/auth/auth-session";
 import { apiArray, apiJson } from "@/utils/api";
 
 export function useOrderedGroupQuery<T>(queryKey: string, endpoint: string) {
   return useQuery<T[]>({
     queryKey: [queryKey],
-    queryFn: () => apiArray<T>(endpoint),
+    queryFn: ({ signal }) => apiArray<T>(endpoint, { signal }),
   });
 }
 
@@ -15,6 +16,9 @@ export function useOrderedGroupMutation<T>(
 ) {
   const queryClient = useQueryClient();
   const onSuccess = () => {
+    if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
+      return;
+    }
     for (const key of invalidateKeys) {
       queryClient.invalidateQueries({ queryKey: [key] });
     }

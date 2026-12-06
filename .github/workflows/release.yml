@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*.*.*'
 
+permissions:
+  contents: read
+
 jobs:
   build-web:
     name: Build React app
@@ -95,6 +98,10 @@ jobs:
           pattern: aycorn-*
           path: artifacts
           merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: artifacts
+        run: sha256sum aycorn-* > SHA256SUMS
 
       - name: Create release
         uses: softprops/action-gh-release@v2

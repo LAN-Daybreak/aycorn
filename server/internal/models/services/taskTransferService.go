@@ -75,6 +75,9 @@ func (s *TaskService) resolveTransfer(
 // BulkMove repoints tasks at another project by rewriting the two columns that
 // carry a task's project: checklist and (when the workflow differs) stage.
 func (s *TaskService) BulkMove(ids []int, checklistId int, stageId *int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -127,6 +130,9 @@ func (s *TaskService) BulkCopy(
 	stageId *int,
 	copyRelationships bool,
 ) (BulkDuplicateResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return BulkDuplicateResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return BulkDuplicateResult{NewIDs: []int{}}, nil

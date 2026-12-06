@@ -32,9 +32,13 @@ RUN adduser -D -H -u 10001 aycorn \
 COPY --from=server /out/aycorn /usr/local/bin/aycorn
 USER aycorn
 # SQLite DB lives in /data/app.db; pre-migration snapshots go to /data/backups.
+# Container deployments normally sit behind a TLS-terminating reverse proxy
+# (e.g. Deply / Cloudflare tunnel on loopback or private bridge networks);
+# narrow AYCORN_TRUSTED_PROXIES to your proxy IP or set it to "" if exposed directly.
 ENV AYCORN_DB=/data/app.db \
     AYCORN_HOST=0.0.0.0 \
-    PORT=8000
+    PORT=8000 \
+    AYCORN_TRUSTED_PROXIES=127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 EXPOSE 8000
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \

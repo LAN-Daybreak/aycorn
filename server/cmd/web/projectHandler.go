@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
@@ -88,12 +87,14 @@ func (app *app) putProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *app) postProject(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
 	var body struct {
 		WorkflowID int `json:"workflowId"`
 		Folder     int `json:"folder"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.WorkflowID == 0 {
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.WorkflowID == 0 {
 		http.Error(w, "workflowId required", http.StatusBadRequest)
 		return
 	}

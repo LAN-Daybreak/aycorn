@@ -31,7 +31,7 @@ type TaskFilters struct {
 const taskSelectBase = `
 	t.id, t.name, t.timeCreated, t.timeModified,
 	t.timePlannedStart, t.timePlannedEnd, t.hasTimePlannedStart, t.hasTimePlannedEnd,
-	t.timeCompleted, COALESCE(t.assignee, ''), t.priority, t.stage,
+	t.timeCompleted, COALESCE(t.assignee, ''), COALESCE(t.priority, ''), t.stage,
 	t.checklist, c.name,
 	tt.id, tt.name, COALESCE(tt.description, ''), tt.icon, tt.color, tt.isDefault`
 
@@ -90,18 +90,19 @@ func (repo *TaskRepo) CreateTask(newTask *models.ChecklistTask) (*models.Checkli
 }
 
 func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
-	// body is written only through UpdateTaskBody so property edits never clobber it.
+	// body and timeCompleted are deliberately not written here: body is owned
+	// by UpdateTaskBody (preventing property edits from clobbering rich text),
+	// and timeCompleted is managed by the stage-transition SQLite triggers.
 	return execModified(
 		repo.DB,
 		`UPDATE task SET
 			name = ?, checklist = ?, timePlannedStart = ?, timePlannedEnd = ?,
-			hasTimePlannedStart = ?, hasTimePlannedEnd = ?, timeCompleted = ?,
+			hasTimePlannedStart = ?, hasTimePlannedEnd = ?,
 			assignee = ?, priority = ?, type = ?, stage = ?
 		 WHERE id = ?;`,
 		task.Name, task.Checklist,
 		timefmt.Format(task.TimePlannedStart), timefmt.Format(task.TimePlannedEnd),
 		task.HasTimePlannedStart, task.HasTimePlannedEnd,
-		timefmt.Format(task.TimeCompleted),
 		task.Assignee, task.Priority, task.Type.ID, task.Stage, task.ID,
 	)
 }

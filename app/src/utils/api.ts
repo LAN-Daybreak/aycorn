@@ -4,11 +4,13 @@ type ApiOptions = {
   method?: string;
   body?: unknown;
   errorMessage?: string;
+  signal?: AbortSignal;
 };
 
 const apiRequest = async (url: string, options?: ApiOptions): Promise<Response> => {
   const init: RequestInit = {};
   if (options?.method) init.method = options.method;
+  if (options?.signal) init.signal = options.signal;
   if (options?.body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(options.body);

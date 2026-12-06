@@ -131,7 +131,7 @@ func (app *app) putTaskBody(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		respondDecodeErr(w, err)
 		return
 	}
 	success, err := app.taskService.UpdateTaskBody(taskId, string(body))

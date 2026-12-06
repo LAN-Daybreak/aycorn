@@ -36,14 +36,19 @@ func scanProject(s rowScanner, p *models.Project) error {
 	)
 }
 
+// All returns pinned projects first (in their manual pin order), followed by
+// unpinned projects most recently updated first — the order the projects page
+// renders cards in. A nil archived filter returns both open and archived, which
+// is what callers outside the projects page (task pickers, the upcoming page)
+// want: archiving is a projects-page concern only.
 func (repo *ProjectRepo) All(archived *bool) ([]models.Project, error) {
-	query := projectSelect
+	query := projectSelect + " LEFT JOIN pinned_project pin ON pin.project = p.id"
 	args := []any{}
 	if archived != nil {
 		query += " WHERE p.archived = ?"
 		args = append(args, *archived)
 	}
-	return queryRows(repo.DB, scanProject, query+" ORDER BY p.timeModified DESC;", args...)
+	return queryRows(repo.DB, scanProject, query+" ORDER BY (pin.project IS NULL) ASC, pin.sortIndex ASC, p.timeModified DESC, p.id ASC;", args...)
 }
 
 func (repo *ProjectRepo) FindOne(id int) (*models.Project, error) {
@@ -58,13 +63,14 @@ ORDER BY pin.sortIndex ASC, p.id ASC;`
 	return queryRows(repo.DB, scanProject, query)
 }
 
-// UpdateProject deliberately does not write `pinned` or `archived`: pinning
-// lives in pinned_project, and archiving has to force-unpin in the same tx.
+// UpdateProject deliberately does not write `pinned`, `archived`, or `workflow`:
+// pinning lives in pinned_project, archiving has to force-unpin in the same tx,
+// and workflow switches must go through SwitchWorkflow so task stages are remapped.
 func (repo *ProjectRepo) UpdateProject(project *models.Project) (bool, error) {
 	return execModified(
 		repo.DB,
-		"UPDATE project SET name = ?, workflow = ?, folder = ?, icon = ?, color = ? WHERE id = ?;",
-		project.Name, project.Workflow, project.Folder, project.Icon, project.Color, project.ID,
+		"UPDATE project SET name = ?, folder = ?, icon = ?, color = ? WHERE id = ?;",
+		project.Name, project.Folder, project.Icon, project.Color, project.ID,
 	)
 }
 

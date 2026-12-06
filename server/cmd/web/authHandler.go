@@ -61,29 +61,33 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isMaxBytesError(err) {
+			writeMaxBytesError(w)
+			return
+		}
 		writeAuthErr(w, http.StatusBadRequest, "bad_request", services.ErrInvalidInput.Error())
 		return
 	}
 
-	user, token, maxAge, err := app.authService.Login(clientIP(r), body.Email, body.Password)
+	user, token, maxAge, err := app.authService.Login(app.clientIP(r), body.Email, body.Password)
 	if err != nil {
 		respondAuthErr(w, "login", err)
 		return
 	}
 
-	setSessionCookie(w, r, token, maxAge)
+	app.setSessionCookie(w, r, token, maxAge)
 	writeJSON(w, http.StatusOK, authUserResponse{User: user})
 }
 
 func (app *app) postAuthLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
+	if cookie, err := app.readSessionCookie(r); err == nil && cookie.Value != "" {
 		if err := app.authService.Logout(cookie.Value); err != nil {
 			log.Println("logout:", err)
 			writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
 	}
-	clearSessionCookie(w, r)
+	app.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -98,7 +102,7 @@ func (app *app) getAuthMe(w http.ResponseWriter, r *http.Request) {
 
 func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r.Context())
-	cookie, err := r.Cookie(sessionCookieName)
+	cookie, err := app.readSessionCookie(r)
 	if user == nil || err != nil || cookie.Value == "" {
 		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 		return
@@ -112,18 +116,22 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 		Next    string `json:"next"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isMaxBytesError(err) {
+			writeMaxBytesError(w)
+			return
+		}
 		writeAuthErr(w, http.StatusBadRequest, "bad_request", "Enter your current and new password.")
 		return
 	}
 
 	newToken, maxAge, err := app.authService.ChangePassword(
-		clientIP(r), user.ID, cookie.Value, body.Current, body.Next,
+		app.clientIP(r), user.ID, cookie.Value, body.Current, body.Next,
 	)
 	if err != nil {
 		respondAuthErr(w, "change password", err)
 		return
 	}
 
-	setSessionCookie(w, r, newToken, maxAge)
+	app.setSessionCookie(w, r, newToken, maxAge)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
