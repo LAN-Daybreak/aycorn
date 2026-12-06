@@ -21,7 +21,7 @@ type statistic struct {
 
 func (app *app) getDashboard(w http.ResponseWriter, r *http.Request) {
 	open := false
-	projects, err := app.projectRepo.All(&open)
+	projects, err := app.projectService.GetAllProjects(&open)
 	if err != nil {
 		respondErr(w, err)
 		return

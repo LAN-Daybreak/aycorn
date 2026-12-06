@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DeleteWorkflowDialog } from "@/features/workflows/list/delete-workflow-dialog";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
+import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import type { WorkflowSummary } from "@/types/types";
 
 export function WorkflowPageHeader({

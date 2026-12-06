@@ -1,12 +1,10 @@
+import { useContext } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Page, PageContent, PageHeader } from "@/components/page/Page";
-import { ProjectProvider } from "@/contexts/project/ProjectProvider";
-import { TaskProvider } from "@/contexts/task/TaskProvider";
+import { ProjectContext, ProjectProvider } from "@/contexts/project-context";
+import { TaskContext, TaskProvider } from "@/contexts/task-context";
 import { TaskPage } from "@/features/task/task-page/task-page";
 import { useTaskQuery } from "@/queries/useTaskQuery";
-import { useContext } from "react";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
-import { TaskContext } from "@/contexts/task/TaskContext";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const Route = createFileRoute("/task/$taskId")({

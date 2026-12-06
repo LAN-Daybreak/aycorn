@@ -24,12 +24,15 @@ type Project struct {
 	TimeModified  *time.Time
 }
 
-type ProjectFolder struct {
+type OrderedGroup struct {
 	ID        int    `json:"ID"`
 	Name      string `json:"Name"`
 	IsDefault bool   `json:"IsDefault"`
 	SortOrder int    `json:"SortOrder"`
 }
+
+type ProjectFolder = OrderedGroup
+type TaskTypeCategory = OrderedGroup
 
 type Checklist struct {
 	ID           int
@@ -52,13 +55,6 @@ type ChecklistDetails struct {
 	TotalCount  int
 	Status      string
 	StageCounts []StageCount
-}
-
-type TaskTypeCategory struct {
-	ID        int    `json:"ID"`
-	Name      string `json:"Name"`
-	IsDefault bool   `json:"IsDefault"`
-	SortOrder int    `json:"SortOrder"`
 }
 
 type TaskType struct {

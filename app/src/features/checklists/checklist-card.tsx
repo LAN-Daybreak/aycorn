@@ -19,7 +19,7 @@ import ChecklistStatusIcon from "@/features/stage/checklist-status-icon";
 import { stageCalendarBadgeClass } from "@/features/stage/stage-palette";
 import { useChecklistMutation } from "@/queries/useChecklistMutation";
 import { DeleteChecklistDialog } from "@/features/checklists/delete-checklist-dialog";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
+import { ProjectContext } from "@/contexts/project-context";
 import { useFocusAndSelect } from "@/hooks/useFocusAndSelect";
 import type { ChecklistDetails } from "@/types/types";
 import { cn } from "@/lib/utils";
