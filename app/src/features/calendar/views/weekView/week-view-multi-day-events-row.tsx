@@ -14,7 +14,7 @@ import {
   getTaskEndDate,
 } from "@/features/calendar/interfaces";
 import type { ChecklistTask } from "@/types/types";
-import { MonthEventBadge } from "@/features/calendar/views/monthView";
+import { MonthEventBadge } from "@/features/calendar/views/monthView/month-event-badge";
 
 interface IProps {
   selectedDate: Date;

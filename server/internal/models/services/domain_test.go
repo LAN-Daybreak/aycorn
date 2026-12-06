@@ -25,7 +25,7 @@ func testDomain(t *testing.T, db *sql.DB) {
 
 	wfSvc := &WorkflowService{WorkflowRepo: wfRepo, ProjectRepo: projRepo, StageRepo: stageRepo}
 	stageSvc := &StageService{StageRepo: stageRepo}
-	projSvc := &ProjectService{ProjectRepo: projRepo, TaskRepo: taskRepo, ChecklistRepo: clRepo, WorkflowRepo: wfRepo, StageRepo: stageRepo, FolderRepo: &repos.ProjectFolderRepo{DB: db}}
+	projSvc := &ProjectService{ProjectRepo: projRepo, TaskRepo: taskRepo, ChecklistRepo: clRepo, WorkflowRepo: wfRepo, StageRepo: stageRepo, FolderRepo: repos.NewProjectFolderRepo(db)}
 	taskSvc := &TaskService{TaskRepo: taskRepo, TaskTypeRepo: &repos.TaskTypeRepo{DB: db}, StageRepo: stageRepo, AuthRepo: &repos.AuthRepo{DB: db}}
 
 	wantBulk := func(ok, skip int) func(models.BulkResult, error) {

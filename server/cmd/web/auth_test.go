@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/waseem-polus/aycorn/server/internal/models/repos"
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 	"github.com/waseem-polus/aycorn/server/internal/testdb"
 )
@@ -47,15 +46,10 @@ func TestCSRFOriginCheck(t *testing.T) {
 func TestWebAuthAndCLI(t *testing.T) {
 	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 	db := testdb.Open(t, 0)
-	authRepo := &repos.AuthRepo{DB: db}
-	authSvc := services.NewAuthService(authRepo)
-	authSvc.FailureDelay = func() {}
-	authSvc.Now = func() time.Time { return now }
-	handler := (&app{
-		authService:    authSvc,
-		projectService: &services.ProjectService{ProjectRepo: &repos.ProjectRepo{DB: db}},
-		taskService:    &services.TaskService{TaskRepo: &repos.TaskRepo{DB: db}, AuthRepo: authRepo},
-	}).routes()
+	a := newApp(db)
+	a.authService.FailureDelay = func() {}
+	a.authService.Now = func() time.Time { return now }
+	handler := a.routes()
 	wantMaxAge := int(services.SessionAbsoluteDuration / time.Second)
 
 	req := func(method, target string, body any, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
@@ -115,7 +109,7 @@ func TestWebAuthAndCLI(t *testing.T) {
 
 	// 2. Login: generic 401 parity w/ no cookie, HTTP & HTTPS cookie attrs, no hash leak, sliding touch w/o cookie reissue.
 	email, oldPw, newPw := "alice@example.invalid", "red barn on maple road", "green tractor by the creek"
-	_, err := authSvc.CreateUser(email, "Alice", oldPw)
+	_, err := a.authService.CreateUser(email, "Alice", oldPw)
 	testdb.NoErr(t, err)
 
 	for _, em := range []string{email, "unknown@example.invalid"} {
@@ -214,7 +208,7 @@ func TestWebAuthAndCLI(t *testing.T) {
 			s := secrets[i]
 			i++
 			return s, nil
-		}, authSvc)
+		}, a.authService)
 		return out.String(), err
 	}
 	out, err := addUser("cli@example.invalid\nCLI User\n", oldPw, oldPw)

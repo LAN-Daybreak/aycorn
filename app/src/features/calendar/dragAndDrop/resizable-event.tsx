@@ -18,7 +18,7 @@ import {
   getTaskStartDate,
   getTaskEndDate,
 } from "@/features/calendar/interfaces";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
+import { ProjectContext } from "@/contexts/project-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
 import { toApiDate } from "@/utils/date";
 

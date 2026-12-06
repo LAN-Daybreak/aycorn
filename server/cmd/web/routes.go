@@ -43,11 +43,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/project/{projectId}", app.deleteProject)
 	mux.HandleFunc("POST /api/project", app.postProject)
 
-	mux.HandleFunc("GET /api/project-folder", app.getAllProjectFolders)
-	mux.HandleFunc("POST /api/project-folder", app.postProjectFolder)
-	mux.HandleFunc("PUT /api/project-folder/reorder", app.putProjectFolderReorder)
-	mux.HandleFunc("PUT /api/project-folder/{id}", app.putProjectFolder)
-	mux.HandleFunc("DELETE /api/project-folder/{id}", app.deleteProjectFolder)
+	registerOrderedGroupRoutes(mux, "/api/project-folder", app.projectFolderService, "transferFolderId")
 
 	mux.HandleFunc("GET /api/assignees", app.getAssignees)
 	mux.HandleFunc("GET /api/tasks", app.getUpcomingTasks)
@@ -87,11 +83,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/task-type/{id}", app.putTaskType)
 	mux.HandleFunc("DELETE /api/task-type/{id}", app.deleteTaskType)
 
-	mux.HandleFunc("GET /api/task-type-category", app.getAllTaskTypeCategories)
-	mux.HandleFunc("POST /api/task-type-category", app.postTaskTypeCategory)
-	mux.HandleFunc("PUT /api/task-type-category/reorder", app.putTaskTypeCategoryReorder)
-	mux.HandleFunc("PUT /api/task-type-category/{id}", app.putTaskTypeCategory)
-	mux.HandleFunc("DELETE /api/task-type-category/{id}", app.deleteTaskTypeCategory)
+	registerOrderedGroupRoutes(mux, "/api/task-type-category", app.taskTypeCategoryService, "transferCategoryId")
 
 	mux.HandleFunc("GET /api/workflow", app.getAllWorkflows)
 	mux.HandleFunc("POST /api/workflow/bulk/delete", app.bulkDeleteWorkflows)

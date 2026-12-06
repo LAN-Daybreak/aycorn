@@ -7,7 +7,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyPanel } from "@/features/settings/empty-panel";
-import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflowSettingsQuery";
+import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 import { ProjectWorkflowTab } from "@/features/settings/project-workflow/project-workflow-tab";
 import { createFileRoute } from "@tanstack/react-router";
 import { LandPlotIcon, WorkflowIcon } from "lucide-react";

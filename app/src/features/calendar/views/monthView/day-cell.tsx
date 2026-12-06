@@ -7,14 +7,12 @@ import { transition } from "@/features/calendar/animations";
 import { EventListDialog } from "@/features/calendar/dialogs/events-list-dialog";
 import { DroppableArea } from "@/features/calendar/dragAndDrop/droppable-area";
 import { getMonthCellEvents } from "@/features/calendar/helpers";
-import { useMediaQuery } from "@/features/calendar/hooks";
+import { useIsMobile } from "@/hooks/useMobile";
 import type { ICalendarCell } from "@/features/calendar/interfaces";
 import { getTaskStartDate, getTaskColor } from "@/features/calendar/interfaces";
 import type { ChecklistTask } from "@/types/types";
-import {
-  EventBullet,
-  MonthEventBadge,
-} from "@/features/calendar/views/monthView";
+import { EventBullet } from "@/features/calendar/views/monthView/event-bullet";
+import { MonthEventBadge } from "@/features/calendar/views/monthView/month-event-badge";
 import { useCalendarHost } from "@/features/calendar/contexts/calendar-host-context";
 
 interface IProps {
@@ -27,7 +25,7 @@ const MAX_VISIBLE_EVENTS = 3;
 
 export function DayCell({ cell, events, eventPositions }: IProps) {
   const { day, currentMonth, date } = cell;
-  const isMobile = useMediaQuery("(max-width: 768px)");
+  const isMobile = useIsMobile();
   const { renderDayCreate } = useCalendarHost();
 
   // Memoize cellEvents and currentCellMonth for performance

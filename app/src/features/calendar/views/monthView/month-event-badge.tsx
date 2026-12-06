@@ -15,8 +15,8 @@ import {
   stageCalendarDotClass,
 } from "@/features/stage/stage-palette";
 import type { ChecklistTask } from "@/types/types";
-import { EventBullet } from "@/features/calendar/views/monthView";
-import { TaskProvider } from "@/contexts/task/TaskProvider";
+import { EventBullet } from "@/features/calendar/views/monthView/event-bullet";
+import { TaskProvider } from "@/contexts/task-context";
 import TaskEditorDrawer from "@/features/task/task-editor-drawer";
 import { useState } from "react";
 import {
@@ -129,16 +129,16 @@ export function MonthEventBadge({
                 )}
               </div>
 
-              <div className="hidden sm:block">
-                {renderBadgeTime && (
+              {renderBadgeTime && task.HasTimePlannedStart && (
+                <div className="hidden sm:block">
                   <span>
                     {formatTime(
                       new Date(getTaskStartDate(task)),
                       use24HourFormat,
                     )}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
             </button>
           </TaskEditorDrawer>
         </TaskProvider>

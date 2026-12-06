@@ -1,16 +1,7 @@
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
-import type { Workflow } from "@/types/types";
 import { toast } from "sonner";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflows";
+import type { Workflow } from "@/types/types";
 
 type DeleteWorkflowDialogProps = {
   workflow: Workflow;
@@ -30,33 +21,24 @@ export function DeleteWorkflowDialog({
     workflow.Name !== "" ? workflow.Name : "Untitled Workflow";
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete workflow</AlertDialogTitle>
-          <AlertDialogDescription>
-            Delete <b>{displayName}</b>? This action cannot be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            onClick={() =>
-              deleteWorkflow.mutate(undefined, {
-                onSuccess: () => {
-                  toast(`Deleted ${displayName} successfully.`);
-                  onDeleted?.();
-                },
-                onError: (err) =>
-                  toast(err.message || "Failed deleting workflow."),
-              })
-            }
-          >
-            Delete
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDeleteDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Delete workflow"
+      description={
+        <>
+          Delete <b>{displayName}</b>? This action cannot be undone.
+        </>
+      }
+      onConfirm={() =>
+        deleteWorkflow.mutate(undefined, {
+          onSuccess: () => {
+            toast(`Deleted ${displayName} successfully.`);
+            onDeleted?.();
+          },
+          onError: (err) => toast(err.message || "Failed deleting workflow."),
+        })
+      }
+    />
   );
 }

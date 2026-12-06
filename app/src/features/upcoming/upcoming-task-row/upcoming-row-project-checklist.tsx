@@ -3,8 +3,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { ProjectContext } from "@/contexts/project-context";
+import { TaskContext } from "@/contexts/task-context";
 import { useContext } from "react";
 
 export default function UpcomingRowProjectChecklist() {

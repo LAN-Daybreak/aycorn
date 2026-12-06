@@ -1,4 +1,4 @@
-import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflowSettingsQuery";
+import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 
 // The project card's two badges (workflow and tasks) both open hover cards
 // backed by the same request. Sharing one hook keeps their fetch behaviour

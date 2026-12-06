@@ -9,7 +9,7 @@ import {
 } from "@/features/calendar/helpers";
 
 import type { ChecklistTask } from "@/types/types";
-import { DayCell } from "@/features/calendar/views/monthView";
+import { DayCell } from "@/features/calendar/views/monthView/day-cell";
 
 interface IProps {
   singleDayEvents: ChecklistTask[];

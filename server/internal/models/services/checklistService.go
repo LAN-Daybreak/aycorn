@@ -7,39 +7,18 @@ import (
 
 type ChecklistService struct {
 	ChecklistRepo *repos.ChecklistRepo
-	TaskRepo      *repos.TaskRepo
 }
 
-type ChecklistDetails struct {
-	Checklist *models.Checklist
-	Tasks     []models.Task
-}
-
-func (s *ChecklistService) GetChecklistsInProject(checklistId int) ([]models.ChecklistDetails, error) {
-	checklists, err := s.ChecklistRepo.InProject(checklistId)
-	if err != nil {
-		return nil, err
-	}
-
-	return checklists, nil
+func (s *ChecklistService) GetChecklistsInProject(projectId int) ([]models.ChecklistDetails, error) {
+	return s.ChecklistRepo.InProject(projectId)
 }
 
 func (s *ChecklistService) CreateChecklist(projectId int, name string) (*models.Checklist, error) {
-	checklist, err := s.ChecklistRepo.CreateChecklist(projectId, name)
-	if err != nil {
-		return nil, err
-	}
-
-	return checklist, nil
+	return s.ChecklistRepo.CreateChecklist(projectId, name)
 }
 
 func (s *ChecklistService) UpdateChecklist(checklist *models.Checklist) (bool, error) {
-	success, err := s.ChecklistRepo.UpdateChecklist(checklist)
-	if err != nil {
-		return false, err
-	}
-
-	return success, nil
+	return s.ChecklistRepo.UpdateChecklist(checklist)
 }
 
 func (s *ChecklistService) DeleteChecklist(checklistId int, transferChecklistId int) (bool, error) {
@@ -64,6 +43,5 @@ func (s *ChecklistService) DeleteChecklist(checklistId int, transferChecklistId 
 			}
 		}
 	}
-
 	return s.ChecklistRepo.DeleteWithTransfer(checklistId, transferChecklistId, promoteID)
 }

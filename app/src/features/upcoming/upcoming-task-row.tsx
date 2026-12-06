@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Stage, TaskWithProject, Project } from "@/types/types";
-import { ProjectProvider } from "@/contexts/project/ProjectProvider";
-import { TaskProvider } from "@/contexts/task/TaskProvider";
+import { ProjectProvider } from "@/contexts/project-context";
+import { TaskProvider } from "@/contexts/task-context";
 import TaskEditorDrawer from "@/features/task/task-editor-drawer";
 import { UpcomingProjectDetailsLoader } from "@/features/upcoming/upcoming-project-details-loader";
 import TaskPriorityIcon from "@/features/task/properties/icons/TaskPriorityIcon";

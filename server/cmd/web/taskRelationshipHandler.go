@@ -1,283 +1,153 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/waseem-polus/aycorn/server/internal/models/repos"
-	"github.com/waseem-polus/aycorn/server/internal/models/services"
 )
 
-func (app *app) getAllTaskRelationshipTypes(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	filters := &repos.TaskRelationshipTypeFilters{
-		SearchQuery:   q.Get("search"),
-		BehaviorQuery: q.Get("behavior"),
-	}
-
-	types, err := app.taskRelationshipService.GetRelationshipTypes(filters)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, types)
-}
-
-type createRelationshipTypeBody struct {
+type relationshipTypeBody struct {
 	FromName string `json:"fromName"`
 	ToName   string `json:"toName"`
 	Behavior string `json:"behavior"`
 	Icon     string `json:"icon"`
 }
 
+func (app *app) getAllTaskRelationshipTypes(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	types, err := app.taskRelationshipService.GetRelationshipTypes(&repos.TaskRelationshipTypeFilters{
+		SearchQuery:   q.Get("search"),
+		BehaviorQuery: q.Get("behavior"),
+	})
+	respondOK(w, types, err)
+}
+
 func (app *app) postTaskRelationshipType(w http.ResponseWriter, r *http.Request) {
-	var body createRelationshipTypeBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body relationshipTypeBody
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	id, err := app.taskRelationshipService.CreateRelationshipType(body.FromName, body.ToName, body.Behavior, body.Icon)
 	if err != nil {
 		respondErr(w, err)
 		return
 	}
-
 	writeJSON(w, http.StatusCreated, map[string]int{"id": id})
 }
 
-type updateRelationshipTypeBody struct {
-	FromName string `json:"fromName"`
-	ToName   string `json:"toName"`
-	Behavior string `json:"behavior"`
-	Icon     string `json:"icon"`
-}
-
 func (app *app) putTaskRelationshipType(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	var body updateRelationshipTypeBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body relationshipTypeBody
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	if err := app.taskRelationshipService.UpdateRelationshipType(id, body.FromName, body.ToName, body.Behavior, body.Icon); err != nil {
-		if errors.Is(err, services.ErrTypeNotFound) {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		respondErr(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
-}
-
-type updateRelationshipTypeIconBody struct {
-	Icon string `json:"icon"`
+	respondStatus(w, http.StatusNoContent, app.taskRelationshipService.UpdateRelationshipType(id, body.FromName, body.ToName, body.Behavior, body.Icon))
 }
 
 func (app *app) patchTaskRelationshipTypeIcon(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	var body updateRelationshipTypeIconBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body struct {
+		Icon string `json:"icon"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	if err := app.taskRelationshipService.UpdateRelationshipTypeIcon(id, body.Icon); err != nil {
-		if errors.Is(err, services.ErrTypeNotFound) {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		respondErr(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
-}
-
-type updateRelationshipTypeNamesBody struct {
-	FromName string `json:"fromName"`
-	ToName   string `json:"toName"`
+	respondStatus(w, http.StatusNoContent, app.taskRelationshipService.UpdateRelationshipTypeIcon(id, body.Icon))
 }
 
 func (app *app) patchTaskRelationshipTypeNames(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	var body updateRelationshipTypeNamesBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body struct {
+		FromName string `json:"fromName"`
+		ToName   string `json:"toName"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	if err := app.taskRelationshipService.UpdateRelationshipTypeNames(id, body.FromName, body.ToName); err != nil {
-		if errors.Is(err, services.ErrSystemType) {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
-		respondErr(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
-}
-
-type bulkUpdateRelationshipTypeBehaviorBody struct {
-	IDs      []int  `json:"ids"`
-	Behavior string `json:"behavior"`
+	respondStatus(w, http.StatusNoContent, app.taskRelationshipService.UpdateRelationshipTypeNames(id, body.FromName, body.ToName))
 }
 
 func (app *app) bulkUpdateRelationshipTypeBehavior(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	var body bulkUpdateRelationshipTypeBehaviorBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body struct {
+		IDs      []int  `json:"ids"`
+		Behavior string `json:"behavior"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	result, err := app.taskRelationshipService.BulkUpdateBehavior(body.IDs, body.Behavior)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) bulkDeleteRelationshipTypes(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	ids := []int{}
-	if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var ids []int
+	if !decodeJSON(w, r, &ids) {
 		return
 	}
-
 	result, err := app.taskRelationshipService.BulkDeleteRelationshipTypes(ids)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
 
 func (app *app) deleteTaskRelationshipType(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	if err := app.taskRelationshipService.DeleteRelationshipType(id); err != nil {
-		if errors.Is(err, services.ErrSystemType) {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
-		respondErr(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	respondStatus(w, http.StatusNoContent, app.taskRelationshipService.DeleteRelationshipType(id))
 }
 
 func (app *app) getTaskRelationships(w http.ResponseWriter, r *http.Request) {
-	taskId, err := strconv.Atoi(r.PathValue("taskId"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	taskId, ok := pathInt(w, r, "taskId")
+	if !ok {
 		return
 	}
-
 	result, err := app.taskRelationshipService.GetTaskRelationships(taskId)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
-}
-
-type createRelationshipBody struct {
-	FromTaskID int `json:"fromTaskId"`
-	ToTaskID   int `json:"toTaskId"`
-	TypeID     int `json:"typeId"`
+	respondOK(w, result, err)
 }
 
 func (app *app) deleteTaskRelationship(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := pathInt(w, r, "id")
+	if !ok {
 		return
 	}
-
-	if err := app.taskRelationshipService.DeleteRelationship(id); err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	respondStatus(w, http.StatusNoContent, app.taskRelationshipService.DeleteRelationship(id))
 }
 
 func (app *app) createTaskRelationship(w http.ResponseWriter, r *http.Request) {
-	var body createRelationshipBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body struct {
+		FromTaskID int `json:"fromTaskId"`
+		ToTaskID   int `json:"toTaskId"`
+		TypeID     int `json:"typeId"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	if err := app.taskRelationshipService.CreateRelationship(body.FromTaskID, body.ToTaskID, body.TypeID); err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusCreated)
-}
-
-type bulkCreateRelationshipBody struct {
-	TypeID       int    `json:"typeId"`
-	Direction    string `json:"direction"`
-	TargetTaskID int    `json:"targetTaskId"`
-	TaskIDs      []int  `json:"taskIds"`
+	respondStatus(w, http.StatusCreated, app.taskRelationshipService.CreateRelationship(body.FromTaskID, body.ToTaskID, body.TypeID))
 }
 
 func (app *app) bulkCreateTaskRelationships(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-
-	var body bulkCreateRelationshipBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var body struct {
+		TypeID       int    `json:"typeId"`
+		Direction    string `json:"direction"`
+		TargetTaskID int    `json:"targetTaskId"`
+		TaskIDs      []int  `json:"taskIds"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-
 	if body.Direction != "from" && body.Direction != "to" {
 		http.Error(w, "direction must be \"from\" or \"to\"", http.StatusBadRequest)
 		return
 	}
-
 	result, err := app.taskRelationshipService.BulkCreateRelationships(body.TypeID, body.Direction, body.TargetTaskID, body.TaskIDs)
-	if err != nil {
-		respondErr(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
+	respondOK(w, result, err)
 }
