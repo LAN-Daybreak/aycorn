@@ -37,18 +37,19 @@ func scanProject(scanner interface {
 	return scanner.Scan(&p.ID, &p.Name, &p.Icon, &p.Color, &p.Pinned, &p.Archived, &p.Folder, &p.Workflow, &p.WorkflowName, &p.TaskCount, &p.DoneTaskCount, &p.TimeCreated, &p.TimeModified)
 }
 
-// All returns projects most recently updated first — the order the projects page
+// All returns pinned projects first (in their manual pin order), followed by
+// unpinned projects most recently updated first — the order the projects page
 // renders cards in. A nil archived filter returns both open and archived, which
 // is what callers outside the projects page (task pickers, the upcoming page)
 // want: archiving is a projects-page concern only.
 func (repo *ProjectRepo) All(archived *bool) ([]models.Project, error) {
-	query := projectSelect
+	query := projectSelect + " LEFT JOIN pinned_project pin ON pin.project = p.id"
 	args := []any{}
 	if archived != nil {
 		query += " WHERE p.archived = ?"
 		args = append(args, *archived)
 	}
-	query += " ORDER BY p.timeModified DESC;"
+	query += " ORDER BY (pin.project IS NULL) ASC, pin.sortIndex ASC, p.timeModified DESC, p.id ASC;"
 
 	rows, err := repo.DB.Query(query, args...)
 	if err != nil {
