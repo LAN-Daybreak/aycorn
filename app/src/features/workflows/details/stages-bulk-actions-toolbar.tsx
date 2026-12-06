@@ -18,19 +18,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { BulkActionsToolbarBase } from "@/components/bulk-actions-toolbar-base";
 import { useSharedSelection } from "@/hooks/useSelection";
-import { useStageMutation } from "@/features/workflows/shared/queries/useStageMutation";
+import { useStageMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
 import { DeleteStagesDialog } from "@/features/workflows/details/delete-stages-dialog";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { IconPickerPopover } from "@/features/icon-picker/icon-picker-popover";
-import { ColorGrid } from "@/features/color-picker/color-grid";
+import { ColorPicker } from "@/features/color-picker/color-picker";
 
 const ASSIGNABLE_TYPES: Exclude<StageType, "open">[] = ["todo", "doing", "done"];
 
@@ -45,7 +40,6 @@ export function StagesBulkActionsToolbar({
   const { bulkSetType, bulkSetColor, bulkSetIcon, bulkDeleteStages } =
     useStageMutation(workflowId);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [colorOpen, setColorOpen] = useState(false);
 
   const selectedStages = useMemo(() => {
     const ids = new Set(Array.from(selectedIds).map((id) => Number(id)));
@@ -159,23 +153,17 @@ export function StagesBulkActionsToolbar({
           }
         />
 
-        <Popover open={colorOpen} onOpenChange={setColorOpen}>
-          <PopoverTrigger asChild>
+        <ColorPicker
+          value=""
+          onSelect={handleSetColor}
+          align="center"
+          trigger={
             <Button variant="outline" disabled={busy}>
               <Palette />
               Color
             </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-2" align="center">
-            <ColorGrid
-              value=""
-              onSelect={(color) => {
-                setColorOpen(false);
-                handleSetColor(color);
-              }}
-            />
-          </PopoverContent>
-        </Popover>
+          }
+        />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

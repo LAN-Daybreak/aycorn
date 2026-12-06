@@ -4,11 +4,6 @@ import { toast } from "sonner";
 import type { TaskTypeCategory, TaskTypeGlobal } from "@/types/types";
 import { Button } from "@/components/ui/button";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -16,10 +11,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { BulkActionsToolbarBase } from "@/components/bulk-actions-toolbar-base";
 import { IconPickerPopover } from "@/features/icon-picker/icon-picker-popover";
-import { ColorGrid } from "@/features/color-picker/color-grid";
+import { ColorPicker } from "@/features/color-picker/color-picker";
 import { useSharedSelection } from "@/hooks/useSelection";
-import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypeMutation";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
+import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypes";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { DeleteTaskTypesDialog } from "@/features/task-types/delete-task-types-dialog";
 
 const categoryName = (c: TaskTypeCategory) =>
@@ -34,7 +29,6 @@ export function TaskTypesBulkActionsToolbar({
 }) {
   const { selectedIds, clearSelection } = useSharedSelection();
   const { bulkUpdateTaskTypes } = useTaskTypeMutation();
-  const [colorOpen, setColorOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const selectedTypes = useMemo(
@@ -78,23 +72,17 @@ export function TaskTypesBulkActionsToolbar({
           }
         />
 
-        <Popover open={colorOpen} onOpenChange={setColorOpen}>
-          <PopoverTrigger asChild>
+        <ColorPicker
+          value=""
+          onSelect={(color) => apply({ Color: color }, `Updated ${noun(count)}.`)}
+          align="center"
+          trigger={
             <Button variant="outline" disabled={busy}>
               <Palette />
               Color
             </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-2" align="center">
-            <ColorGrid
-              value=""
-              onSelect={(color) => {
-                setColorOpen(false);
-                apply({ Color: color }, `Updated ${noun(count)}.`);
-              }}
-            />
-          </PopoverContent>
-        </Popover>
+          }
+        />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

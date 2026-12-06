@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useTaskRelationshipTypesQuery } from "@/features/task/relationships/queries/useTaskRelationshipTypesQuery";
+import { useTaskRelationshipTypesQuery } from "@/features/task/relationships/queries/useTaskRelationships";
 import { stageBadgeClass, stageStrokeClass } from "@/features/stage/stage-palette";
 import {
   RELATIONSHIP_BEHAVIORS,

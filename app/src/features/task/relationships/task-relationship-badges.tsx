@@ -12,7 +12,7 @@ import {
   stageBadgeClass,
   stageCalendarBadgeClass,
 } from "@/features/stage/stage-palette";
-import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationshipsQuery";
+import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
 import {
   groupRelationshipsByType,
   capitalize,

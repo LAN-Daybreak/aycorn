@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { SquarePen } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflowSettingsQuery";
+import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 import { ProjectWorkflowCard } from "@/features/settings/project-workflow/project-workflow-card";
 import { ProjectWorkflowFooter } from "@/features/settings/project-workflow/project-workflow-footer";
 import { SwitchWorkflowButton } from "@/features/settings/project-workflow/switch-workflow-button";

@@ -1,7 +1,6 @@
 import React from "react";
 import { NavPinnedProjects } from "@/components/sidebar/NavPinnedProjects";
-import { NavMain } from "@/components/sidebar/NavMain";
-import { NavSecondary } from "@/components/sidebar/NavSecondary";
+import { NavGroup } from "@/components/sidebar/NavGroup";
 import {
   Sidebar,
   SidebarContent,
@@ -87,10 +86,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={data.navMain} />
-        <NavMain items={data.navConfigure} label="Configuration" />
+        <NavGroup items={data.navMain} />
+        <NavGroup items={data.navConfigure} label="Configuration" />
         <NavPinnedProjects />
-        <NavSecondary items={data.navSecondary} className="mt-auto" />
+        <NavGroup items={data.navSecondary} className="mt-auto" />
       </SidebarContent>
       <SidebarUserFooter />
     </Sidebar>

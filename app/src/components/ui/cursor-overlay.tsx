@@ -1,4 +1,3 @@
-import { AIChatPlugin } from "@platejs/ai/react";
 import {
   type CursorData,
   type CursorOverlayState,
@@ -6,13 +5,12 @@ import {
 } from "@platejs/selection/react";
 import { getTableGridAbove } from "@platejs/table";
 import { RangeApi } from "platejs";
-import { useEditorRef, usePluginOption } from "platejs/react";
+import { useEditorRef } from "platejs/react";
 
 import { cn } from "@/lib/utils";
 
 export function CursorOverlay() {
   const { cursors } = useCursorOverlay();
-
   return (
     <>
       {cursors.map((cursor) => (
@@ -30,11 +28,8 @@ function Cursor({
   selectionRects,
 }: CursorOverlayState<CursorData>) {
   const editor = useEditorRef();
-  const streaming = usePluginOption(AIChatPlugin, "streaming");
   const { style, selectionStyle = style } = data ?? ({} as CursorData);
   const isCursor = RangeApi.isCollapsed(selection);
-
-  if (streaming) return null;
 
   // Skip overlay for multi-cell table selection (table has its own selection UI)
   if (id === "selection" && selection) {
@@ -42,10 +37,7 @@ function Cursor({
       at: selection,
       format: "cell",
     });
-
-    if (cellEntries.length > 1) {
-      return null;
-    }
+    if (cellEntries.length > 1) return null;
   }
 
   return (
@@ -58,10 +50,7 @@ function Cursor({
             id === "selection" && "bg-brand/25",
             id === "selection" && isCursor && "bg-primary",
           )}
-          style={{
-            ...selectionStyle,
-            ...position,
-          }}
+          style={{ ...selectionStyle, ...position }}
         />
       ))}
       {caretPosition && (

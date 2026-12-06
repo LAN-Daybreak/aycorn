@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeftRightIcon, CircleAlert } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import type { Stage } from "@/types/types";
 import {
@@ -10,18 +10,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { TaskMappingGrid } from "@/components/task-mapping-grid";
 import { StageIcon } from "@/features/stage/stage-visual";
 import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
-import { useWorkflowDetailsQuery } from "@/features/workflows/shared/queries/useWorkflowDetailsQuery";
-import { useProjectWorkflowMutation } from "@/features/settings/project-workflow/queries/useProjectWorkflowMutation";
+import { useWorkflowDetailsQuery } from "@/features/workflows/shared/queries/useWorkflows";
+import { useProjectWorkflowMutation } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 
 const stageName = (stage: Stage) =>
   stage.Name !== "" ? stage.Name : "Untitled stage";
@@ -52,8 +46,7 @@ export function SwitchWorkflowDialog({
   );
 
   const withTasks = fromStages.filter((s) => s.TaskCount > 0);
-  const withoutTasks = fromStages.filter((s) => s.TaskCount === 0);
-  const orderedStages = [...withTasks, ...withoutTasks];
+  const orderedStages = [...withTasks, ...fromStages.filter((s) => s.TaskCount === 0)];
   const totalTaskCount = withTasks.reduce((sum, s) => sum + s.TaskCount, 0);
 
   const [mappings, setMappings] = useState<Record<number, number>>({});
@@ -123,90 +116,20 @@ export function SwitchWorkflowDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid grid-cols-[1fr] sm:grid-cols-[1fr_auto_1fr] items-center gap-x-3 gap-y-4 sm:gap-y-2">
-          <p className="hidden sm:inline text-xs font-medium text-muted-foreground">
-            From · {currentWorkflowName}
-          </p>
-          <span className="hidden sm:inline" />
-          <p className="hidden sm:inline text-xs font-medium text-muted-foreground">
-            To · {target.Name}
-          </p>
-
-          {orderedStages.map((stage) => {
-            if (stage.TaskCount === 0) {
-              return (
-                <div
-                  key={stage.ID}
-                  className="col-span-1 sm:col-span-3 flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
-                >
-                  <span className="flex items-center gap-2">
-                    <StageIcon stage={stage} className="shrink-0" />
-                    <span className="text-sm font-medium truncate">
-                      {stageName(stage)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      No tasks
-                    </span>
-                  </span>
-                  <StageTypeBadge type={stage.Type} />
-                </div>
-              );
-            }
-
-            const stageSelector = (
-              <Select
-                value={mappings[stage.ID]?.toString() ?? ""}
-                onValueChange={(val) =>
-                  setMappings((prev) => ({
-                    ...prev,
-                    [stage.ID]: Number(val),
-                  }))
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Choose a destination stage..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {targetStages.map((dest) => (
-                    <SelectItem key={dest.ID} value={dest.ID.toString()}>
-                      <span className="flex items-center gap-2">
-                        <StageIcon stage={dest} className="shrink-0" />
-                        <span className="truncate">{stageName(dest)}</span>
-                        <StageTypeBadge type={dest.Type} />
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            );
-
-            return (
-              <React.Fragment key={stage.ID}>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-2 rounded-md border border-border px-3 py-2">
-                  <span className="flex justify-between">
-                    <span className="flex items-center gap-2">
-                      <StageIcon stage={stage} className="shrink-0" />
-                      <span className="text-sm font-medium truncate">
-                        {stageName(stage)}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {stage.TaskCount} task{stage.TaskCount !== 1 ? "s" : ""}
-                      </span>
-                    </span>
-
-                    <StageTypeBadge type={stage.Type} />
-                  </span>
-
-                  <div className="flex sm:hidden">{stageSelector}</div>
-                </div>
-
-                <ArrowLeftRightIcon className="hidden sm:flex text-muted-foreground size-4" />
-
-                <div className="hidden sm:flex">{stageSelector}</div>
-              </React.Fragment>
-            );
-          })}
-        </div>
+        <TaskMappingGrid
+          sources={orderedStages}
+          destinations={targetStages}
+          mappings={mappings}
+          onChange={(fromId, toId) =>
+            setMappings((prev) => ({ ...prev, [fromId]: toId }))
+          }
+          fromHeading={`From · ${currentWorkflowName}`}
+          toHeading={`To · ${target.Name}`}
+          selectPlaceholder="Choose a destination stage..."
+          getLabel={stageName}
+          renderIcon={(s) => <StageIcon stage={s} className="shrink-0" />}
+          renderBadge={(s) => <StageTypeBadge type={s.Type} />}
+        />
 
         <div className="flex items-start gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
           <CircleAlert className="size-3.5 mt-0.5 shrink-0" />

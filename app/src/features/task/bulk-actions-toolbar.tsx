@@ -1,4 +1,3 @@
-import { useContext } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -9,7 +8,6 @@ import {
 } from "@/components/ui/popover";
 import { BulkActionsToolbarBase } from "@/components/bulk-actions-toolbar-base";
 import { useTaskMutation } from "@/queries/useTaskMutation";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
 import type { Task } from "@/types/types";
 import { SelectTaskStage } from "@/features/stage/select-task-stage";
 import { SelectTaskType } from "@/features/task/properties/select-task-type";
@@ -20,36 +18,43 @@ import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { AddRelationshipButton } from "@/features/task/relationships/bulk-add-relationship-button";
 import { MoveCopyMenu } from "@/features/task/transfer/move-copy-menu";
 import { pluralize } from "@/utils/pluralize";
-import { sharedTaskType } from "@/features/task/shared/shared-task-type";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
+import {
+  sharedTaskType,
+  sharedTaskValue,
+} from "@/features/task/shared/shared-task-type";
 
 type Props = {
   selectedTasks: Task[];
   onClear: () => void;
+  /** Present on project pages (enables stage/checklist controls); null on /upcoming. */
+  projectId?: number | null;
+  /** Clear selection after a bulk property update (used on /upcoming). */
+  clearOnUpdate?: boolean;
 };
 
-function sharedValue<K extends keyof Task>(
-  tasks: Task[],
-  key: K,
-): Task[K] | undefined {
-  if (tasks.length === 0) return undefined;
-  const first = tasks[0][key];
-  return tasks.every((t) => t[key] === first) ? first : undefined;
-}
-
-export function BulkActionsToolbar({ selectedTasks, onClear }: Props) {
-  const { Project } = useContext(ProjectContext);
-  const { bulkUpdate, bulkDelete } = useTaskMutation(Project.ID);
+export function BulkActionsToolbar({
+  selectedTasks,
+  onClear,
+  projectId = null,
+  clearOnUpdate = false,
+}: Props) {
+  const { bulkUpdate, bulkDelete } = useTaskMutation(projectId);
 
   const count = selectedTasks.length;
   const busy = bulkUpdate.isPending || bulkDelete.isPending;
+  const isProjectScoped = projectId !== null;
 
   const applyChange = (changes: Partial<Task>, label: string) => {
     bulkUpdate.mutate(
       { tasks: selectedTasks, changes },
       {
         onSuccess: (result) => {
-          if (result.success === 0) {
-            toast(`No tasks needed updating.`);
+          if (clearOnUpdate) {
+            bulkResultToast(result, `Updated ${pluralize(result.success, "task")}.`);
+            onClear();
+          } else if (result.success === 0) {
+            toast("No tasks needed updating.");
           } else {
             toast(`Updated ${label} on ${pluralize(result.success, "task")}.`);
           }
@@ -71,17 +76,17 @@ export function BulkActionsToolbar({ selectedTasks, onClear }: Props) {
       },
     );
 
-  const sharedStage = sharedValue(selectedTasks, "Stage");
+  const sharedStage = sharedTaskValue(selectedTasks, "Stage");
   const sharedType = sharedTaskType(selectedTasks);
-  const sharedPriority = sharedValue(selectedTasks, "Priority");
-  const sharedChecklist = sharedValue(selectedTasks, "Checklist");
-  const sharedAssignee = sharedValue(selectedTasks, "Assignee");
-  const sharedStart = sharedValue(selectedTasks, "TimePlannedStart");
-  const sharedEnd = sharedValue(selectedTasks, "TimePlannedEnd");
+  const sharedPriority = sharedTaskValue(selectedTasks, "Priority");
+  const sharedChecklist = sharedTaskValue(selectedTasks, "Checklist");
+  const sharedAssignee = sharedTaskValue(selectedTasks, "Assignee");
+  const sharedStart = sharedTaskValue(selectedTasks, "TimePlannedStart");
+  const sharedEnd = sharedTaskValue(selectedTasks, "TimePlannedEnd");
   const sharedHasFromTime =
-    sharedValue(selectedTasks, "HasTimePlannedStart") ?? false;
+    sharedTaskValue(selectedTasks, "HasTimePlannedStart") ?? false;
   const sharedHasToTime =
-    sharedValue(selectedTasks, "HasTimePlannedEnd") ?? false;
+    sharedTaskValue(selectedTasks, "HasTimePlannedEnd") ?? false;
 
   return (
     <BulkActionsToolbarBase
@@ -94,18 +99,22 @@ export function BulkActionsToolbar({ selectedTasks, onClear }: Props) {
         busy: bulkDelete.isPending,
       }}
     >
-      <div className="w-32">
-        <SelectTaskStage
-          value={sharedStage}
-          onValueChange={(v) => applyChange({ Stage: v }, "stage")}
-          placeholder={"Stage"}
-        />
-      </div>
+      {isProjectScoped && (
+        <div className="w-32">
+          <SelectTaskStage
+            value={sharedStage}
+            onValueChange={(v) => applyChange({ Stage: v }, "stage")}
+            placeholder="Stage"
+          />
+        </div>
+      )}
       <div className="w-32">
         <SelectTaskPriority
           value={sharedPriority}
           onValueChange={(v) => applyChange({ Priority: v }, "priority")}
-          placeholder={"Priority"}
+          placeholder={
+            !isProjectScoped && sharedPriority === undefined ? "Mixed" : "Priority"
+          }
         />
       </div>
       <div className="w-80">
@@ -126,7 +135,9 @@ export function BulkActionsToolbar({ selectedTasks, onClear }: Props) {
               "date",
             )
           }
-          placeholder={"Select Date"}
+          placeholder={
+            !isProjectScoped && sharedStart === undefined ? "Mixed" : "Select Date"
+          }
         />
       </div>
 
@@ -134,7 +145,7 @@ export function BulkActionsToolbar({ selectedTasks, onClear }: Props) {
 
       <MoveCopyMenu
         tasks={selectedTasks}
-        excludeProjectId={Project.ID}
+        excludeProjectId={projectId ?? undefined}
         onDone={onClear}
         disabled={busy}
       />
@@ -158,18 +169,26 @@ export function BulkActionsToolbar({ selectedTasks, onClear }: Props) {
           <TaskAssignee
             value={sharedAssignee ?? ""}
             onValueChange={(v) => applyChange({ Assignee: v }, "assignee")}
-            placeholder={"Assignee"}
+            placeholder={
+              !isProjectScoped && sharedAssignee === undefined ? "Mixed" : "Assignee"
+            }
           />
           <SelectTaskType
             value={sharedType}
             onValueChange={(v) => applyChange({ Type: v }, "type")}
-            placeholder={"Task Type"}
+            placeholder={
+              !isProjectScoped && sharedType === undefined
+                ? "Mixed types"
+                : "Task Type"
+            }
           />
-          <SelectChecklist
-            value={sharedChecklist}
-            onValueChange={(v) => applyChange({ Checklist: v }, "checklist")}
-            placeholder={"Checklist"}
-          />
+          {isProjectScoped && (
+            <SelectChecklist
+              value={sharedChecklist}
+              onValueChange={(v) => applyChange({ Checklist: v }, "checklist")}
+              placeholder="Checklist"
+            />
+          )}
         </PopoverContent>
       </Popover>
     </BulkActionsToolbarBase>

@@ -1,8 +1,10 @@
 import type { Task, TaskType, TaskTypeCategory } from "@/types/types";
 import { useContext, useMemo, useState } from "react";
-import { TaskContext } from "@/contexts/task/TaskContext";
-import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypesQuery";
-import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypeCategoriesQuery";
+import { TaskContext } from "@/contexts/task-context";
+import {
+  useTaskTypesQuery,
+  useTaskTypeCategoriesQuery,
+} from "@/features/task-types/queries/useTaskTypes";
 import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
 import {

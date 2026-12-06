@@ -391,6 +391,38 @@ func (s *AuthService) recordAttempt(a models.LoginAttempt) error {
 	return nil
 }
 
+func serverBusyErr() *RateLimitError {
+	return &RateLimitError{
+		RetryAfterSeconds: 5,
+		Message:           "Server is busy. Please try again in a moment.",
+	}
+}
+
+func (s *AuthService) failAttempt(ip, account string, userID *int, reason string, retErr error) error {
+	if err := s.recordAttempt(models.LoginAttempt{
+		IP: ip, Account: account, UserID: userID, Success: false, Reason: reason,
+	}); err != nil {
+		return err
+	}
+	s.failureDelay()
+	return retErr
+}
+
+func (s *AuthService) newSession(userID int) (string, int64, models.Session, error) {
+	token, err := generateSessionToken()
+	if err != nil {
+		return "", 0, models.Session{}, err
+	}
+	nowMs := s.now().UnixMilli()
+	return token, nowMs, models.Session{
+		TokenHash:  HashToken(token),
+		UserID:     userID,
+		CreatedAt:  nowMs,
+		LastSeenAt: nowMs,
+		ExpiresAt:  nowMs + SessionIdleDuration.Milliseconds(),
+	}, nil
+}
+
 // Login authenticates an email+password pair, enforcing rate limits, lockouts,
 // constant-work verification for unknown emails, and failure delays.
 // On success it creates a new session and returns the user, raw token, and cookie max-age.
@@ -410,7 +442,6 @@ func (s *AuthService) Login(ip, rawEmail, password string) (*models.User, string
 	}
 
 	account := NormalizeEmail(rawEmail)
-
 	user, err := s.AuthRepo.FindUserByEmail(account)
 	if errors.Is(err, sql.ErrNoRows) {
 		user = nil
@@ -429,17 +460,7 @@ func (s *AuthService) Login(ip, rawEmail, password string) (*models.User, string
 		return nil, "", 0, err
 	}
 	if lock != nil {
-		if err := s.recordAttempt(models.LoginAttempt{
-			IP:      ip,
-			Account: account,
-			UserID:  userID,
-			Success: false,
-			Reason:  lock.Reason,
-		}); err != nil {
-			return nil, "", 0, err
-		}
-		s.failureDelay()
-		return nil, "", 0, lock
+		return nil, "", 0, s.failAttempt(ip, account, userID, lock.Reason, lock)
 	}
 
 	hashToCheck := s.getDummyHash()
@@ -451,64 +472,27 @@ func (s *AuthService) Login(ip, rawEmail, password string) (*models.User, string
 		return VerifyPassword(password, hashToCheck)
 	})
 	if !acquired {
-		return nil, "", 0, &RateLimitError{
-			RetryAfterSeconds: 5,
-			Message:           "Server is busy. Please try again in a moment.",
-		}
+		return nil, "", 0, serverBusyErr()
 	}
 
 	if user == nil || !ok {
-		if err := s.recordAttempt(models.LoginAttempt{
-			IP:      ip,
-			Account: account,
-			UserID:  userID,
-			Success: false,
-			Reason:  "bad_credentials",
-		}); err != nil {
-			return nil, "", 0, err
-		}
-		s.failureDelay()
-		return nil, "", 0, ErrInvalidCredentials
+		return nil, "", 0, s.failAttempt(ip, account, userID, "bad_credentials", ErrInvalidCredentials)
 	}
 
-	token, err := generateSessionToken()
+	token, nowMs, sess, err := s.newSession(user.ID)
 	if err != nil {
 		return nil, "", 0, err
 	}
-	nowMs := s.now().UnixMilli()
-	expiresAt := nowMs + SessionIdleDuration.Milliseconds()
-	created, err := s.AuthRepo.CreateSessionIfPasswordHashMatches(models.Session{
-		TokenHash:  HashToken(token),
-		UserID:     user.ID,
-		CreatedAt:  nowMs,
-		LastSeenAt: nowMs,
-		ExpiresAt:  expiresAt,
-	}, user.PasswordHash)
+	created, err := s.AuthRepo.CreateSessionIfPasswordHashMatches(sess, user.PasswordHash)
 	if err != nil {
 		return nil, "", 0, err
 	}
 	if !created {
-		if err := s.recordAttempt(models.LoginAttempt{
-			IP:      ip,
-			Account: account,
-			UserID:  userID,
-			Success: false,
-			Reason:  "bad_credentials",
-		}); err != nil {
-			return nil, "", 0, err
-		}
-		s.failureDelay()
-		return nil, "", 0, ErrInvalidCredentials
+		return nil, "", 0, s.failAttempt(ip, account, userID, "bad_credentials", ErrInvalidCredentials)
 	}
 
-	// Best-effort: the session is already committed, so clear prior account
-	// failure counters and prune expired sessions without dropping the response.
 	_ = s.recordAttempt(models.LoginAttempt{
-		IP:      ip,
-		Account: account,
-		UserID:  userID,
-		Success: true,
-		Reason:  "ok",
+		IP: ip, Account: account, UserID: userID, Success: true, Reason: "ok",
 	})
 	_ = s.AuthRepo.DeleteExpiredSessions(nowMs)
 
@@ -550,10 +534,7 @@ func (s *AuthService) ValidateSession(rawToken string) (*models.User, error) {
 	}
 
 	if nowMs-sess.LastSeenAt > SessionTouchInterval.Milliseconds() {
-		newExpiry := nowMs + SessionIdleDuration.Milliseconds()
-		if newExpiry > absoluteExpiry {
-			newExpiry = absoluteExpiry
-		}
+		newExpiry := min(nowMs+SessionIdleDuration.Milliseconds(), absoluteExpiry)
 		if err := s.AuthRepo.TouchSession(hash, nowMs, newExpiry); err != nil {
 			return nil, err
 		}
@@ -609,48 +590,21 @@ func (s *AuthService) ChangePassword(
 		return "", 0, err
 	}
 	if lock != nil {
-		if err := s.recordAttempt(models.LoginAttempt{
-			IP:      ip,
-			Account: account,
-			UserID:  &uid,
-			Success: false,
-			Reason:  lock.Reason,
-		}); err != nil {
-			return "", 0, err
-		}
-		s.failureDelay()
-		return "", 0, lock
-	}
-
-	failCurrent := func() (string, time.Duration, error) {
-		if err := s.recordAttempt(models.LoginAttempt{
-			IP:      ip,
-			Account: account,
-			UserID:  &uid,
-			Success: false,
-			Reason:  "bad_credentials",
-		}); err != nil {
-			return "", 0, err
-		}
-		s.failureDelay()
-		return "", 0, ErrWrongCurrentPassword
+		return "", 0, s.failAttempt(ip, account, &uid, lock.Reason, lock)
 	}
 
 	if currentPassword == "" || len(currentPassword) > MaxPasswordLength {
-		return failCurrent()
+		return "", 0, s.failAttempt(ip, account, &uid, "bad_credentials", ErrWrongCurrentPassword)
 	}
 
 	ok, acquired := s.withPasswordSlot(func() bool {
 		return VerifyPassword(currentPassword, user.PasswordHash)
 	})
 	if !acquired {
-		return "", 0, &RateLimitError{
-			RetryAfterSeconds: 5,
-			Message:           "Server is busy. Please try again in a moment.",
-		}
+		return "", 0, serverBusyErr()
 	}
 	if !ok {
-		return failCurrent()
+		return "", 0, s.failAttempt(ip, account, &uid, "bad_credentials", ErrWrongCurrentPassword)
 	}
 
 	if nextPassword == currentPassword {
@@ -668,34 +622,18 @@ func (s *AuthService) ChangePassword(
 		return hashErr == nil
 	})
 	if !acquired {
-		return "", 0, &RateLimitError{
-			RetryAfterSeconds: 5,
-			Message:           "Server is busy. Please try again in a moment.",
-		}
+		return "", 0, serverBusyErr()
 	}
 	if hashErr != nil {
 		return "", 0, hashErr
 	}
 
-	newToken, err := generateSessionToken()
+	newToken, nowMs, newSess, err := s.newSession(user.ID)
 	if err != nil {
 		return "", 0, err
 	}
-	nowMs := s.now().UnixMilli()
-	expiresAt := nowMs + SessionIdleDuration.Milliseconds()
 	updated, err := s.AuthRepo.ChangePasswordAndRotateSession(
-		user.ID,
-		user.PasswordHash,
-		newHash,
-		HashToken(currentSessionToken),
-		nowMs,
-		models.Session{
-			TokenHash:  HashToken(newToken),
-			UserID:     user.ID,
-			CreatedAt:  nowMs,
-			LastSeenAt: nowMs,
-			ExpiresAt:  expiresAt,
-		},
+		user.ID, user.PasswordHash, newHash, HashToken(currentSessionToken), nowMs, newSess,
 	)
 	if err != nil {
 		return "", 0, err
@@ -704,15 +642,8 @@ func (s *AuthService) ChangePassword(
 		return "", 0, ErrUnauthorized
 	}
 
-	// Best-effort: password and rotated session are already committed, so clear
-	// prior failure counters and expired sessions without risking dropping the
-	// new session cookie on the response.
 	_ = s.recordAttempt(models.LoginAttempt{
-		IP:      ip,
-		Account: account,
-		UserID:  &uid,
-		Success: true,
-		Reason:  "password_changed",
+		IP: ip, Account: account, UserID: &uid, Success: true, Reason: "password_changed",
 	})
 	_ = s.AuthRepo.DeleteExpiredSessions(nowMs)
 

@@ -1,4 +1,4 @@
-import { useLocalStorage } from "@/features/calendar/hooks";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useTaskFilters } from "@/features/task-filters/hooks/useTaskFilters";
 
 export type GroupByKey =

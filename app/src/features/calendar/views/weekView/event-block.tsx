@@ -13,7 +13,7 @@ import {
   getTaskColor,
 } from "@/features/calendar/interfaces";
 import type { ChecklistTask } from "@/types/types";
-import { TaskProvider } from "@/contexts/task/TaskProvider";
+import { TaskProvider } from "@/contexts/task-context";
 import TaskEditorDrawer from "@/features/task/task-editor-drawer";
 
 const calendarWeekEventCardVariants = cva(
