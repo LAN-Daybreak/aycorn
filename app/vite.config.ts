@@ -33,9 +33,6 @@ export default defineConfig(({ command, mode }) => ({
     outDir: "../server/ui/dist",
     emptyOutDir: true,
   },
-  optimizeDeps: {
-    include: ["@tabler/icons-react"],
-  },
   server: {
     // In dev, Vite serves the frontend and proxies backend endpoints to Go.
     // The target port matches the Go server default (8000) or $AYCORN_PORT if set.

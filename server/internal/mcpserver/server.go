@@ -13,7 +13,7 @@ type Deps struct {
 	Version                 string
 	DefaultLocation         *time.Location
 	ProjectService          *services.ProjectService
-	ProjectFolderService    *services.ProjectFolderService
+	ProjectFolderService    *services.OrderedGroupService
 	ChecklistService        *services.ChecklistService
 	TaskService             *services.TaskService
 	WorkflowService         *services.WorkflowService

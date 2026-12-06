@@ -1,9 +1,9 @@
 import { useContext } from "react";
 import { toast } from "sonner";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
+import { ProjectContext } from "@/contexts/project-context";
 import { IconColorPicker } from "@/features/icon-picker/icon-color-picker";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
-import { useProjectMutation } from "@/queries/useProjectMutation";
+import { useProjectMutation } from "@/features/projects/queries/useProjects";
 import type { Project } from "@/types/types";
 import { cn } from "@/lib/utils";
 

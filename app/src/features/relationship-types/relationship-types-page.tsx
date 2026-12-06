@@ -11,7 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   useTaskRelationshipTypesQuery,
   type RelationshipBehaviorFilter,
-} from "@/features/task/relationships/queries/useTaskRelationshipTypesQuery";
+} from "@/features/task/relationships/queries/useTaskRelationships";
 import { useRelationshipTypeMutation } from "@/features/relationship-types/queries/useRelationshipTypeMutation";
 import { RelationshipTypesCardList } from "@/features/relationship-types/relationship-types-card-list";
 import { RelationshipTypesDataTable } from "@/features/relationship-types/relationship-types-data-table";

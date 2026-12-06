@@ -16,8 +16,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useAllWorkflowsQuery";
-import { useProjectWorkflowMutation } from "@/features/settings/project-workflow/queries/useProjectWorkflowMutation";
+import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useWorkflows";
+import { useProjectWorkflowMutation } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 import { SwitchWorkflowDialog } from "@/features/settings/project-workflow/switch-workflow-dialog";
 
 export function SwitchWorkflowButton({

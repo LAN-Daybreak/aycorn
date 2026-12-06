@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { useRelationshipTypeMutation } from "@/features/relationship-types/queries/useRelationshipTypeMutation";
 import type { TaskRelationshipType } from "@/types/types";
 

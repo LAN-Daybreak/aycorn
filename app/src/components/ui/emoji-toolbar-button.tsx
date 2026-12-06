@@ -10,11 +10,7 @@ import {
   type GridRow,
   EmojiSettings,
 } from "@platejs/emoji";
-import {
-  type EmojiDropdownMenuOptions,
-  type UseEmojiPickerType,
-  useEmojiDropdownMenuState,
-} from "@platejs/emoji/react";
+import { type UseEmojiPickerType } from "@platejs/emoji/react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   AppleIcon,
@@ -38,36 +34,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ToolbarButton } from "@/components/ui/toolbar";
-
-export function EmojiToolbarButton({
-  options,
-  ...props
-}: {
-  options?: EmojiDropdownMenuOptions;
-} & React.ComponentPropsWithoutRef<typeof ToolbarButton>) {
-  const { emojiPickerState, isOpen, setIsOpen } =
-    useEmojiDropdownMenuState(options);
-
-  return (
-    <EmojiPopover
-      control={
-        <ToolbarButton pressed={isOpen} tooltip="Emoji" isDropdown {...props}>
-          <SmileIcon />
-        </ToolbarButton>
-      }
-      isOpen={isOpen}
-      setIsOpen={setIsOpen}
-    >
-      <EmojiPicker
-        {...emojiPickerState}
-        isOpen={isOpen}
-        setIsOpen={setIsOpen}
-        settings={options?.settings}
-      />
-    </EmojiPopover>
-  );
-}
 
 export function EmojiPopover({
   children,

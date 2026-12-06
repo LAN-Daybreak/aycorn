@@ -115,30 +115,78 @@ type app struct {
 	defaultLocation   *time.Location
 	mcpAllowedOrigins map[string]bool
 
-	authRepo             *repos.AuthRepo
-	tokenRepo            *repos.TokenRepo
-	oauthRepo            *repos.OAuthRepo
-	projectRepo          *repos.ProjectRepo
-	checklistRepo        *repos.ChecklistRepo
-	workflowRepo         *repos.WorkflowRepo
-	stageRepo            *repos.StageRepo
-	taskTypeRepo         *repos.TaskTypeRepo
-	taskTypeCategoryRepo *repos.TaskTypeCategoryRepo
-	taskRelationshipRepo *repos.TaskRelationshipRepo
-	projectFolderRepo    *repos.ProjectFolderRepo
-
 	authService             *services.AuthService
 	tokenService            *services.TokenService
 	oauthService            *services.OAuthService
 	projectService          *services.ProjectService
-	projectFolderService    *services.ProjectFolderService
+	projectFolderService    *services.OrderedGroupService
 	checklistService        *services.ChecklistService
 	taskService             *services.TaskService
 	workflowService         *services.WorkflowService
 	stageService            *services.StageService
 	taskTypeService         *services.TaskTypeService
-	taskTypeCategoryService *services.TaskTypeCategoryService
+	taskTypeCategoryService *services.OrderedGroupService
 	taskRelationshipService *services.TaskRelationshipService
+}
+
+func newApp(db *sql.DB) *app {
+	authRepo := &repos.AuthRepo{DB: db}
+	tokenRepo := &repos.TokenRepo{DB: db}
+	oauthRepo := &repos.OAuthRepo{DB: db}
+	projectRepo := &repos.ProjectRepo{DB: db}
+	checklistRepo := &repos.ChecklistRepo{DB: db}
+	taskRepo := &repos.TaskRepo{DB: db}
+	workflowRepo := &repos.WorkflowRepo{DB: db}
+	stageRepo := &repos.StageRepo{DB: db}
+	taskTypeRepo := &repos.TaskTypeRepo{DB: db}
+	taskTypeCategoryRepo := repos.NewTaskTypeCategoryRepo(db)
+	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
+	projectFolderRepo := repos.NewProjectFolderRepo(db)
+
+	return &app{
+		defaultLocation: time.Local,
+		authService:     services.NewAuthService(authRepo),
+		tokenService:    services.NewTokenService(tokenRepo, authRepo),
+		oauthService:    services.NewOAuthService(oauthRepo, authRepo),
+		projectService: &services.ProjectService{
+			ProjectRepo:   projectRepo,
+			TaskRepo:      taskRepo,
+			ChecklistRepo: checklistRepo,
+			WorkflowRepo:  workflowRepo,
+			StageRepo:     stageRepo,
+			FolderRepo:    projectFolderRepo,
+		},
+		projectFolderService: &services.OrderedGroupService{
+			Repo:               projectFolderRepo,
+			ErrDefault:         services.ErrDefaultProjectFolder,
+			ErrInvalidTransfer: services.ErrInvalidTransferFolder,
+		},
+		checklistService: &services.ChecklistService{ChecklistRepo: checklistRepo},
+		taskService: &services.TaskService{
+			TaskRepo:      taskRepo,
+			TaskTypeRepo:  taskTypeRepo,
+			StageRepo:     stageRepo,
+			ProjectRepo:   projectRepo,
+			ChecklistRepo: checklistRepo,
+			AuthRepo:      authRepo,
+		},
+		workflowService: &services.WorkflowService{
+			WorkflowRepo: workflowRepo,
+			ProjectRepo:  projectRepo,
+			StageRepo:    stageRepo,
+		},
+		stageService: &services.StageService{StageRepo: stageRepo},
+		taskTypeService: &services.TaskTypeService{
+			TaskTypeRepo: taskTypeRepo,
+			CategoryRepo: taskTypeCategoryRepo,
+		},
+		taskTypeCategoryService: &services.OrderedGroupService{
+			Repo:               taskTypeCategoryRepo,
+			ErrDefault:         services.ErrDefaultTaskTypeCategory,
+			ErrInvalidTransfer: services.ErrInvalidTransferCategory,
+		},
+		taskRelationshipService: &services.TaskRelationshipService{TaskRelationshipRepo: taskRelationshipRepo},
+	}
 }
 
 // openAndMigrateDB resolves the database path, opens SQLite with Aycorn's
@@ -222,102 +270,19 @@ func main() {
 	defer db.Close()
 	log.Printf("Using database at %s", dbPath)
 
-	authRepo := &repos.AuthRepo{DB: db}
-	tokenRepo := &repos.TokenRepo{DB: db}
-	oauthRepo := &repos.OAuthRepo{DB: db}
-	projectRepo := &repos.ProjectRepo{DB: db}
-	checklistRepo := &repos.ChecklistRepo{DB: db}
-	taskRepo := &repos.TaskRepo{DB: db}
-	workflowRepo := &repos.WorkflowRepo{DB: db}
-	stageRepo := &repos.StageRepo{DB: db}
-	taskTypeRepo := &repos.TaskTypeRepo{DB: db}
-	taskTypeCategoryRepo := &repos.TaskTypeCategoryRepo{DB: db}
-	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
-	projectFolderRepo := &repos.ProjectFolderRepo{DB: db}
+	app := newApp(db)
+	app.publicURL = resolvePublicURL()
+	app.trustedProxies = resolveTrustedProxies()
+	app.defaultLocation = resolveDefaultLocation()
+	app.mcpAllowedOrigins = resolveMCPAllowedOrigins()
 
-	authService := services.NewAuthService(authRepo)
-	tokenService := services.NewTokenService(tokenRepo, authRepo)
-	oauthService := services.NewOAuthService(oauthRepo, authRepo)
-	projectService := &services.ProjectService{
-		ProjectRepo:   projectRepo,
-		TaskRepo:      taskRepo,
-		ChecklistRepo: checklistRepo,
-		WorkflowRepo:  workflowRepo,
-		StageRepo:     stageRepo,
-		FolderRepo:    projectFolderRepo,
-	}
-	projectFolderService := &services.ProjectFolderService{
-		FolderRepo: projectFolderRepo,
-	}
-	checklistService := &services.ChecklistService{
-		ChecklistRepo: checklistRepo,
-		TaskRepo:      taskRepo,
-	}
-	taskService := &services.TaskService{
-		TaskRepo:      taskRepo,
-		TaskTypeRepo:  taskTypeRepo,
-		StageRepo:     stageRepo,
-		ProjectRepo:   projectRepo,
-		ChecklistRepo: checklistRepo,
-		AuthRepo:      authRepo,
-	}
-	workflowService := &services.WorkflowService{
-		WorkflowRepo: workflowRepo,
-		ProjectRepo:  projectRepo,
-		StageRepo:    stageRepo,
-	}
-	stageService := &services.StageService{StageRepo: stageRepo}
-	taskTypeService := &services.TaskTypeService{
-		TaskTypeRepo: taskTypeRepo,
-		CategoryRepo: taskTypeCategoryRepo,
-	}
-	taskTypeCategoryService := &services.TaskTypeCategoryService{
-		CategoryRepo: taskTypeCategoryRepo,
-	}
-	taskRelationshipService := &services.TaskRelationshipService{
-		TaskRelationshipRepo: taskRelationshipRepo,
-	}
-
-	userCount, err := authService.UserCount()
+	userCount, err := app.authService.UserCount()
 	if err != nil {
 		log.Fatal(err)
 	}
 	if userCount == 0 {
 		log.Println("No users yet — run `aycorn add-user` to create an account.")
 	}
-
-	app := app{
-		publicURL:         resolvePublicURL(),
-		trustedProxies:    resolveTrustedProxies(),
-		defaultLocation:   resolveDefaultLocation(),
-		mcpAllowedOrigins: resolveMCPAllowedOrigins(),
-
-		authRepo:             authRepo,
-		tokenRepo:            tokenRepo,
-		oauthRepo:            oauthRepo,
-		projectRepo:          projectRepo,
-		checklistRepo:        checklistRepo,
-		workflowRepo:         workflowRepo,
-		stageRepo:            stageRepo,
-		taskTypeRepo:         taskTypeRepo,
-		taskTypeCategoryRepo: taskTypeCategoryRepo,
-		taskRelationshipRepo: taskRelationshipRepo,
-		projectFolderRepo:    projectFolderRepo,
-
-		authService:             authService,
-		tokenService:            tokenService,
-		oauthService:            oauthService,
-		projectService:          projectService,
-		projectFolderService:    projectFolderService,
-		checklistService:        checklistService,
-		taskService:             taskService,
-		workflowService:         workflowService,
-		stageService:            stageService,
-		taskTypeService:         taskTypeService,
-		taskTypeCategoryService: taskTypeCategoryService,
-		taskRelationshipService: taskRelationshipService,
-	}
-
 	host := resolveHost()
 	ln, port, err := findAvailablePort(host, resolvePort())
 	if err != nil {

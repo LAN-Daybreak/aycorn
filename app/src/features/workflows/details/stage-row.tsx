@@ -12,7 +12,7 @@ import { stageStrokeClass } from "@/features/stage/stage-palette";
 import { StageTypeSelect } from "@/features/workflows/details/stage-type-select";
 import { StageRowMenu } from "@/features/workflows/details/stage-row-menu";
 import { DeleteStagesDialog } from "@/features/workflows/details/delete-stages-dialog";
-import { useStageMutation } from "@/features/workflows/shared/queries/useStageMutation";
+import { useStageMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { selectedItemClasses, useSharedSelection } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
 

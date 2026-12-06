@@ -87,16 +87,6 @@ const ModalHeader = (props: HTMLAttributes<HTMLDivElement>) => (
 	/>
 );
 
-const ModalFooter = (props: HTMLAttributes<HTMLDivElement>) => (
-	<div
-		{...props}
-		className={cn(
-			"flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-			props.className,
-		)}
-	/>
-);
-
 const ModalTitle = (props: DialogPrimitive.DialogTitleProps) => (
 	<DialogPrimitive.Title
 		{...props}
@@ -104,22 +94,4 @@ const ModalTitle = (props: DialogPrimitive.DialogTitleProps) => (
 	/>
 );
 
-const ModalDescription = (props: DialogPrimitive.DialogDescriptionProps) => (
-	<DialogPrimitive.Description
-		{...props}
-		className={cn("text-sm text-muted-foreground", props.className)}
-	/>
-);
-
-export {
-	Modal,
-	ModalPortal,
-	ModalOverlay,
-	ModalTrigger,
-	ModalClose,
-	ModalContent,
-	ModalHeader,
-	ModalFooter,
-	ModalTitle,
-	ModalDescription,
-};
+export { Modal, ModalTrigger, ModalContent, ModalHeader, ModalTitle };

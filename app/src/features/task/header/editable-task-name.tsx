@@ -1,5 +1,5 @@
 import { forwardRef, useContext, useImperativeHandle, useRef } from "react";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { TaskContext } from "@/contexts/task-context";
 import { EditableHeader } from "@/components/EditableHeader";
 import { cn } from "@/lib/utils";
 import type { Task } from "@/types/types";

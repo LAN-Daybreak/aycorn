@@ -6,8 +6,8 @@ import {
   stageStrokeClass,
 } from "@/features/stage/stage-palette";
 import { TaskRelationshipsDrawer } from "@/features/task/relationships/task-relationships-drawer";
-import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationshipsQuery";
-import { TaskContext } from "@/contexts/task/TaskContext";
+import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
+import { TaskContext } from "@/contexts/task-context";
 import { useIsMobile } from "@/hooks/useMobile";
 import { DynamicIcon, type IconName } from "lucide-react/dynamic";
 import { LinkIcon } from "lucide-react";

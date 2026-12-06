@@ -17,7 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pressly/goose/v3"
 	"github.com/waseem-polus/aycorn/server/internal/migrations"
-	"github.com/waseem-polus/aycorn/server/internal/models/repos"
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 	_ "modernc.org/sqlite"
 )
@@ -44,75 +43,13 @@ func newFullTestApp(t *testing.T, publicURL string) (*app, *sql.DB, func(time.Du
 	nowFn := func() time.Time { return now }
 	advance := func(d time.Duration) { now = now.Add(d) }
 
-	authRepo := &repos.AuthRepo{DB: db}
-	tokenRepo := &repos.TokenRepo{DB: db}
-	oauthRepo := &repos.OAuthRepo{DB: db}
-	projectRepo := &repos.ProjectRepo{DB: db}
-	checklistRepo := &repos.ChecklistRepo{DB: db}
-	taskRepo := &repos.TaskRepo{DB: db}
-	workflowRepo := &repos.WorkflowRepo{DB: db}
-	stageRepo := &repos.StageRepo{DB: db}
-	taskTypeRepo := &repos.TaskTypeRepo{DB: db}
-	taskTypeCategoryRepo := &repos.TaskTypeCategoryRepo{DB: db}
-	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
-	projectFolderRepo := &repos.ProjectFolderRepo{DB: db}
-
-	authSvc := services.NewAuthService(authRepo)
-	authSvc.Now = nowFn
-	authSvc.FailureDelay = func() {}
-
-	tokenSvc := services.NewTokenService(tokenRepo, authRepo)
-	tokenSvc.Now = nowFn
-
-	oauthSvc := services.NewOAuthService(oauthRepo, authRepo)
-	oauthSvc.Now = nowFn
-
-	a := &app{
-		publicURL:            publicURL,
-		defaultLocation:      time.UTC,
-		authRepo:             authRepo,
-		tokenRepo:            tokenRepo,
-		oauthRepo:            oauthRepo,
-		projectRepo:          projectRepo,
-		checklistRepo:        checklistRepo,
-		workflowRepo:         workflowRepo,
-		stageRepo:            stageRepo,
-		taskTypeRepo:         taskTypeRepo,
-		taskTypeCategoryRepo: taskTypeCategoryRepo,
-		taskRelationshipRepo: taskRelationshipRepo,
-		projectFolderRepo:    projectFolderRepo,
-
-		authService:  authSvc,
-		tokenService: tokenSvc,
-		oauthService: oauthSvc,
-		projectService: &services.ProjectService{
-			ProjectRepo:   projectRepo,
-			TaskRepo:      taskRepo,
-			ChecklistRepo: checklistRepo,
-			WorkflowRepo:  workflowRepo,
-			StageRepo:     stageRepo,
-			FolderRepo:    projectFolderRepo,
-		},
-		projectFolderService: &services.ProjectFolderService{FolderRepo: projectFolderRepo},
-		checklistService:     &services.ChecklistService{ChecklistRepo: checklistRepo, TaskRepo: taskRepo},
-		taskService: &services.TaskService{
-			TaskRepo:      taskRepo,
-			TaskTypeRepo:  taskTypeRepo,
-			StageRepo:     stageRepo,
-			ProjectRepo:   projectRepo,
-			ChecklistRepo: checklistRepo,
-			AuthRepo:      authRepo,
-		},
-		workflowService: &services.WorkflowService{
-			WorkflowRepo: workflowRepo,
-			ProjectRepo:  projectRepo,
-			StageRepo:    stageRepo,
-		},
-		stageService:            &services.StageService{StageRepo: stageRepo},
-		taskTypeService:         &services.TaskTypeService{TaskTypeRepo: taskTypeRepo, CategoryRepo: taskTypeCategoryRepo},
-		taskTypeCategoryService: &services.TaskTypeCategoryService{CategoryRepo: taskTypeCategoryRepo},
-		taskRelationshipService: &services.TaskRelationshipService{TaskRelationshipRepo: taskRelationshipRepo},
-	}
+	a := newApp(db)
+	a.publicURL = publicURL
+	a.defaultLocation = time.UTC
+	a.authService.Now = nowFn
+	a.authService.FailureDelay = func() {}
+	a.tokenService.Now = nowFn
+	a.oauthService.Now = nowFn
 
 	return a, db, advance
 }
@@ -420,13 +357,13 @@ func TestPersonalAccessTokensCLIAndPasswordResetRevocation(t *testing.T) {
 
 	// CLI rejects negative --expires-days and requires --email with multiple users.
 	var cliOut bytes.Buffer
-	if err := dispatchTokenCLI([]string{"create", "--email", "bob@example.com", "--name", "Neg", "--expires-days", "-5"}, &cliOut, a.authRepo, a.tokenService); err == nil {
+	if err := dispatchTokenCLI([]string{"create", "--email", "bob@example.com", "--name", "Neg", "--expires-days", "-5"}, &cliOut, a.tokenService.AuthRepo, a.tokenService); err == nil {
 		t.Fatal("expected negative --expires-days to fail")
 	}
-	if err := dispatchTokenCLI([]string{"create", "--name", "NoEmail"}, &cliOut, a.authRepo, a.tokenService); err == nil {
+	if err := dispatchTokenCLI([]string{"create", "--name", "NoEmail"}, &cliOut, a.tokenService.AuthRepo, a.tokenService); err == nil {
 		t.Fatal("expected missing --email with multiple users to fail")
 	}
-	if err := dispatchTokenCLI([]string{"create", "--email", "bob@example.com", "--name", "Bob CLI", "--expires-days", "3"}, &cliOut, a.authRepo, a.tokenService); err != nil {
+	if err := dispatchTokenCLI([]string{"create", "--email", "bob@example.com", "--name", "Bob CLI", "--expires-days", "3"}, &cliOut, a.tokenService.AuthRepo, a.tokenService); err != nil {
 		t.Fatalf("CLI create for bob: %v", err)
 	}
 	if !strings.Contains(cliOut.String(), "ayc_") {
@@ -699,10 +636,10 @@ func TestOAuth21FullFlowCodeReplayRevocationGraceAndPruning(t *testing.T) {
 	}
 	advance(2 * time.Hour)
 	nowMs := a.oauthService.Now().UnixMilli()
-	if err := a.oauthRepo.PruneStaleClients(nowMs-services.StaleOAuthClientAge.Milliseconds(), nowMs-services.UnauthOAuthClientAge.Milliseconds(), nowMs); err != nil {
+	if err := a.oauthService.OAuthRepo.PruneStaleClients(nowMs-services.StaleOAuthClientAge.Milliseconds(), nowMs-services.UnauthOAuthClientAge.Milliseconds(), nowMs); err != nil {
 		t.Fatalf("PruneStaleClients: %v", err)
 	}
-	if _, err := a.oauthRepo.FindClient(unusedClient.ClientID); err == nil {
+	if _, err := a.oauthService.OAuthRepo.FindClient(unusedClient.ClientID); err == nil {
 		t.Fatal("expected abandoned unauthenticated client to be pruned after 1h")
 	}
 }
