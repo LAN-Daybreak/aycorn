@@ -1,9 +1,14 @@
 package services
 
 import (
+	"database/sql"
+	"errors"
+
 	"github.com/waseem-polus/aycorn/server/internal/models"
 	"github.com/waseem-polus/aycorn/server/internal/models/repos"
 )
+
+var ErrInvalidTransferChecklist = errors.New("transfer checklist must be a different checklist in the same project")
 
 type ChecklistService struct {
 	ChecklistRepo *repos.ChecklistRepo
@@ -25,6 +30,22 @@ func (s *ChecklistService) DeleteChecklist(checklistId int, transferChecklistId 
 	checklist, err := s.ChecklistRepo.FindOne(int64(checklistId))
 	if err != nil {
 		return false, err
+	}
+
+	if transferChecklistId != 0 {
+		if transferChecklistId == checklistId {
+			return false, ErrInvalidTransferChecklist
+		}
+		target, err := s.ChecklistRepo.FindOne(int64(transferChecklistId))
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrInvalidTransferChecklist
+		}
+		if err != nil {
+			return false, err
+		}
+		if target.Project != checklist.Project {
+			return false, ErrInvalidTransferChecklist
+		}
 	}
 
 	promoteID := 0

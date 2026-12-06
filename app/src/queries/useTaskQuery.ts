@@ -21,8 +21,11 @@ export const parseTaskBody = (raw: unknown): Value => {
 export function useTaskQuery(taskId: number) {
   return useQuery({
     queryKey: ["task", taskId],
-    queryFn: async () => {
-      const raw = await apiJson<TaskWithProject>(`/api/task/${taskId}`);
+    queryFn: async ({ signal }) => {
+      const raw = await apiJson<TaskWithProject>(`/api/task/${taskId}`, {
+        signal,
+        errorMessage: "Failed to load task",
+      });
       return { ...raw, Body: parseTaskBody(raw.Body) };
     },
     enabled: taskId !== 0,
@@ -32,7 +35,13 @@ export function useTaskQuery(taskId: number) {
 export function useTaskBodyQuery(taskId: number, enabled: boolean) {
   return useQuery({
     queryKey: ["taskBody", taskId],
-    queryFn: async () => parseTaskBody(await apiJson<unknown>(`/api/task/body/${taskId}`)),
+    queryFn: async ({ signal }) =>
+      parseTaskBody(
+        await apiJson<unknown>(`/api/task/body/${taskId}`, {
+          signal,
+          errorMessage: "Failed to load task body",
+        }),
+      ),
     enabled: enabled && taskId !== 0,
   });
 }

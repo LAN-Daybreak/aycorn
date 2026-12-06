@@ -1,4 +1,4 @@
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
 import { stageStrokeClass } from "@/features/stage/stage-visual";
 import { cn } from "@/lib/utils";

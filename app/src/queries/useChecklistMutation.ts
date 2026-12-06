@@ -1,9 +1,17 @@
 import { queryClient } from "@/main";
+import {
+  AUTH_ME_QUERY_KEY,
+  getAuthEpoch,
+  isAuthSessionCurrent,
+} from "@/features/auth/auth-session";
 import type { Checklist, ChecklistDetails, ProjectDetails } from "@/types/types";
 import { apiJson } from "@/utils/api";
 import { useMutation } from "@tanstack/react-query";
 
 const invalidate = (projectId: number) => {
+  if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
+    return;
+  }
   queryClient.invalidateQueries({ queryKey: ["projectDetails", projectId] });
 };
 
@@ -16,7 +24,12 @@ export function useChecklistMutation(projectId: number) {
   const create = useMutation({
     mutationFn: (name: string = "") =>
       apiJson<Checklist>(`/api/checklist/${projectId}`, { method: "POST", body: { Name: name } }),
-    onSuccess: (newChecklist) => {
+    onMutate: () => ({ authEpoch: getAuthEpoch() }),
+    onSuccess: (newChecklist: Checklist, _name, context) => {
+      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
+        return;
+      }
+      // Prefix match: project details are cached per filter combination.
       queryClient.setQueriesData<ProjectDetails>({ queryKey: ["projectDetails", projectId] }, (old) => {
         if (!old) return old;
         const details: ChecklistDetails = {

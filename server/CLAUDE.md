@@ -7,7 +7,7 @@ Backend-only rules. Commands, cross-layer API/bulk contracts, and UX invariants 
 - No live-reload: Go edits need a restart. A `404`/`405` on a new route usually means a stale process — check `lsof -nP -i :8000` (or whichever port it logged) and kill it.
 - The server binds `127.0.0.1` by default (`--host`/`AYCORN_HOST`); port precedence is `--port` > `AYCORN_PORT` > `PORT` > `8000`, then tries the next 9 ports. See `resolveHost`/`resolvePort` in `cmd/web/main.go`.
 - DB path: `AYCORN_DB`, else `<os.UserConfigDir()>/aycorn/app.db`. `make` targets pin the dev DB to `server/app.db` (gitignored). Reset: delete it and restart — migrations recreate everything.
-- Startup snapshots the DB before applying pending migrations (`backupBeforeMigrate`, `cmd/web/backup.go`); `aycorn backup` / `aycorn restore` are the manual subcommands.
+- Startup snapshots the DB before applying pending migrations (`backupBeforeMigrate`, `cmd/web/backup.go`, hardening data/backup dirs to `0700` and DB/WAL/SHM/snapshot files to `0600`); `aycorn backup` / `aycorn restore` (which clears `session` rows before atomic swap) are the manual subcommands.
 - `aycorn add-user` (`make add-user` for dev) is the only way to create accounts. It is interactive by design — never add flag/arg/env password input.
 
 ## Layering
@@ -29,7 +29,7 @@ Backend-only rules. Commands, cross-layer API/bulk contracts, and UX invariants 
 
 ## HTTP standards (new and edited handlers)
 
-- Reuse `cmd/web/http.go`: `respondOK`, `respondStatus`, `writeJSON`, `respondErr`, `httpStatusForError`, `pathInt`, `decodeJSON`, `decodeOptionalJSON`, `parseIntMap`, `bulkChangesBody`. Add new sentinel errors to `httpStatusForError`; don't write per-handler `errors.Is` ladders. Reserve `500` for the unexpected.
+- Reuse `cmd/web/http.go`: `respondOK`, `respondStatus`, `writeJSON`, `respondErr`, `respondDecodeErr`, `httpStatusForError`, `pathInt`, `decodeJSON`, `decodeOptionalJSON`, `parseIntMap`, `bulkChangesBody`. Add new sentinel errors to `httpStatusForError`; don't write per-handler `errors.Is` ladders. `respondErr` and `writeJSON` log full errors server-side and return generic `"Internal server error"` on `500`s; `withBodyLimit` enforces `1 MiB` default (`10 MiB` on `PUT /api/task/body/{taskId}`, `16 KiB` in auth handlers → `413` JSON) and `runBulk` enforces `services.MaxBulkItems` (`500`).
 - Bad path/query/body → `400`. Query ints: `optionalIntParam` (strict, `cmd/web/taskHandler.go`) for single values; `getQuerySliceInt` (lenient, `cmd/web/http.go`) for lists. Reuse `parseTaskFilters` for task filters.
 - Decode into a request DTO with only the writable fields; take the entity ID from the path, never the body.
 - Validate enums (e.g. relationship direction) in the service, not only the handler.
@@ -73,13 +73,15 @@ Goose runs embedded migrations from `internal/migrations/sql/` on every startup;
 - Verify on both a fresh DB and an upgraded copy of a real one: data, FKs (`PRAGMA foreign_key_check`), indexes, triggers.
 - Then update `assets/queries/schema.sql` (read-only reference, not loaded by the server) and `assets/queries/placeholder.sql` (dev seed) to match.
 
-## Authentication
+## Authentication & MCP
 
-Middleware chain: `withCommon(withCSRF(app.withAuth(mux)))` in `cmd/web/routes.go`; implementation in `cmd/web/authMiddleware.go`, `cmd/web/authHandler.go`, `services/authService.go`, `services/passwordPolicy.go`. Constants (lockout windows, session lifetimes, scrypt params) live in that code — don't restate them.
+Middleware chain: `app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux))))` in `cmd/web/routes.go`; implementation in `cmd/web/authMiddleware.go`, `cmd/web/authHandler.go`, `services/authService.go`, `services/passwordPolicy.go`. `withCommon` logs path-only and sets security headers (CSP, HSTS over HTTPS, `Cache-Control: no-store` on `/api/*`); `withCSRF` rejects `Sec-Fetch-Site: cross-site` or mismatched `Origin`. Constants (lockout windows, session lifetimes, scrypt params, server timeouts) live in that code — don't restate them.
 
-- Sessions store only the SHA-256 of the token; the cookie is set only at issuance (login, password change), never on ordinary requests.
+- Sessions store only the SHA-256 of the token; over HTTPS (`r.TLS != nil` or `X-Forwarded-Proto: https` from `AYCORN_TRUSTED_PROXIES`), `__Host-aycorn_session` is issued and required (`aycorn_session` on plain HTTP). The cookie is set only at issuance (login, password change), never on ordinary requests.
+- `AYCORN_TRUSTED_PROXIES` gates `app.clientIP` (`CF-Connecting-IP` / right-most untrusted `X-Forwarded-For`) and `app.isHTTPS`; proxy headers are ignored when unset or from untrusted peers.
 - Login failures are deliberately indistinguishable (same message, timing, and scrypt cost for unknown emails). Preserve that.
-- Password change revokes all of the user's sessions and issues a fresh one, in one transaction.
+- Password change revokes all of the user's sessions, Personal Access Tokens, and OAuth grants, and issues a fresh session in one transaction.
+- **MCP & OAuth 2.1**: Embedded stateless Streamable HTTP MCP server at `/mcp` (`internal/mcpserver/`, `cmd/web/mcpHandler.go`, `oauthHandler.go`, `tokenHandler.go`, `tokenCLI.go`) accepting PATs (`ayc_...`, `/api/tokens`, `aycorn token`) and OAuth 2.1 PKCE `S256` tokens (`ayc_oat_...`, `/.well-known/*`, `/oauth/register|token|revoke`, `/api/oauth/authorize`). Only SHA-256 credential digests are stored; auth-code replay revokes the token family. Env vars: `AYCORN_PUBLIC_URL`, `AYCORN_TRUSTED_PROXIES`, `AYCORN_TZ`, `AYCORN_MCP_ALLOWED_ORIGINS`.
 - `GET /api/assignees` merges user names with distinct task assignees (`TaskService.ListAssignees`); `GET /api/tasks/facets` stays task-only. `task.assignee` is free text, no FK.
 
 ## Do not copy

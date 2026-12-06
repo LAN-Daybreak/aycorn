@@ -43,6 +43,12 @@ func (r *AuthRepo) ListUserNames() ([]string, error) {
 	return queryScalars[string](r.DB, "SELECT COALESCE(name, '') FROM user ORDER BY id;")
 }
 
+func (r *AuthRepo) ListUsers() ([]models.User, error) {
+	return queryRows(r.DB, func(s rowScanner, u *models.User) error {
+		return s.Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt)
+	}, "SELECT id, email, name, created_at FROM user ORDER BY id;")
+}
+
 // CreateSessionIfPasswordHashMatches inserts a session only if the user's
 // password_hash still matches expectedPasswordHash, preventing a concurrent
 // password change from being raced by an in-flight login.
@@ -78,7 +84,8 @@ func (r *AuthRepo) DeleteExpiredSessions(nowMs int64) error {
 
 // ChangePasswordAndRotateSession atomically verifies the current session is
 // still live and the password hash hasn't raced with another change, updates
-// the hash, revokes all prior sessions for the user, and inserts newSession.
+// the hash, revokes all prior sessions, API tokens, and OAuth tokens for the
+// user, and inserts newSession.
 func (r *AuthRepo) ChangePasswordAndRotateSession(
 	userID int,
 	expectedPasswordHash, newPasswordHash, currentSessionHash string,
@@ -107,6 +114,15 @@ func (r *AuthRepo) ChangePasswordAndRotateSession(
 			return nil // stale hash: updated stays false
 		}
 		if _, err := tx.Exec("DELETE FROM session WHERE user_id = ?;", userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM api_token WHERE user_id = ?;", userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			"UPDATE oauth_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL;",
+			nowMs, userID,
+		); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(

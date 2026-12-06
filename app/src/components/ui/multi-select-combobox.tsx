@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {

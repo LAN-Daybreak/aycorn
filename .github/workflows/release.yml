@@ -5,25 +5,13 @@ on:
     tags:
       - 'v*.*.*'
 
-jobs:
-  build:
-    name: Build (${{ matrix.suffix }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            goarch: arm64
-            suffix: darwin-arm64
-          - os: ubuntu-latest
-            goarch: amd64
-            suffix: linux-amd64
-          - os: windows-latest
-            goarch: amd64
-            suffix: windows-amd64
-            ext: .exe
+permissions:
+  contents: read
 
-    runs-on: ${{ matrix.os }}
+jobs:
+  build-web:
+    name: Build React app
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -34,19 +22,57 @@ jobs:
           cache: 'npm'
           cache-dependency-path: app/package-lock.json
 
+      - name: Build React app
+        working-directory: app
+        run: npm ci --no-audit --no-fund && npx vite build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: server/ui/dist
+          retention-days: 1
+
+  build:
+    name: Build (${{ matrix.suffix }})
+    needs: build-web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            suffix: darwin-arm64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            suffix: linux-amd64
+          - os: ubuntu-latest
+            goos: windows
+            goarch: amd64
+            suffix: windows-amd64
+            ext: .exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
-      - name: Build React app
-        working-directory: app
-        run: npm ci && npx vite build
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: server/ui/dist
 
       - name: Build Go server
         working-directory: server
         env:
           CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: go build -ldflags="-s -w" -o ../aycorn-${{ matrix.suffix }}${{ matrix.ext }} ./cmd/web
 
@@ -69,8 +95,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: aycorn-*
           path: artifacts
           merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: artifacts
+        run: sha256sum aycorn-* > SHA256SUMS
 
       - name: Create release
         uses: softprops/action-gh-release@v2

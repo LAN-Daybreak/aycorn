@@ -1,3 +1,8 @@
+import {
+  AUTH_ME_QUERY_KEY,
+  getAuthEpoch,
+  isAuthSessionCurrent,
+} from "@/features/auth/auth-session";
 import type {
   BulkResult,
   ChecklistTask,
@@ -32,6 +37,11 @@ const saveTask = async <T,>(isNewTask: boolean, task: Task): Promise<T> => {
 };
 
 const invalidateQueries = (queryClient: QueryClient, projectId: number | null) => {
+  if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
+    return;
+  }
+  // A cross-project surface has no single project to target, so every cached
+  // project's details could be holding the task we just changed.
   queryClient.invalidateQueries({
     queryKey: projectId === null ? ["projectDetails"] : ["projectDetails", projectId],
   });
@@ -72,7 +82,14 @@ const patchDetailsCaches = (
 
 type CacheSnapshot = ReturnType<QueryClient["getQueriesData"]>;
 
-const restoreCaches = (queryClient: QueryClient, previous: CacheSnapshot | undefined) => {
+const restoreCaches = (
+  queryClient: QueryClient,
+  previous: CacheSnapshot | undefined,
+  authEpoch: number | undefined,
+) => {
+  if (authEpoch === undefined || !isAuthSessionCurrent(queryClient, authEpoch)) {
+    return;
+  }
   previous?.forEach(([key, data]) => queryClient.setQueryData(key, data));
 };
 
@@ -83,8 +100,12 @@ export function useTaskMutation(projectId: number | null) {
   const update = useMutation({
     mutationFn: (task: Task) => saveTask<boolean>(false, task),
     onMutate: async (task: Task) => {
+      const authEpoch = getAuthEpoch();
       await queryClient.cancelQueries({ queryKey: detailsKey });
       await queryClient.cancelQueries({ queryKey: ["upcomingTasks"] });
+      if (!isAuthSessionCurrent(queryClient, authEpoch)) {
+        return { previous: undefined, previousUpcoming: undefined, authEpoch };
+      }
       const previousUpcoming = patchUpcomingCaches(queryClient, new Set([task.ID]), task);
       const previous = patchDetailsCaches(queryClient, projectId, (old) => {
         const oldTask = old.Tasks.find((t) => t.ID === task.ID);
@@ -130,14 +151,19 @@ export function useTaskMutation(projectId: number | null) {
           Checklists: checklists,
         };
       });
-      return { previous, previousUpcoming };
+      return { previous, previousUpcoming, authEpoch };
     },
     onError: (_err, _task, context) => {
-      restoreCaches(queryClient, context?.previous);
-      restoreCaches(queryClient, context?.previousUpcoming);
+      restoreCaches(queryClient, context?.previous, context?.authEpoch);
+      restoreCaches(queryClient, context?.previousUpcoming, context?.authEpoch);
       toast.error("Failed to save task");
     },
-    onSettled: () => invalidateQueries(queryClient, projectId),
+    onSettled: (_data, _err, _task, context) => {
+      if (context && !isAuthSessionCurrent(queryClient, context.authEpoch)) {
+        return;
+      }
+      invalidateQueries(queryClient, projectId);
+    },
   });
 
   const create = useMutation({
@@ -164,27 +190,43 @@ export function useTaskMutation(projectId: number | null) {
       });
     },
     onMutate: async ({ tasks, changes }: { tasks: Task[]; changes: Partial<Task> }) => {
+      const authEpoch = getAuthEpoch();
       await queryClient.cancelQueries({ queryKey: detailsKey });
       await queryClient.cancelQueries({ queryKey: ["upcomingTasks"] });
+      if (!isAuthSessionCurrent(queryClient, authEpoch)) {
+        return { previous: undefined, previousUpcoming: undefined, authEpoch };
+      }
       const ids = new Set(tasks.map((t) => t.ID));
       const previousUpcoming = patchUpcomingCaches(queryClient, ids, changes);
       const previous = patchDetailsCaches(queryClient, projectId, (old) => ({
         ...old,
         Tasks: old.Tasks.map((t) => (ids.has(t.ID) ? { ...t, ...changes } : t)),
       }));
-      return { previous, previousUpcoming };
+      return { previous, previousUpcoming, authEpoch };
     },
     onError: (_err, _vars, context) => {
-      restoreCaches(queryClient, context?.previous);
-      restoreCaches(queryClient, context?.previousUpcoming);
+      restoreCaches(queryClient, context?.previous, context?.authEpoch);
+      restoreCaches(queryClient, context?.previousUpcoming, context?.authEpoch);
     },
-    onSettled: () => invalidateQueries(queryClient, projectId),
+    onSettled: (_data, _err, _vars, context) => {
+      if (context && !isAuthSessionCurrent(queryClient, context.authEpoch)) {
+        return;
+      }
+      invalidateQueries(queryClient, projectId);
+    },
   });
 
   const updateBody = useMutation({
     mutationFn: ({ taskId, body }: { taskId: number; body: Value }) =>
       apiJson(`/api/task/body/${taskId}`, { method: "PUT", body, errorMessage: "Failed to save task body" }),
-    onSuccess: (_data, { taskId, body }) => {
+    onMutate: () => ({ authEpoch: getAuthEpoch() }),
+    onSuccess: (_data, { taskId, body }, context) => {
+      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
+        return;
+      }
+      // Keep the cached body in sync with what we just persisted, without
+      // invalidating — invalidation would refetch and flip the editor back to
+      // its loading skeleton mid-edit.
       queryClient.setQueryData(["taskBody", taskId], body);
     },
   });

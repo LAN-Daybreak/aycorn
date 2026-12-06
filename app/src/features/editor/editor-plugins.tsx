@@ -162,6 +162,12 @@ export const BASE_EDITOR_PLUGINS = [
   // Register LinkPlugin before CodeBlockPlugin so VS Code code paste keeps
   // precedence over bare-URL link detection.
   LinkPlugin.configure({
+    options: {
+      defaultLinkAttributes: {
+        rel: "noopener noreferrer",
+        target: "_blank",
+      },
+    },
     render: {
       node: LinkElement,
       afterEditable: () => <LinkFloatingToolbar />,

@@ -1,6 +1,6 @@
 import type { TaskType } from "@/types/types";
 import { Badge } from "@/components/ui/badge";
-import { DynamicIcon } from "lucide-react/dynamic";
+import { DynamicIcon } from "@/features/icon-picker/dynamic-icon";
 import { stageBadgeClass, stageStrokeClass } from "@/features/stage/stage-palette";
 import { cn } from "@/lib/utils";
 
