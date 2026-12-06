@@ -1,4 +1,4 @@
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { toast } from "sonner";
 import { IconPicker } from "@/features/icon-picker/icon-picker";
 import { BEHAVIOR_COLOR } from "@/features/relationship-types/behavior-constants";

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,25 +17,77 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/testdb"
 )
 
+func newTestApp(t *testing.T, nowFn func() time.Time) (*app, *sql.DB, http.Handler) {
+	t.Helper()
+	db := testdb.Open(t, 0)
+	a := newApp(db)
+	a.authService.FailureDelay = func() {}
+	if nowFn != nil {
+		a.authService.Now = nowFn
+	}
+	return a, db, a.routes()
+}
+
+func findCookie(res *http.Response, name string) *http.Cookie {
+	for _, c := range res.Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func loginTestUser(t *testing.T, handler http.Handler, email, password string) *http.Cookie {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/auth/login", bytes.NewReader(raw))
+	req.RemoteAddr = "203.0.113.50:41000"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login %s failed: %d (%s)", email, rec.Code, rec.Body.String())
+	}
+	cookie := findCookie(rec.Result(), sessionCookieName)
+	if cookie == nil {
+		t.Fatalf("login %s did not set session cookie", email)
+	}
+	return cookie
+}
+
 func TestCSRFOriginCheck(t *testing.T) {
-	handler := withCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	trusted, err := parseTrustedProxies("127.0.0.1/32")
+	testdb.NoErr(t, err)
+	a := &app{trustedProxies: trusted}
+	handler := a.withCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	for _, tc := range []struct {
-		name, method, hostURL, origin, xfp string
-		want                               int
+		name, method, hostURL, origin, xfp, fetchSite, remoteAddr string
+		want                                                      int
 	}{
-		{"wrong port", "", "http://localhost:8000", "http://localhost:9999", "", http.StatusForbidden},
-		{"null origin", "", "http://localhost:8000", "null", "", http.StatusForbidden},
-		{"TLS w/ http origin", "", "https://aycorn.example", "http://aycorn.example", "", http.StatusForbidden},
-		{"proxied HTTPS w/ http origin", "", "http://aycorn.example", "http://aycorn.example", "https", http.StatusForbidden},
-		{"proxied HTTPS :443 match", "", "http://aycorn.example:443", "https://aycorn.example", "https", http.StatusOK},
-		{"matching origin", "", "http://localhost:5173", "http://localhost:5173", "", http.StatusOK},
-		{"GET ignores origin", http.MethodGet, "http://localhost:8000", "https://evil.example", "", http.StatusOK},
+		{"wrong port", "", "http://localhost:8000", "http://localhost:9999", "", "", "", http.StatusForbidden},
+		{"null origin", "", "http://localhost:8000", "null", "", "", "", http.StatusForbidden},
+		{"cross-site fetch metadata", "", "http://localhost:8000", "", "", "cross-site", "", http.StatusForbidden},
+		{"TLS w/ http origin", "", "https://aycorn.example", "http://aycorn.example", "", "", "", http.StatusForbidden},
+		{"proxied HTTPS w/ http origin", "", "http://aycorn.example", "http://aycorn.example", "https", "", "127.0.0.1:40000", http.StatusForbidden},
+		{"proxied HTTPS :443 match", "", "http://aycorn.example:443", "https://aycorn.example", "https", "", "127.0.0.1:40001", http.StatusOK},
+		{"untrusted proxy ignores XFP", "", "http://aycorn.example", "http://aycorn.example", "https", "", "198.51.100.5:40002", http.StatusOK},
+		{"matching origin", "", "http://localhost:5173", "http://localhost:5173", "", "", "", http.StatusOK},
+		{"GET ignores origin", http.MethodGet, "http://localhost:8000", "https://evil.example", "", "", "", http.StatusOK},
 	} {
 		req := httptest.NewRequest(cmp.Or(tc.method, http.MethodPost), tc.hostURL+"/api/x", nil)
-		req.Header.Set("Origin", tc.origin)
-		req.Header.Set("X-Forwarded-Proto", tc.xfp)
+		if tc.remoteAddr != "" {
+			req.RemoteAddr = tc.remoteAddr
+		}
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		if tc.xfp != "" {
+			req.Header.Set("X-Forwarded-Proto", tc.xfp)
+		}
+		if tc.fetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", tc.fetchSite)
+		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != tc.want {
@@ -45,11 +98,7 @@ func TestCSRFOriginCheck(t *testing.T) {
 
 func TestWebAuthAndCLI(t *testing.T) {
 	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
-	db := testdb.Open(t, 0)
-	a := newApp(db)
-	a.authService.FailureDelay = func() {}
-	a.authService.Now = func() time.Time { return now }
-	handler := a.routes()
+	a, db, handler := newTestApp(t, func() time.Time { return now })
 	wantMaxAge := int(services.SessionAbsoluteDuration / time.Second)
 
 	req := func(method, target string, body any, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
@@ -82,9 +131,9 @@ func TestWebAuthAndCLI(t *testing.T) {
 			t.Fatalf("got code=%d body=%q, want code=%d err=%q msg=%q", rec.Code, rec.Body.String(), code, errCode, msg)
 		}
 	}
-	sessionCookies := func(rec *httptest.ResponseRecorder) (out []*http.Cookie) {
+	cookiesByName := func(rec *httptest.ResponseRecorder, name string) (out []*http.Cookie) {
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == sessionCookieName {
+			if c.Name == name {
 				out = append(out, c)
 			}
 		}
@@ -92,10 +141,20 @@ func TestWebAuthAndCLI(t *testing.T) {
 	}
 	assertCookie := func(rec *httptest.ResponseRecorder, wantSecure bool) *http.Cookie {
 		t.Helper()
-		cs := sessionCookies(rec)
+		wantName := sessionCookieName
+		if wantSecure {
+			wantName = secureSessionCookieName
+		}
+		cs := cookiesByName(rec, wantName)
 		if len(cs) != 1 || cs[0].Value == "" || !cs[0].HttpOnly || cs[0].SameSite != http.SameSiteLaxMode ||
-			cs[0].Path != "/" || cs[0].Secure != wantSecure || cs[0].MaxAge != wantMaxAge {
-			t.Fatalf("unexpected cookie (wantSecure=%v): %+v", wantSecure, cs)
+			cs[0].Path != "/" || cs[0].Domain != "" || cs[0].Secure != wantSecure || cs[0].MaxAge != wantMaxAge {
+			t.Fatalf("unexpected cookie %s (wantSecure=%v): %+v", wantName, wantSecure, cs)
+		}
+		if wantSecure {
+			legacy := findCookie(rec.Result(), sessionCookieName)
+			if legacy == nil || legacy.MaxAge >= 0 {
+				t.Fatalf("expected HTTPS login to expire legacy %s cookie, got %+v", sessionCookieName, legacy)
+			}
 		}
 		return cs[0]
 	}
@@ -115,7 +174,7 @@ func TestWebAuthAndCLI(t *testing.T) {
 	for _, em := range []string{email, "unknown@example.invalid"} {
 		badRec := req(http.MethodPost, "/api/auth/login", map[string]string{"email": em, "password": "wrong password phrase"}, nil, "")
 		wantAuthErr(badRec, http.StatusUnauthorized, "bad_credentials", "Wrong email or password.")
-		if cs := sessionCookies(badRec); len(cs) != 0 {
+		if cs := cookiesByName(badRec, sessionCookieName); len(cs) != 0 {
 			t.Fatalf("failed login (%s) set cookie: %+v", em, cs)
 		}
 	}
@@ -134,8 +193,8 @@ func TestWebAuthAndCLI(t *testing.T) {
 	now = now.Add(15 * time.Minute)
 	for _, path := range []string{"/api/auth/me", "/api/project", "/api/assignees"} {
 		rec := req(http.MethodGet, path, nil, loginCookie, "")
-		if rec.Code != http.StatusOK || len(sessionCookies(rec)) != 0 {
-			t.Fatalf("GET %s: code=%d cookies=%v", path, rec.Code, sessionCookies(rec))
+		if rec.Code != http.StatusOK || len(cookiesByName(rec, sessionCookieName)) != 0 {
+			t.Fatalf("GET %s: code=%d cookies=%v", path, rec.Code, cookiesByName(rec, sessionCookieName))
 		}
 		if path == "/api/assignees" && strings.TrimSpace(rec.Body.String()) != `{"assignees":["Alice"]}` {
 			t.Fatalf("GET /api/assignees body = %q", rec.Body.String())
@@ -186,7 +245,7 @@ func TestWebAuthAndCLI(t *testing.T) {
 
 	// 4. Logout verifies rotated cookie passes withAuth, clears cookie (matching Path), and blocks replay.
 	logOutRec := req(http.MethodPost, "/api/auth/logout", nil, rotatedCookie, "http://localhost:8000")
-	if cs := sessionCookies(logOutRec); logOutRec.Code != http.StatusOK || len(cs) != 1 || cs[0].MaxAge >= 0 || cs[0].Path != rotatedCookie.Path {
+	if cs := cookiesByName(logOutRec, sessionCookieName); logOutRec.Code != http.StatusOK || len(cs) != 1 || cs[0].MaxAge >= 0 || cs[0].Path != rotatedCookie.Path {
 		t.Fatalf("logout: code=%d cookies=%+v", logOutRec.Code, cs)
 	}
 	if rec := req(http.MethodGet, "/api/auth/me", nil, rotatedCookie, ""); rec.Code != http.StatusUnauthorized {

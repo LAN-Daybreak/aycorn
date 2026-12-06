@@ -9,22 +9,105 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 )
 
-func withCommon(next http.Handler) http.Handler {
+const (
+	defaultAPIBodyLimit int64 = 1 << 20  // 1 MiB
+	taskBodyLimit       int64 = 10 << 20 // 10 MiB
+
+	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+
+// withCommon centralizes access logging (path only, never query strings, so
+// OAuth codes/state are never logged) and defense-in-depth security headers
+// around the whole mux in routes().
+func (app *app) withCommon(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Println(r.Method, r.RequestURI)
+		log.Println(r.Method, r.URL.Path)
+
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		if app.isHTTPS(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		if isAPIPath(r.URL.Path) {
+			h.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+// withBodyLimit caps incoming request bodies on /api/* endpoints using
+// http.MaxBytesReader so oversized payloads fail fast with 413 instead of
+// exhausting memory. Task body updates get a 10 MiB allowance for rich-text
+// documents; auth handlers further tighten their limit to 16 KiB.
+func withBodyLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) && r.Body != nil {
+			limit := defaultAPIBodyLimit
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/task/body/") {
+				limit = taskBodyLimit
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isMaxBytesError(err error) bool {
+	var maxErr *http.MaxBytesError
+	return errors.As(err, &maxErr)
+}
+
+func writeMaxBytesError(w http.ResponseWriter) {
+	writeJSON(w, http.StatusRequestEntityTooLarge, authErrorResponse{
+		Error:   "payload_too_large",
+		Message: "Request body too large.",
+	})
+}
+
+func respondDecodeErr(w http.ResponseWriter, err error) {
+	if isMaxBytesError(err) {
+		writeMaxBytesError(w)
+		return
+	}
+	log.Println("decode request body:", err)
+	http.Error(w, "Invalid request body", http.StatusBadRequest)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		respondDecodeErr(w, err)
+		return false
+	}
+	return true
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		respondDecodeErr(w, err)
+		return false
+	}
+	return true
+}
+
+// writeJSON marshals v and writes it with the given status. It is the single
+// place that owns the "marshal failed -> 500" tail that was duplicated in
+// every handler.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	res, err := json.Marshal(v)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		log.Println(err.Error())
+		log.Println("marshal json:", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -34,6 +117,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func httpStatusForError(err error) int {
 	switch {
+	case isMaxBytesError(err):
+		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, sql.ErrNoRows),
 		errors.Is(err, services.ErrTypeNotFound):
 		return http.StatusNotFound
@@ -53,7 +138,12 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidPinnedOrder),
 		errors.Is(err, services.ErrInvalidTimestamp),
 		errors.Is(err, services.ErrInvalidDestinationStage),
-		errors.Is(err, services.ErrDestinationChecklistRequired):
+		errors.Is(err, services.ErrDestinationChecklistRequired),
+		errors.Is(err, services.ErrBulkLimitExceeded),
+		errors.Is(err, services.ErrInvalidTaskBody),
+		errors.Is(err, services.ErrInvalidTaskPriority),
+		errors.Is(err, services.ErrInvalidBulkValue),
+		errors.Is(err, services.ErrInvalidTransferChecklist):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):
@@ -69,9 +159,25 @@ func httpStatusForError(err error) int {
 	}
 }
 
+// respondErr logs err and writes a safe response with the status derived from
+// httpStatusForError. Raw internal details are logged server-side and never
+// returned on 500 responses.
 func respondErr(w http.ResponseWriter, err error) {
 	log.Println(err.Error())
-	http.Error(w, err.Error(), httpStatusForError(err))
+	if isMaxBytesError(err) {
+		writeMaxBytesError(w)
+		return
+	}
+	status := httpStatusForError(err)
+	if status == http.StatusInternalServerError {
+		http.Error(w, "Internal server error", status)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Not found", status)
+		return
+	}
+	http.Error(w, err.Error(), status)
 }
 
 func respondOK(w http.ResponseWriter, v any, err error) {
@@ -97,24 +203,6 @@ func pathInt(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
 		return 0, false
 	}
 	return id, true
-}
-
-func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
-func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return false
-	}
-	return true
 }
 
 func parseIntMap(w http.ResponseWriter, raw map[string]int, label string) (map[int]int, bool) {

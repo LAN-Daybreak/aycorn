@@ -24,6 +24,10 @@ func spaHandler() http.Handler {
 
 	fsHandler := http.FileServer(http.FS(dist))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if _, err := dist.Open(path); err != nil {
 			r.URL.Path = "/"

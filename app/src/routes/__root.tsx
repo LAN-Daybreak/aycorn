@@ -31,11 +31,16 @@ function MobileSidebarClose() {
 }
 
 function RootComponent() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const sidebarCookie = document.cookie
     .split("; ")
     .find((c) => c.startsWith("sidebar_state="))
     ?.split("=")[1];
   const defaultSidebarOpen = sidebarCookie !== "false";
+
+  if (pathname === "/oauth/authorize") {
+    return <Outlet />;
+  }
 
   return (
     <SidebarProvider

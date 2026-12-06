@@ -149,7 +149,8 @@ func testDomain(t *testing.T, db *sql.DB) {
 	testdb.MustExec(t, db, "UPDATE task SET timeCompleted = '2026-03-01T10:00:00Z' WHERE id = ?", t2.ID)
 
 	wantErr(t, errOf(taskSvc.BulkUpdate([]int{t1.ID}, map[string]any{"TimePlannedStart": "bad-date"})), ErrInvalidTimestamp)
-	wantBulk(0, 1)(taskSvc.BulkUpdate([]int{t1.ID, t1.ID}, map[string]any{"IgnoredKey": "x"}))
+	wantErr(t, errOf(taskSvc.BulkUpdate([]int{t1.ID, t1.ID}, map[string]any{"IgnoredKey": "x"})), ErrInvalidBulkValue)
+	wantBulk(0, 1)(taskSvc.BulkUpdate([]int{t1.ID, t1.ID}, map[string]any{}))
 	wantBulk(1, 1)(taskSvc.BulkUpdate([]int{t1.ID, t1.ID, 9999}, map[string]any{"Priority": "High", "TimePlannedStart": "2026-08-22T23:59:59.999+02:00"}))
 	var storedStart string
 	testdb.NoErr(t, db.QueryRow("SELECT timePlannedStart FROM task WHERE id = ?", t1.ID).Scan(&storedStart))

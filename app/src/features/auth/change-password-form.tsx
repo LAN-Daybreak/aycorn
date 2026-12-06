@@ -46,6 +46,7 @@ export function ChangePasswordForm() {
           setNextPassword("");
           setConfirmPassword("");
           setClientError(null);
+          changePassword.reset();
           toast.success(
             "Password updated. Other sessions have been signed out.",
           );

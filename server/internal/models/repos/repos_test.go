@@ -80,3 +80,55 @@ func TestRepos(t *testing.T) {
 		t.Fatalf("sessions = (%d, %q), want (1, tok-rot)", count, soleTok)
 	}
 }
+
+// All must return pinned projects first (in their manual pin order), followed
+// by unpinned projects ordered most recently modified first.
+func TestAllOrdersPinnedProjectsFirst(t *testing.T) {
+	db := testdb.Open(t, 0)
+	repo := &repos.ProjectRepo{DB: db}
+	testdb.MustExec(t, db, "INSERT INTO workflow (id, name) VALUES (1, 'Test workflow');")
+
+	create := func(name, modifiedAt string) int {
+		t.Helper()
+		id, err := repo.CreateProject(1, 1)
+		testdb.NoErr(t, err)
+		testdb.MustExec(t, db, "UPDATE project SET name = ?, timeModified = ? WHERE id = ?;", name, modifiedAt, id)
+		return int(id)
+	}
+
+	oldestPinned := create("Oldest Pinned", "2026-01-01 00:00:00")
+	newerUnpinned := create("Newer Unpinned", "2026-04-01 00:00:00")
+	olderUnpinned := create("Older Unpinned", "2026-02-01 00:00:00")
+	secondPinned := create("Second Pinned", "2026-03-01 00:00:00")
+
+	_, err := repo.UpdateManyPinned([]int{secondPinned, oldestPinned}, true)
+	testdb.NoErr(t, err)
+
+	openOnly := false
+	got, err := repo.All(&openOnly)
+	testdb.NoErr(t, err)
+
+	wantOrder := []int{secondPinned, oldestPinned, newerUnpinned, olderUnpinned}
+	if len(got) != len(wantOrder) {
+		t.Fatalf("len(All) = %d, want %d", len(got), len(wantOrder))
+	}
+	for i, wantID := range wantOrder {
+		if got[i].ID != wantID {
+			t.Fatalf("All[%d].ID = %d (%q), want %d", i, got[i].ID, got[i].Name, wantID)
+		}
+	}
+	if !got[0].Pinned || !got[1].Pinned || got[2].Pinned || got[3].Pinned {
+		t.Fatalf("unexpected Pinned flags: %v, %v, %v, %v", got[0].Pinned, got[1].Pinned, got[2].Pinned, got[3].Pinned)
+	}
+
+	// Reordering pinned projects must update their relative order in All too.
+	testdb.NoErr(t, repo.ReorderPinned([]int{oldestPinned, secondPinned}))
+	got, err = repo.All(nil)
+	testdb.NoErr(t, err)
+	wantAfterReorder := []int{oldestPinned, secondPinned, newerUnpinned, olderUnpinned}
+	for i, wantID := range wantAfterReorder {
+		if got[i].ID != wantID {
+			t.Fatalf("after reorder All[%d].ID = %d (%q), want %d", i, got[i].ID, got[i].Name, wantID)
+		}
+	}
+}

@@ -1,4 +1,4 @@
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { TransferDeleteDialog } from "@/components/transfer-delete-dialog";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
 import {

@@ -19,6 +19,36 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/auth/me", app.getAuthMe)
 	mux.HandleFunc("POST /api/auth/password", app.postAuthPassword)
 
+	// MCP Personal Access Tokens & OAuth 2.1 consent/grant management (cookie-authenticated).
+	mux.HandleFunc("GET /api/tokens", app.getTokens)
+	mux.HandleFunc("POST /api/tokens", app.postToken)
+	mux.HandleFunc("DELETE /api/tokens/{id}", app.deleteToken)
+	mux.HandleFunc("GET /api/oauth/authorize", app.getAPIOAuthAuthorize)
+	mux.HandleFunc("POST /api/oauth/authorize", app.postAPIOAuthAuthorize)
+	mux.HandleFunc("DELETE /api/oauth/grants/{clientId}", app.deleteOAuthClientGrant)
+
+	// OAuth 2.1 discovery, dynamic client registration, token exchange, and revocation.
+	noopOptions := withMCPCORS(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	mux.Handle("GET /.well-known/oauth-protected-resource", withMCPCORS(http.HandlerFunc(app.getProtectedResourceMetadata)))
+	mux.Handle("OPTIONS /.well-known/oauth-protected-resource", noopOptions)
+	mux.Handle("GET /.well-known/oauth-protected-resource/mcp", withMCPCORS(http.HandlerFunc(app.getProtectedResourceMetadata)))
+	mux.Handle("OPTIONS /.well-known/oauth-protected-resource/mcp", noopOptions)
+	mux.Handle("GET /.well-known/oauth-authorization-server", withMCPCORS(http.HandlerFunc(app.getAuthorizationServerMetadata)))
+	mux.Handle("OPTIONS /.well-known/oauth-authorization-server", noopOptions)
+	mux.Handle("POST /oauth/register", withMCPCORS(http.HandlerFunc(app.postOAuthRegister)))
+	mux.Handle("OPTIONS /oauth/register", noopOptions)
+	mux.Handle("POST /oauth/token", withMCPCORS(http.HandlerFunc(app.postOAuthToken)))
+	mux.Handle("OPTIONS /oauth/token", noopOptions)
+	mux.Handle("POST /oauth/revoke", withMCPCORS(http.HandlerFunc(app.postOAuthRevoke)))
+	mux.Handle("OPTIONS /oauth/revoke", noopOptions)
+
+	// Authenticated Streamable HTTP MCP server (accepts PATs and OAuth 2.1 tokens).
+	mcpHandler := app.mcpHTTPHandler()
+	mux.Handle("GET /mcp", mcpHandler)
+	mux.Handle("POST /mcp", mcpHandler)
+	mux.Handle("DELETE /mcp", mcpHandler)
+	mux.Handle("OPTIONS /mcp", mcpHandler)
+
 	mux.HandleFunc("GET /api/", app.getDashboard)
 
 	mux.HandleFunc("GET /api/project", app.getAllProjects)
@@ -108,5 +138,5 @@ func (app *app) routes() http.Handler {
 		mux.Handle("GET /", spa)
 	}
 
-	return withCommon(withCSRF(app.withAuth(mux)))
+	return app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux))))
 }

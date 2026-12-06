@@ -344,3 +344,64 @@ CREATE TABLE login_attempt (
 CREATE INDEX idx_login_attempt_ip_at ON login_attempt(ip, at);
 CREATE INDEX idx_login_attempt_account_at ON login_attempt(account, at);
 CREATE INDEX idx_login_attempt_at ON login_attempt(at);
+
+-- Added in migration 00013: MCP Personal Access Tokens & OAuth 2.1 authorization server.
+CREATE TABLE api_token (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+    name         TEXT    NOT NULL,
+    token_prefix TEXT    NOT NULL,
+    token_hash   TEXT    NOT NULL UNIQUE,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    expires_at   INTEGER
+);
+
+CREATE INDEX idx_api_token_user_id ON api_token(user_id);
+
+CREATE TABLE oauth_client (
+    client_id                  TEXT    PRIMARY KEY,
+    client_name                TEXT    NOT NULL,
+    redirect_uris              TEXT    NOT NULL,
+    token_endpoint_auth_method TEXT    NOT NULL DEFAULT 'none',
+    created_at                 INTEGER NOT NULL,
+    last_used_at               INTEGER
+);
+
+CREATE TABLE oauth_auth_code (
+    code_hash             TEXT    PRIMARY KEY,
+    family_id             TEXT    NOT NULL DEFAULT '',
+    client_id             TEXT    NOT NULL REFERENCES oauth_client(client_id) ON DELETE CASCADE,
+    user_id               INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+    redirect_uri          TEXT    NOT NULL,
+    code_challenge        TEXT    NOT NULL,
+    code_challenge_method TEXT    NOT NULL DEFAULT 'S256',
+    scope                 TEXT    NOT NULL DEFAULT '',
+    resource              TEXT    NOT NULL DEFAULT '',
+    created_at            INTEGER NOT NULL,
+    expires_at            INTEGER NOT NULL,
+    used_at               INTEGER
+);
+
+CREATE INDEX idx_oauth_auth_code_expires_at ON oauth_auth_code(expires_at);
+
+CREATE TABLE oauth_token (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    family_id          TEXT    NOT NULL,
+    client_id          TEXT    NOT NULL REFERENCES oauth_client(client_id) ON DELETE CASCADE,
+    user_id            INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+    access_token_hash  TEXT    NOT NULL UNIQUE,
+    refresh_token_hash TEXT    NOT NULL UNIQUE,
+    scope              TEXT    NOT NULL DEFAULT '',
+    resource           TEXT    NOT NULL DEFAULT '',
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER,
+    access_expires_at  INTEGER NOT NULL,
+    refresh_expires_at INTEGER NOT NULL,
+    rotated_at         INTEGER,
+    revoked_at         INTEGER
+);
+
+CREATE INDEX idx_oauth_token_user_id ON oauth_token(user_id);
+CREATE INDEX idx_oauth_token_client_id ON oauth_token(client_id);
+CREATE INDEX idx_oauth_token_family_id ON oauth_token(family_id);

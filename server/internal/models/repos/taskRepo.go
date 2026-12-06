@@ -31,7 +31,7 @@ type TaskFilters struct {
 const taskSelectBase = `
 	t.id, t.name, t.timeCreated, t.timeModified,
 	t.timePlannedStart, t.timePlannedEnd, t.hasTimePlannedStart, t.hasTimePlannedEnd,
-	t.timeCompleted, COALESCE(t.assignee, ''), t.priority, t.stage,
+	t.timeCompleted, COALESCE(t.assignee, ''), COALESCE(t.priority, ''), t.stage,
 	t.checklist, c.name,
 	tt.id, tt.name, COALESCE(tt.description, ''), tt.icon, tt.color, tt.isDefault`
 
@@ -89,25 +89,52 @@ func (repo *TaskRepo) CreateTask(newTask *models.ChecklistTask) (*models.Checkli
 	return repo.FindOne(id)
 }
 
-func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
-	// body is written only through UpdateTaskBody so property edits never clobber it.
+// execUpdateTask updates mutable task fields. body and timeCompleted are
+// deliberately excluded: body is owned by UpdateTaskBody / UpdateTaskWithBody
+// (preventing property edits from clobbering rich text), and timeCompleted is
+// managed by the stage-transition SQLite triggers.
+func execUpdateTask(e sqlExecer, task *models.ChecklistTask) (bool, error) {
 	return execModified(
-		repo.DB,
+		e,
 		`UPDATE task SET
 			name = ?, checklist = ?, timePlannedStart = ?, timePlannedEnd = ?,
-			hasTimePlannedStart = ?, hasTimePlannedEnd = ?, timeCompleted = ?,
+			hasTimePlannedStart = ?, hasTimePlannedEnd = ?,
 			assignee = ?, priority = ?, type = ?, stage = ?
 		 WHERE id = ?;`,
 		task.Name, task.Checklist,
 		timefmt.Format(task.TimePlannedStart), timefmt.Format(task.TimePlannedEnd),
 		task.HasTimePlannedStart, task.HasTimePlannedEnd,
-		timefmt.Format(task.TimeCompleted),
 		task.Assignee, task.Priority, task.Type.ID, task.Stage, task.ID,
 	)
 }
 
+func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
+	// body is written only through UpdateTaskBody so property edits never clobber it.
+	return execUpdateTask(repo.DB, task)
+}
+
 func (repo *TaskRepo) UpdateTaskBody(taskId int, body string) (bool, error) {
 	return execModified(repo.DB, "UPDATE task SET body = ? WHERE id = ?;", body, taskId)
+}
+
+// UpdateTaskWithBody updates a task's metadata and (when newBody != nil) its
+// body inside a single transaction so partial updates cannot occur.
+func (repo *TaskRepo) UpdateTaskWithBody(task *models.ChecklistTask, newBody *string) (bool, error) {
+	updated := false
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		ok, err := execUpdateTask(tx, task)
+		if err != nil || !ok {
+			return err
+		}
+		if newBody != nil {
+			if _, err := tx.Exec(`UPDATE task SET body = ? WHERE id = ?;`, *newBody, task.ID); err != nil {
+				return err
+			}
+		}
+		updated = true
+		return nil
+	})
+	return updated, err
 }
 
 func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
