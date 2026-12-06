@@ -86,6 +86,11 @@ export function TaskAssignee({
   // State (not a ref) so the effect below re-runs once the portalled list
   // actually mounts, which can be a commit after `open` flips.
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  // When the highlighted item unmounts (e.g. the custom "Use …" option after
+  // it is picked), cmdk moves its own selection to the first item and only
+  // re-reads a controlled `value` when that prop changes. Remounting Command
+  // restores our highlight so the list never shows an item Enter won't pick.
+  const [commandKey, setCommandKey] = useState(0);
 
   if (!isControlled && task.ID !== prevTaskId) {
     setPrevTaskId(task.ID);
@@ -510,9 +515,15 @@ export function TaskAssignee({
         }}
       >
         <Command
+          key={commandKey}
           shouldFilter={false}
           disablePointerSelection
           value={activeOptionKey || NO_SELECTION_KEY}
+          onValueChange={(next) => {
+            if (next !== (activeOptionKey || NO_SELECTION_KEY)) {
+              setCommandKey((k) => k + 1);
+            }
+          }}
         >
           <CommandList
             ref={setListEl}
