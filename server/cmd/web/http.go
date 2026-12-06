@@ -4,13 +4,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/waseem-polus/aycorn/server/internal/models/services"
 )
 
-// withCommon centralizes request logging around the whole mux in routes().
 func withCommon(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Println(r.Method, r.RequestURI)
@@ -18,9 +20,6 @@ func withCommon(next http.Handler) http.Handler {
 	})
 }
 
-// writeJSON marshals v and writes it with the given status. It is the single
-// place that owns the "marshal failed -> 500" tail that was duplicated in
-// every handler.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	res, err := json.Marshal(v)
 	if err != nil {
@@ -33,13 +32,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Write(res)
 }
 
-// httpStatusForError maps a known service/sentinel error to the correct HTTP
-// status. Anything unrecognized is a genuinely unexpected failure -> 500.
-// This is the single source of truth for error->status mapping, replacing the
-// per-handler errors.Is ladders.
 func httpStatusForError(err error) int {
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows),
+		errors.Is(err, services.ErrTypeNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, services.ErrInvalidStageType),
 		errors.Is(err, services.ErrInvalidStageColor),
@@ -51,7 +47,9 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrTransferTypeRequired),
 		errors.Is(err, services.ErrInvalidTransferType),
 		errors.Is(err, services.ErrDefaultProjectFolder),
+		errors.Is(err, services.ErrDefaultTaskTypeCategory),
 		errors.Is(err, services.ErrInvalidTransferFolder),
+		errors.Is(err, services.ErrInvalidTransferCategory),
 		errors.Is(err, services.ErrInvalidPinnedOrder),
 		errors.Is(err, services.ErrInvalidTimestamp),
 		errors.Is(err, services.ErrInvalidDestinationStage),
@@ -63,17 +61,99 @@ func httpStatusForError(err error) int {
 	case errors.Is(err, services.ErrWorkflowInUse),
 		errors.Is(err, services.ErrDuplicateRelationship):
 		return http.StatusConflict
-	case errors.Is(err, services.ErrDefaultTaskType):
+	case errors.Is(err, services.ErrDefaultTaskType),
+		errors.Is(err, services.ErrSystemType):
 		return http.StatusForbidden
 	default:
 		return http.StatusInternalServerError
 	}
 }
 
-// respondErr logs err and writes it with the status derived from
-// httpStatusForError. Use this for every service-call failure so status
-// mapping stays consistent and 500 is reserved for the unexpected.
 func respondErr(w http.ResponseWriter, err error) {
 	log.Println(err.Error())
 	http.Error(w, err.Error(), httpStatusForError(err))
+}
+
+func respondOK(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func respondStatus(w http.ResponseWriter, status int, err error) {
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	w.WriteHeader(status)
+}
+
+func pathInt(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
+	id, err := strconv.Atoi(r.PathValue(name))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return 0, false
+	}
+	return id, true
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func parseIntMap(w http.ResponseWriter, raw map[string]int, label string) (map[int]int, bool) {
+	out := make(map[int]int, len(raw))
+	for k, v := range raw {
+		id, err := strconv.Atoi(k)
+		if err != nil {
+			msg := err.Error()
+			if label != "" {
+				msg = "invalid " + label + " key: " + k
+			}
+			http.Error(w, msg, http.StatusBadRequest)
+			return nil, false
+		}
+		out[id] = v
+	}
+	return out, true
+}
+
+type bulkChangesBody struct {
+	IDs     []int          `json:"ids"`
+	Changes map[string]any `json:"changes"`
+}
+
+func getQuerySlice(q url.Values, key string) []string {
+	values, ok := q[key]
+	if !ok || len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return []string{}
+	}
+	return values
+}
+
+func getQuerySliceInt(q url.Values, key string) []int {
+	strs := getQuerySlice(q, key)
+	ints := make([]int, 0, len(strs))
+	for _, s := range strs {
+		if v, err := strconv.Atoi(s); err == nil {
+			ints = append(ints, v)
+		}
+	}
+	return ints
 }

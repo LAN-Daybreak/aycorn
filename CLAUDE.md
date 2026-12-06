@@ -60,7 +60,7 @@ Any API change lands in one pass across: Go route (`routes.go`) → request DTO/
 - **Edit in place** wherever data is visible (title → editable title, badge → dropdown). No generic edit modals.
 - **Auto-save, no Save button.** Persist on blur/change; rich-text bodies also save on an interval. Exception: forms that must verify a secret (change password).
 - **Create = empty entity.** Create a defaulted instance immediately and edit in place / navigate to it; no create dialogs.
-- **Destructive actions confirm first** via `AlertDialog` (see `BulkActionsToolbarBase`, `DeleteStagesDialog`).
+- **Destructive actions confirm first** via `AlertDialog` (`ConfirmDeleteDialog`, `TransferDeleteDialog`, `BulkActionsToolbarBase`; `BulkDeleteWithTransferDialog` when tasks must be remapped).
 - **No enterprise patterns.** Personal tool. Priorities: flexibility > readability > performance.
 
 ## Flag proactively

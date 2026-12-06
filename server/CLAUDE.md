@@ -12,42 +12,43 @@ Backend-only rules. Commands, cross-layer API/bulk contracts, and UX invariants 
 
 ## Layering
 
-`Handler → Service → Repository`, strictly.
+`Handler → Service → Repository`, strictly. `newApp(db)` (`cmd/web/main.go`) is the single wiring point for repos and services (reuse it in tests, e.g. `cmd/web/auth_test.go`).
 
 | Layer | Owns | Never |
 |---|---|---|
 | Handler (`cmd/web/`) | Parse path/query/body, call one service method, map errors, write JSON | SQL, business rules, calling repos directly |
 | Service (`internal/models/services/`) | Validation, business rules, orchestration, transaction boundaries | SQL strings, HTTP types |
-| Repo (`internal/models/repos/`) | SQL, scanning, column whitelists, `*sql.Tx` work | Business rules |
+| Repo (`internal/models/repos/`) | SQL, scanning, `*sql.Tx` work | Business rules |
 
+- Ordered, default-protected grouping tables (`project_folder`, `task_type_category`) share `models.OrderedGroup`, `repos.OrderedGroupRepo`, `services.OrderedGroupService`, and `registerOrderedGroupRoutes` (`cmd/web/orderedGroupHandler.go`).
 - Don't add pass-through service methods that only wrap and rename repo errors; return the repo error.
-- A multi-write operation that must be all-or-nothing runs in **one transaction inside one repo method** (references: `WorkflowRepo.CreateWithStages`, `ProjectFolderRepo.DeleteAndReassign`, `AuthRepo.ChangePasswordAndRotateSession`, which re-checks state inside the tx). Don't sequence separate repo calls from a service and hope.
-- Set-based SQL only: no per-row query loops for lists or bulk actions. Use `IN (...)` via `intIdPlaceholders` (`repos/projectRepo.go`) or a join.
+- A multi-write operation that must be all-or-nothing runs in **one transaction inside one repo method** via `withTx` (`repos/helpers.go`; run every query on `tx`, never `repo.DB`, or SQLite's single-connection pool deadlocks). References: `WorkflowRepo.CreateWithStages`, `OrderedGroupRepo.DeleteAndReassign`, `AuthRepo.ChangePasswordAndRotateSession` (which re-checks state inside the tx). Don't sequence separate repo calls from a service and hope.
+- Set-based SQL only: no per-row query loops for lists or bulk actions. Reuse `repos/helpers.go` (`queryRows`, `queryOne`, `queryScalars`, `execAffected`/`execModified`/`execMustAffect`/`execInsertID`, `intIdPlaceholders`, `appendInClause`, `updateManyFields`, `deleteManyByID`, `deleteManyWithTaskReassign`, `reorderSortOrder`).
 - Read-then-write is a race on shared rows: compute `MAX(sortOrder)+1` inside the `INSERT`, and `UPDATE` only the changed columns rather than rewriting the full row.
-- Dynamic `SET` clauses use a repo-owned column whitelist — never accept column names from callers.
+- Dynamic `SET` clauses filter through a whitelist map (`filterWhitelisted` in `services/util.go` + `updateManyFields` in `repos/helpers.go`, guarded by `mustIdent`) — never accept raw column names from callers.
 
 ## HTTP standards (new and edited handlers)
 
-- Use `writeJSON`, `respondErr`, and `httpStatusForError` (`cmd/web/http.go`). Add new sentinel errors to `httpStatusForError`; don't write per-handler `errors.Is` ladders. Reserve `500` for the unexpected.
-- Bad path/query/body → `400`. Query ints: `optionalIntParam` (strict, `cmd/web/taskHandler.go`) for single values; `getQuerySliceInt` (lenient, `cmd/web/utils.go`) for lists. Reuse `parseTaskFilters` for task filters.
+- Reuse `cmd/web/http.go`: `respondOK`, `respondStatus`, `writeJSON`, `respondErr`, `httpStatusForError`, `pathInt`, `decodeJSON`, `decodeOptionalJSON`, `parseIntMap`, `bulkChangesBody`. Add new sentinel errors to `httpStatusForError`; don't write per-handler `errors.Is` ladders. Reserve `500` for the unexpected.
+- Bad path/query/body → `400`. Query ints: `optionalIntParam` (strict, `cmd/web/taskHandler.go`) for single values; `getQuerySliceInt` (lenient, `cmd/web/http.go`) for lists. Reuse `parseTaskFilters` for task filters.
 - Decode into a request DTO with only the writable fields; take the entity ID from the path, never the body.
 - Validate enums (e.g. relationship direction) in the service, not only the handler.
 - Current user: `userFromContext` (`cmd/web/authMiddleware.go`).
-- Thin-handler template: the list handler in `cmd/web/projectFolderHandler.go`.
+- Thin-handler template: `cmd/web/orderedGroupHandler.go`.
 - **Preserve existing contracts on targeted edits.** Plain-text error bodies, bool success responses (`true`/`false` with `200`), the reorder endpoints' `true`, and the auth handlers' JSON errors are wire contracts the client relies on. Change them only deliberately in both layers.
 
 ## Data conventions
 
 - Timestamps: format/parse through `internal/timefmt` (`Format`, `Normalize`) — UTC RFC3339, second precision, so SQLite string comparison sorts chronologically. Auth columns are Unix milliseconds by design.
-- Initialize slice fields so empty collections encode as `[]`, not `null`.
-- Reuse `dedupeInts` (`services/util.go`), `models.IsValidStageColor` (`models/stagecolor.go`), and `models.BulkResult`.
+- Initialize slice fields so empty collections encode as `[]`, not `null` (`queryRows` in `repos/helpers.go` guarantees this for list queries).
+- Reuse `dedupeInts`, `runBulk`, `filterWhitelisted`, and `isPermutation` (`services/util.go`), `models.IsValidStageColor` (`internal/models/stagecolor.go`), and `models.BulkResult`.
 - Unique-conflict detection: use `ON CONFLICT` + rows affected or typed driver errors, not `strings.Contains(err.Error(), ...)`.
 
 ## SQLite gotchas
 
 - Driver is `modernc.org/sqlite` (pure Go, registered as `"sqlite"`). Pragmas use `?_pragma=foreign_keys(1)` syntax, not `mattn`'s `?_foreign_keys=on`.
-- The pool has **one connection** (`SetMaxOpenConns(1)`). `defer rows.Close()` immediately, check `rows.Err()`, and fully close a cursor before issuing another query — an open cursor blocks the next query forever.
-- `NULL` can't scan into `string`: wrap nullable text in `COALESCE(col, '')` in the repo's column list. Share one column list + scanner per entity (reference: `taskTypeColumns` / `scanTaskType` in `repos/taskTypeRepo.go`). Use `QueryRow` for single-row reads.
+- The pool has **one connection** (`SetMaxOpenConns(1)`). Prefer `queryRows`/`queryOne`/`queryScalars` (`repos/helpers.go`), which handle `defer rows.Close()` and `rows.Err()`; if querying directly, close a cursor before issuing another query — an open cursor blocks the next query forever.
+- `NULL` can't scan into `string`: wrap nullable text in `COALESCE(col, '')` in the repo's column list. Share one column list + scanner per entity (reference: `taskTypeColumns` / `scanTaskType` in `repos/taskTypeRepo.go`). Use `queryOne` / `QueryRow` for single-row reads.
 
 ## Schema invariants
 
@@ -84,9 +85,6 @@ Middleware chain: `withCommon(withCSRF(app.withAuth(mux)))` in `cmd/web/routes.g
 ## Do not copy
 
 - Per-row fan-out in `services/workflowService.go` (list, bulk delete).
-- Handler → repo bypass in `cmd/web/dashboardHandler.go`; pass-through ceremony in `services/checklistService.go`.
 - Error-string matching in `services/authService.go` / `services/taskRelationshipService.go`.
-- Late cursor close in `ChecklistRepo.InProject`.
-- Full-model decoding / body-ID trust in `projectHandler.go`, `taskHandler.go`, `checklistHandler.go`; local status mapping in `projectFolderHandler.go`.
-- Non-transactional multi-writes in `projectService.go`, `workflowService.go`, `taskTypeCategoryService.go`; read-then-write sort order in `projectFolderService.go` / `taskTypeCategoryService.go`.
-- Hand-rolled `map[string]int` → `map[int]int` conversion and placeholder builders repeated across handlers/repos — extract or reuse instead of adding another copy.
+- Full-model decoding / body-ID trust in `cmd/web/projectHandler.go`, `cmd/web/taskHandler.go`, `cmd/web/checklistHandler.go`.
+- Non-transactional multi-writes in `services/projectService.go` (`CreateProject`, `DuplicateProjectConfig`); read-then-write sort order in `services/orderedGroupService.go` (`Create`).

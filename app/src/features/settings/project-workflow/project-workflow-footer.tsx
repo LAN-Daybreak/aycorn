@@ -2,8 +2,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Info } from "lucide-react";
 import { toast } from "sonner";
 import type { Project } from "@/types/types";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
-import { useProjectWorkflowMutation } from "@/features/settings/project-workflow/queries/useProjectWorkflowMutation";
+import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflows";
+import { useProjectWorkflowMutation } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 import { Alert } from "@/components/ui/alert";
 
 export function ProjectWorkflowFooter({ project }: { project: Project }) {

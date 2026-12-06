@@ -1,16 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Trash2, X } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -72,22 +63,14 @@ export function BulkActionsToolbarBase({
 
             {children && (
               <>
-                <Separator
-                  orientation="vertical"
-                  className="!h-auto shrink-0"
-                />
-                <div className="flex items-center gap-1 shrink-0">
-                  {children}
-                </div>
+                <Separator orientation="vertical" className="!h-auto shrink-0" />
+                <div className="flex items-center gap-1 shrink-0">{children}</div>
               </>
             )}
 
             {deleteConfig && (
               <>
-                <Separator
-                  orientation="vertical"
-                  className="!h-auto shrink-0"
-                />
+                <Separator orientation="vertical" className="!h-auto shrink-0" />
                 <div className="flex items-center shrink-0">
                   <Button
                     variant="ghost"
@@ -107,31 +90,18 @@ export function BulkActionsToolbarBase({
       </AnimatePresence>
 
       {deleteConfig && (
-        <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{deleteConfig.title}</AlertDialogTitle>
-              {deleteConfig.description && (
-                <AlertDialogDescription>
-                  {deleteConfig.description}
-                </AlertDialogDescription>
-              )}
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                onClick={() => {
-                  deleteConfig.onConfirm();
-                  setDeleteOpen(false);
-                }}
-                disabled={deleteConfig.busy}
-              >
-                {deleteConfig.confirmLabel ?? "Delete"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDeleteDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          title={deleteConfig.title}
+          description={deleteConfig.description}
+          confirmLabel={deleteConfig.confirmLabel}
+          busy={deleteConfig.busy}
+          onConfirm={() => {
+            deleteConfig.onConfirm();
+            setDeleteOpen(false);
+          }}
+        />
       )}
     </>
   );

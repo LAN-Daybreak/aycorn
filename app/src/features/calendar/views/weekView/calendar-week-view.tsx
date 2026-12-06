@@ -17,8 +17,9 @@ import type { ChecklistTask } from "@/types/types";
 import { CalendarTimeline } from "@/features/calendar/views/weekView/calendar-time-line";
 import { RenderGroupedEvents } from "@/features/calendar/views/weekView/render-grouped-events";
 import { WeekViewMultiDayEventsRow } from "@/features/calendar/views/weekView/week-view-multi-day-events-row";
-import { NewTaskEditorDrawer } from "./new-task-editor-drawer";
-import { TaskProvider } from "@/contexts/task/TaskProvider";
+import { NewTaskEditorDrawer } from "@/features/task/new-task-editor-drawer";
+import { useCalendarHost } from "@/features/calendar/contexts/calendar-host-context";
+import { TaskProvider } from "@/contexts/task-context";
 
 interface IProps {
   singleDayEvents: ChecklistTask[];
@@ -27,6 +28,7 @@ interface IProps {
 
 export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
   const { selectedDate, use24HourFormat } = useCalendar();
+  const { onCreateDrawerOpenChange } = useCalendarHost();
 
   const weekStart = startOfWeek(selectedDate);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
@@ -162,7 +164,10 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
                               <NewTaskEditorDrawer
                                 date={day}
                                 startTime={{ hour, minute: 0 }}
-                              />
+                                setTaskDrawerOpen={onCreateDrawerOpenChange}
+                              >
+                                <div className="absolute inset-0 cursor-pointer transition-colors hover:bg-secondary" />
+                              </NewTaskEditorDrawer>
                             </TaskProvider>
                           </DroppableArea>
 
@@ -178,7 +183,10 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
                               <NewTaskEditorDrawer
                                 date={day}
                                 startTime={{ hour, minute: 30 }}
-                              />
+                                setTaskDrawerOpen={onCreateDrawerOpenChange}
+                              >
+                                <div className="absolute inset-0 cursor-pointer transition-colors hover:bg-secondary" />
+                              </NewTaskEditorDrawer>
                             </TaskProvider>
                           </DroppableArea>
                         </motion.div>

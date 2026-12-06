@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StageRow } from "@/features/workflows/details/stage-row";
 import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
-import { useStageMutation } from "@/features/workflows/shared/queries/useStageMutation";
+import { useStageMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { useSharedSelection } from "@/hooks/useSelection";
 
 const ADDABLE_STAGE_TYPES: Exclude<StageType, "open">[] = ["todo", "doing", "done"];

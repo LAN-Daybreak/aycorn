@@ -15,7 +15,7 @@ import { CopyCheckIcon, FoldersIcon } from "lucide-react";
 import { pluralize } from "@/utils/pluralize";
 import { IconColorPicker } from "@/features/icon-picker/icon-color-picker";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
-import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypeMutation";
+import { useTaskTypeMutation } from "@/features/task-types/queries/useTaskTypes";
 import { TaskTypeCardMenu } from "@/features/task-types/task-type-card-menu";
 import { DeleteTaskTypeDialog } from "@/features/task-types/delete-task-type-dialog";
 import { toast } from "sonner";

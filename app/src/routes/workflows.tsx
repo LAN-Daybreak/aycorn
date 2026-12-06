@@ -5,7 +5,7 @@ import {
   PageTitle,
 } from "@/components/page/Page";
 import { createFileRoute } from "@tanstack/react-router";
-import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useAllWorkflowsQuery";
+import { useAllWorkflowsQuery } from "@/features/workflows/shared/queries/useWorkflows";
 import { WorkflowsGrid } from "@/features/workflows/list/workflows-grid";
 import { WorkflowsBulkActionsToolbar } from "@/features/workflows/list/workflows-bulk-actions-toolbar";
 
