@@ -60,7 +60,8 @@ export const clearAuthSession = (queryClient: QueryClient): void => {
 //   1. an epoch, bumped whenever a new session is established, so a 401 for a
 //      request that started under an older epoch is ignored outright; and
 //   2. a single deduped `GET /api/auth/me` that confirms the session is gone
-//      (and the epoch still unchanged) before anything is cleared.
+//      (and, once any tracked login / password change has settled, the epoch
+//      is still unchanged) before anything is cleared.
 // /me is exempt from the fetch interceptor, so the confirmation can't recurse.
 let authEpoch = 0;
 
@@ -70,16 +71,43 @@ export const markNewAuthSession = (): void => {
   authEpoch += 1;
 };
 
+// Login / password-change requests still in flight. The server can revoke the
+// old session (making the confirming /me 401) before the browser has resolved
+// the response that carries the new cookie and bumps the epoch, so a "gone"
+// verdict waits for these to settle before acting on it.
+const pendingSessionChanges = new Set<Promise<unknown>>();
+
+export const trackSessionChange = <T>(promise: Promise<T>): Promise<T> => {
+  pendingSessionChanges.add(promise);
+  const untrack = () => {
+    pendingSessionChanges.delete(promise);
+  };
+  promise.then(untrack, untrack);
+  return promise;
+};
+
+const waitForPendingSessionChanges = async (): Promise<void> => {
+  if (pendingSessionChanges.size === 0) {
+    return;
+  }
+  // allSettled: a failed login / password change just means no new session.
+  await Promise.allSettled([...pendingSessionChanges]);
+};
+
+const SESSION_CHECK_TIMEOUT_MS = 10_000;
+
 let pendingConfirmation: { epoch: number } | null = null;
 
 const isSessionGone = async (): Promise<boolean> => {
   try {
     const res = await window.fetch("/api/auth/me", {
       credentials: "same-origin",
+      signal: AbortSignal.timeout(SESSION_CHECK_TIMEOUT_MS),
     });
     return res.status === 401;
   } catch {
-    // Network trouble says nothing about the session; keep the user signed in.
+    // Network trouble or a timeout says nothing about the session; keep the
+    // user signed in. The dedupe state is reset below so later 401s re-check.
     return false;
   }
 };
@@ -96,14 +124,18 @@ export const handleUnauthorized = (
   }
   const confirmation = { epoch: requestEpoch };
   pendingConfirmation = confirmation;
-  void isSessionGone().then((gone) => {
+  void (async () => {
+    const gone = await isSessionGone();
+    if (gone) {
+      await waitForPendingSessionChanges();
+    }
     if (pendingConfirmation === confirmation) {
       pendingConfirmation = null;
     }
     if (gone && requestEpoch === authEpoch) {
       clearAuthSession(queryClient);
     }
-  });
+  })();
 };
 
 let fetchInterceptorInstalled = false;

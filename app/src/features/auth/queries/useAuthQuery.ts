@@ -6,6 +6,7 @@ import {
   clearAuthSession,
   isUnauthorizedError,
   markNewAuthSession,
+  trackSessionChange,
 } from "@/features/auth/auth-session";
 import type { AuthUser } from "@/features/auth/types";
 
@@ -31,6 +32,38 @@ const readErrorMessage = async (res: Response, fallback: string): Promise<string
     // Plain text error body.
   }
   return text;
+};
+
+const requestLogin = async (email: string, password: string): Promise<AuthUser> => {
+  const res = await fetch("/api/auth/login", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) {
+    const message = await readErrorMessage(res, "Sign-in failed.");
+    throw new HttpError(message, res.status);
+  }
+  markNewAuthSession();
+  const data = (await res.json()) as AuthResponse;
+  return data.user;
+};
+
+const requestPasswordChange = async (current: string, next: string): Promise<void> => {
+  const res = await fetch("/api/auth/password", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current, next }),
+  });
+  if (!res.ok) {
+    const message = await readErrorMessage(res, "Failed to change password.");
+    throw new HttpError(message, res.status);
+  }
+  // The server revoked every old session and issued a new cookie; any
+  // request still in flight under the old one will 401 and must be ignored.
+  markNewAuthSession();
 };
 
 export function useAuthMeQuery() {
@@ -73,21 +106,9 @@ export function useAuthMutations() {
   const queryClient = useQueryClient();
 
   const login = useMutation<AuthUser, HttpError, { email: string; password: string }>({
-    mutationFn: async ({ email, password }) => {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!res.ok) {
-        const message = await readErrorMessage(res, "Sign-in failed.");
-        throw new HttpError(message, res.status);
-      }
-      markNewAuthSession();
-      const data = (await res.json()) as AuthResponse;
-      return data.user;
-    },
+    // Tracked so a stale-401 check waits for the new cookie before signing out.
+    mutationFn: ({ email, password }) =>
+      trackSessionChange(requestLogin(email, password)),
     onSuccess: (user) => {
       queryClient.setQueryData(AUTH_ME_QUERY_KEY, user);
       void queryClient.invalidateQueries({
@@ -126,24 +147,9 @@ export function useChangePasswordMutation() {
   const queryClient = useQueryClient();
 
   return useMutation<void, HttpError, { current: string; next: string }>({
-    mutationFn: async ({ current, next }) => {
-      const res = await fetch("/api/auth/password", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ current, next }),
-      });
-      if (!res.ok) {
-        const message = await readErrorMessage(
-          res,
-          "Failed to change password.",
-        );
-        throw new HttpError(message, res.status);
-      }
-      // The server revoked every old session and issued a new cookie; any
-      // request still in flight under the old one will 401 and must be ignored.
-      markNewAuthSession();
-    },
+    // Tracked so a stale-401 check waits for the new cookie before signing out.
+    mutationFn: ({ current, next }) =>
+      trackSessionChange(requestPasswordChange(current, next)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: AUTH_ME_QUERY_KEY });
     },
