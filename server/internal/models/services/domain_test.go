@@ -1,7 +1,8 @@
 package services
 
 import (
-	"reflect"
+	"database/sql"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,237 +11,219 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/testdb"
 )
 
-func TestDomainInvariants(t *testing.T) {
+func TestServices(t *testing.T) {
 	db := testdb.Open(t, 0)
+	// Run domain first so ListAssignees starts against an empty user table.
+	t.Run("domain", func(t *testing.T) { testDomain(t, db) })
+	t.Run("auth", func(t *testing.T) { testAuthService(t, db) })
+}
+
+func testDomain(t *testing.T, db *sql.DB) {
 	wfRepo := &repos.WorkflowRepo{DB: db}
 	stageRepo := &repos.StageRepo{DB: db}
 	projRepo := &repos.ProjectRepo{DB: db}
 	clRepo := &repos.ChecklistRepo{DB: db}
 	taskRepo := &repos.TaskRepo{DB: db}
-	typeRepo := &repos.TaskTypeRepo{DB: db}
-	folderRepo := &repos.ProjectFolderRepo{DB: db}
-	authRepo := &repos.AuthRepo{DB: db}
 
 	wfSvc := &WorkflowService{WorkflowRepo: wfRepo, ProjectRepo: projRepo, StageRepo: stageRepo}
 	stageSvc := &StageService{StageRepo: stageRepo}
-	projSvc := &ProjectService{ProjectRepo: projRepo, TaskRepo: taskRepo, ChecklistRepo: clRepo, WorkflowRepo: wfRepo, StageRepo: stageRepo, FolderRepo: folderRepo}
-	taskSvc := &TaskService{TaskRepo: taskRepo, TaskTypeRepo: typeRepo, StageRepo: stageRepo, AuthRepo: authRepo}
+	projSvc := &ProjectService{ProjectRepo: projRepo, TaskRepo: taskRepo, ChecklistRepo: clRepo, WorkflowRepo: wfRepo, StageRepo: stageRepo, FolderRepo: &repos.ProjectFolderRepo{DB: db}}
+	taskSvc := &TaskService{TaskRepo: taskRepo, TaskTypeRepo: &repos.TaskTypeRepo{DB: db}, StageRepo: stageRepo, AuthRepo: &repos.AuthRepo{DB: db}}
 
-	newWorkflow := func() (int, []models.Stage) {
+	wantBulk := func(t *testing.T, ok, skip int) func(models.BulkResult, error) {
+		t.Helper()
+		return func(res models.BulkResult, err error) {
+			t.Helper()
+			if err != nil || res.Success != ok || res.Skipped != skip {
+				t.Fatalf("bulk = (%+v, %v), want ok=%d skip=%d", res, err, ok, skip)
+			}
+		}
+	}
+	newWorkflow := func(t *testing.T) (int, []models.Stage) {
 		t.Helper()
 		id, err := wfSvc.CreateWorkflow()
-		noErr(t, err)
+		testdb.NoErr(t, err)
 		stages, err := stageRepo.ByWorkflow(int(id), 0)
-		noErr(t, err)
+		testdb.NoErr(t, err)
+		if len(stages) != 3 {
+			t.Fatalf("default workflow stages = %d, want 3", len(stages))
+		}
 		return int(id), stages
 	}
-	newProject := func(wfID int) (int, int) {
+	newProject := func(t *testing.T, wfID int) (int, int) {
 		t.Helper()
 		pid, err := projSvc.CreateProject(wfID, 0)
-		noErr(t, err)
+		testdb.NoErr(t, err)
 		cls, err := clRepo.InProject(int(pid))
-		noErr(t, err)
+		testdb.NoErr(t, err)
+		if len(cls) == 0 {
+			t.Fatal("project missing default checklist")
+		}
 		return int(pid), cls[0].ID
 	}
-	newTask := func(clID, stageID int, name, assignee string) *models.ChecklistTask {
+	newTask := func(t *testing.T, clID, stageID int, name, assignee string) *models.ChecklistTask {
 		t.Helper()
 		tk, err := taskSvc.CreateChecklistTask(&models.ChecklistTask{
 			Task: models.Task{Name: name, Body: "[]", Checklist: clID, Stage: stageID, Priority: "Medium", Assignee: assignee},
 		})
-		noErr(t, err)
+		testdb.NoErr(t, err)
+		return tk
+	}
+	getTask := func(t *testing.T, id int) *models.TaskWithProject {
+		t.Helper()
+		tk, err := taskSvc.GetTask(id)
+		testdb.NoErr(t, err)
 		return tk
 	}
 
 	t.Run("workflows and stages", func(t *testing.T) {
-		wf1ID, stages := newWorkflow()
+		wf1ID, stages := newWorkflow(t)
 		openSt, doingSt, doneSt := stages[0], stages[1], stages[2]
 
-		// BulkDuplicateWorkflows clones stages with matching types/order.
 		dupRes, err := wfSvc.BulkDuplicateWorkflows([]int{wf1ID, 9999})
-		noErr(t, err)
-		if dupRes.Success != 1 || dupRes.Skipped != 1 || len(dupRes.NewIDs) != 1 {
-			t.Fatalf("BulkDuplicateWorkflows = %+v", dupRes)
+		wantBulk(t, 1, 1)(dupRes.BulkResult, err)
+		if len(dupRes.NewIDs) != 1 {
+			t.Fatalf("dup NewIDs = %v", dupRes.NewIDs)
 		}
 		wf2ID := dupRes.NewIDs[0]
-		clonedStages, err := stageRepo.ByWorkflow(wf2ID, 0)
-		noErr(t, err)
-		if len(clonedStages) != 3 || clonedStages[0].Type != "open" || clonedStages[1].Type != "doing" || clonedStages[2].Type != "done" {
-			t.Fatalf("cloned stages = %+v", clonedStages)
+		if cloned, err := stageRepo.ByWorkflow(wf2ID, 0); err != nil || len(cloned) != 3 || cloned[0].Type != "open" || cloned[1].Type != "doing" || cloned[2].Type != "done" {
+			t.Fatalf("cloned stages = %+v err=%v", cloned, err)
 		}
 
-		// In-use workflow cannot be deleted; BulkDeleteWorkflows skips it + nonexistent and deletes unused.
-		_, clID := newProject(wf1ID)
-		_, err = wfSvc.DeleteWorkflow(wf1ID)
-		wantErr(t, err, ErrWorkflowInUse)
-		delRes, err := wfSvc.BulkDeleteWorkflows([]int{wf1ID, wf2ID, wf2ID, 9999})
-		noErr(t, err)
-		if delRes.Success != 1 || delRes.Skipped != 2 {
-			t.Fatalf("BulkDeleteWorkflows = %+v, want success=1 skipped=2", delRes)
-		}
+		// In-use workflow cannot be deleted; BulkDeleteWorkflows skips it + missing.
+		_, clID := newProject(t, wf1ID)
+		wantErr(t, errOf(wfSvc.DeleteWorkflow(wf1ID)), ErrWorkflowInUse)
+		wantBulk(t, 1, 2)(wfSvc.BulkDeleteWorkflows([]int{wf1ID, wf2ID, wf2ID, 9999}))
 
-		// Stage creation, color guard, type pinning on UpdateStage, and BulkSetType open-skip.
-		_, err = stageSvc.CreateStage(wf1ID, "open")
-		wantErr(t, err, ErrInvalidStageType)
+		// Stage creation, color guard, UpdateStage type pinning, and BulkSetType open-skip.
+		wantErr(t, errOf(stageSvc.CreateStage(wf1ID, "open")), ErrInvalidStageType)
 		extraSt, err := stageSvc.CreateStage(wf1ID, "")
-		noErr(t, err)
+		testdb.NoErr(t, err)
 		if extraSt.Type != "doing" {
 			t.Fatalf("default stage type = %q, want doing", extraSt.Type)
 		}
-
-		bad := openSt
-		bad.Color = "neon-invalid"
-		_, err = stageSvc.UpdateStage(&bad)
-		wantErr(t, err, ErrInvalidStageColor)
-		pinCheck := openSt
-		pinCheck.Name, pinCheck.Type = "Renamed Open", "done"
-		_, err = stageSvc.UpdateStage(&pinCheck)
-		noErr(t, err)
+		st := openSt
+		st.Color = "neon-invalid"
+		wantErr(t, errOf(stageSvc.UpdateStage(&st)), ErrInvalidStageColor)
+		st = openSt
+		st.Name, st.Type = "Renamed Open", "done"
+		testdb.NoErr(t, errOf(stageSvc.UpdateStage(&st)))
 		if got, err := stageRepo.FindOne(openSt.ID); err != nil || got.Type != "open" || got.Name != "Renamed Open" {
-			t.Fatalf("UpdateStage: stage=%+v err=%v", got, err)
+			t.Fatalf("UpdateStage: %+v err=%v", got, err)
 		}
-
-		setRes, err := stageSvc.BulkSetType([]int{openSt.ID, extraSt.ID, 9999}, "todo")
-		noErr(t, err)
-		if setRes.Success != 1 || setRes.Skipped != 2 {
-			t.Fatalf("BulkSetType = %+v", setRes)
-		}
+		wantBulk(t, 1, 2)(stageSvc.BulkSetType([]int{openSt.ID, extraSt.ID, 9999}, "todo"))
 		if got, err := stageRepo.FindOne(extraSt.ID); err != nil || got.Type != "todo" {
 			t.Fatalf("extraSt after BulkSetType: %+v err=%v", got, err)
 		}
 
-		// DeleteStage / BulkDelete: protect open, require valid destination for tasks, relocate tasks.
-		tk := newTask(clID, doingSt.ID, "t1", "")
-		_, err = stageSvc.DeleteStage(openSt.ID, nil)
-		wantErr(t, err, ErrCannotDeleteOpenStage)
-		_, err = stageSvc.DeleteStage(doingSt.ID, nil)
-		wantErr(t, err, ErrStageHasTasks)
-		_, err = stageSvc.BulkDelete([]int{doingSt.ID, extraSt.ID}, map[int]int{doingSt.ID: extraSt.ID})
-		wantErr(t, err, ErrInvalidMoveDestination)
-		_, err = stageSvc.BulkDelete([]int{doingSt.ID}, map[int]int{doingSt.ID: 9999})
-		wantErr(t, err, ErrInvalidMoveDestination)
-
-		bdRes, err := stageSvc.BulkDelete([]int{openSt.ID, doingSt.ID, extraSt.ID, 9999}, map[int]int{doingSt.ID: doneSt.ID})
-		noErr(t, err)
-		if bdRes.Success != 2 || bdRes.Skipped != 2 {
-			t.Fatalf("BulkDelete = %+v", bdRes)
-		}
-		if got, err := taskSvc.GetTask(tk.ID); err != nil || got.Stage != doneSt.ID {
-			t.Fatalf("task after stage delete: %+v err=%v", got, err)
+		// DeleteStage / BulkDelete protect open, validate destinations, and relocate tasks.
+		tk := newTask(t, clID, doingSt.ID, "t1", "")
+		wantErr(t, errOf(stageSvc.DeleteStage(openSt.ID, nil)), ErrCannotDeleteOpenStage)
+		wantErr(t, errOf(stageSvc.DeleteStage(doingSt.ID, nil)), ErrStageHasTasks)
+		wantErr(t, errOf(stageSvc.BulkDelete([]int{doingSt.ID, extraSt.ID}, map[int]int{doingSt.ID: extraSt.ID})), ErrInvalidMoveDestination)
+		wantErr(t, errOf(stageSvc.BulkDelete([]int{doingSt.ID}, map[int]int{doingSt.ID: 9999})), ErrInvalidMoveDestination)
+		wantBulk(t, 2, 2)(stageSvc.BulkDelete([]int{openSt.ID, doingSt.ID, extraSt.ID, 9999}, map[int]int{doingSt.ID: doneSt.ID}))
+		if got := getTask(t, tk.ID); got.Stage != doneSt.ID {
+			t.Fatalf("task stage after delete = %d, want %d", got.Stage, doneSt.ID)
 		}
 
-		// ReorderStages requires an exact permutation and persists order.
+		// ReorderStages enforces exact permutation and persists order.
 		wantErr(t, stageSvc.ReorderStages(wf1ID, []int{openSt.ID}), ErrInvalidStageOrder)
 		wantErr(t, stageSvc.ReorderStages(wf1ID, []int{openSt.ID, 9999}), ErrInvalidStageOrder)
-		noErr(t, stageSvc.ReorderStages(wf1ID, []int{doneSt.ID, openSt.ID}))
-		reordered, err := stageRepo.ByWorkflow(wf1ID, 0)
-		noErr(t, err)
-		if len(reordered) != 2 || reordered[0].ID != doneSt.ID || reordered[1].ID != openSt.ID {
-			t.Fatalf("reordered stages = %+v", reordered)
+		testdb.NoErr(t, stageSvc.ReorderStages(wf1ID, []int{doneSt.ID, openSt.ID}))
+		if reordered, err := stageRepo.ByWorkflow(wf1ID, 0); err != nil || len(reordered) != 2 || reordered[0].ID != doneSt.ID || reordered[1].ID != openSt.ID {
+			t.Fatalf("reordered stages = %+v err=%v", reordered, err)
 		}
 	})
 
 	t.Run("task bulk transfer, workflow switch, and assignees", func(t *testing.T) {
-		// Empty assignees before seeding users or task assignees.
 		if got, err := taskSvc.ListAssignees(); err != nil || got == nil || len(got) != 0 {
 			t.Fatalf("empty ListAssignees = %v (err=%v)", got, err)
 		}
 
-		wf1ID, wf1Stages := newWorkflow()
-		wf2ID, wf2Stages := newWorkflow()
+		wf1ID, wf1Stages := newWorkflow(t)
+		wf2ID, wf2Stages := newWorkflow(t)
 		wf1Open, wf1Doing, wf1Done := wf1Stages[0].ID, wf1Stages[1].ID, wf1Stages[2].ID
 		wf2Open, wf2Doing := wf2Stages[0].ID, wf2Stages[1].ID
+		proj1ID, cl1 := newProject(t, wf1ID)
+		_, cl2 := newProject(t, wf2ID)
 
-		proj1ID, cl1 := newProject(wf1ID)
-		_, cl2 := newProject(wf2ID)
-
-		t1 := newTask(cl1, wf1Doing, "Task A", "alice smith")
-		t2 := newTask(cl1, wf1Done, "Task B", "  contractor bob  ")
+		t1 := newTask(t, cl1, wf1Doing, "Task A", "alice smith")
+		t2 := newTask(t, cl1, wf1Done, "Task B", "  contractor bob  ")
 		doneAt := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
-		mustExec(t, db, "UPDATE task SET timeCompleted = ? WHERE id = ?", "2026-03-01T10:00:00Z", t2.ID)
+		testdb.MustExec(t, db, "UPDATE task SET timeCompleted = ? WHERE id = ?", "2026-03-01T10:00:00Z", t2.ID)
 
-		// BulkUpdate: rejects bad timestamp, skips unknown keys, normalizes valid RFC3339 to UTC.
-		_, err := taskSvc.BulkUpdate([]int{t1.ID}, map[string]any{"TimePlannedStart": "bad-date"})
-		wantErr(t, err, ErrInvalidTimestamp)
-		if res, err := taskSvc.BulkUpdate([]int{t1.ID, t1.ID}, map[string]any{"IgnoredKey": "x"}); err != nil || res.Skipped != 1 || res.Success != 0 {
-			t.Fatalf("BulkUpdate unknown keys = %+v err=%v", res, err)
-		}
-		updRes, err := taskSvc.BulkUpdate([]int{t1.ID, t1.ID, 9999}, map[string]any{
+		// BulkUpdate: bad timestamp errors, unknown keys skip, valid RFC3339 normalizes to UTC.
+		wantErr(t, errOf(taskSvc.BulkUpdate([]int{t1.ID}, map[string]any{"TimePlannedStart": "bad-date"})), ErrInvalidTimestamp)
+		wantBulk(t, 0, 1)(taskSvc.BulkUpdate([]int{t1.ID, t1.ID}, map[string]any{"IgnoredKey": "x"}))
+		wantBulk(t, 1, 1)(taskSvc.BulkUpdate([]int{t1.ID, t1.ID, 9999}, map[string]any{
 			"Priority":         "High",
 			"TimePlannedStart": "2026-08-22T23:59:59.999+02:00",
-		})
-		noErr(t, err)
-		if updRes.Success != 1 || updRes.Skipped != 1 {
-			t.Fatalf("BulkUpdate = %+v", updRes)
-		}
+		}))
 		var storedStart string
-		noErr(t, db.QueryRow("SELECT timePlannedStart FROM task WHERE id = ?", t1.ID).Scan(&storedStart))
+		testdb.NoErr(t, db.QueryRow("SELECT timePlannedStart FROM task WHERE id = ?", t1.ID).Scan(&storedStart))
 		if storedStart != "2026-08-22T21:59:59Z" {
 			t.Fatalf("storedStart = %q", storedStart)
 		}
 
-		// BulkCopy: duplicate appends " (copy)" & preserves historical doneAt; cross-workflow to non-done clears it.
+		// BulkCopy: duplicate appends " (copy)" & keeps historical doneAt; cross-workflow non-done clears it.
 		sameCopy, err := taskSvc.BulkCopy([]int{t2.ID, 9999}, nil, nil, false)
-		noErr(t, err)
-		if sameCopy.Success != 1 || sameCopy.Skipped != 1 || len(sameCopy.NewIDs) != 1 {
-			t.Fatalf("BulkCopy duplicate = %+v", sameCopy)
+		wantBulk(t, 1, 1)(sameCopy.BulkResult, err)
+		if len(sameCopy.NewIDs) != 1 {
+			t.Fatalf("sameCopy NewIDs = %v", sameCopy.NewIDs)
 		}
-		if dup, err := taskSvc.GetTask(sameCopy.NewIDs[0]); err != nil || dup.Name != "Task B (copy)" || dup.TimeCompleted == nil || !dup.TimeCompleted.Equal(doneAt) {
-			t.Fatalf("duplicate task = %+v err=%v", dup, err)
+		if dup := getTask(t, sameCopy.NewIDs[0]); dup.Name != "Task B (copy)" || dup.TimeCompleted == nil || !dup.TimeCompleted.Equal(doneAt) {
+			t.Fatalf("duplicate = %+v", dup)
 		}
 		crossCopy, err := taskSvc.BulkCopy([]int{t2.ID}, &cl2, &wf2Doing, false)
-		noErr(t, err)
-		if cross, err := taskSvc.GetTask(crossCopy.NewIDs[0]); err != nil || cross.Name != "Task B" || cross.Checklist != cl2 || cross.Stage != wf2Doing || cross.TimeCompleted != nil {
-			t.Fatalf("cross copy = %+v err=%v", cross, err)
+		wantBulk(t, 1, 0)(crossCopy.BulkResult, err)
+		if len(crossCopy.NewIDs) != 1 {
+			t.Fatalf("crossCopy NewIDs = %v", crossCopy.NewIDs)
+		}
+		if cross := getTask(t, crossCopy.NewIDs[0]); cross.Name != "Task B" || cross.Checklist != cl2 || cross.Stage != wf2Doing || cross.TimeCompleted != nil {
+			t.Fatalf("cross copy = %+v", cross)
 		}
 
-		// BulkMove: guards checklist/stage across workflows and persists destination.
-		_, err = taskSvc.BulkMove([]int{t1.ID}, 0, nil)
-		wantErr(t, err, ErrDestinationChecklistRequired)
-		_, err = taskSvc.BulkMove([]int{t1.ID}, cl2, nil)
-		wantErr(t, err, ErrDestinationStageRequired)
-		_, err = taskSvc.BulkMove([]int{t1.ID}, cl2, &wf1Open)
-		wantErr(t, err, ErrInvalidDestinationStage)
-		mvRes, err := taskSvc.BulkMove([]int{t1.ID, 9999}, cl2, &wf2Doing)
-		noErr(t, err)
-		if mvRes.Success != 1 || mvRes.Skipped != 1 {
-			t.Fatalf("BulkMove = %+v", mvRes)
+		// BulkMove guards + relocation, and BulkDelete dedupe/missing counts.
+		for _, tc := range []struct {
+			cl    int
+			stage *int
+			want  error
+		}{
+			{0, nil, ErrDestinationChecklistRequired},
+			{cl2, nil, ErrDestinationStageRequired},
+			{cl2, &wf1Open, ErrInvalidDestinationStage},
+		} {
+			wantErr(t, errOf(taskSvc.BulkMove([]int{t1.ID}, tc.cl, tc.stage)), tc.want)
 		}
-		if moved, err := taskSvc.GetTask(t1.ID); err != nil || moved.Checklist != cl2 || moved.Stage != wf2Doing {
-			t.Fatalf("moved task = %+v err=%v", moved, err)
+		wantBulk(t, 1, 1)(taskSvc.BulkMove([]int{t1.ID, 9999}, cl2, &wf2Doing))
+		if moved := getTask(t, t1.ID); moved.Checklist != cl2 || moved.Stage != wf2Doing {
+			t.Fatalf("moved = %+v", moved)
 		}
+		wantBulk(t, 1, 1)(taskSvc.BulkDelete([]int{crossCopy.NewIDs[0], crossCopy.NewIDs[0], 9999}))
 
-		// SwitchProjectWorkflow: rejects invalid mapping, applies mapped stages, falls back unmapped to open.
-		_, err = projSvc.SwitchProjectWorkflow(proj1ID, wf2ID, map[int]int{wf1Done: wf1Open})
-		wantErr(t, err, ErrInvalidStageMapping)
-		unmapped := newTask(cl1, wf1Doing, "Unmapped", "Contractor Bob")
-		swRes, err := projSvc.SwitchProjectWorkflow(proj1ID, wf2ID, map[int]int{wf1Done: wf2Doing})
-		noErr(t, err)
-		if swRes.Success != 3 {
-			t.Fatalf("SwitchProjectWorkflow = %+v, want success=3", swRes)
-		}
+		// SwitchProjectWorkflow rejects bad mapping, maps specified stages, falls back unmapped to open.
+		wantErr(t, errOf(projSvc.SwitchProjectWorkflow(proj1ID, wf2ID, map[int]int{wf1Done: wf1Open})), ErrInvalidStageMapping)
+		unmapped := newTask(t, cl1, wf1Doing, "Unmapped", "Contractor Bob")
+		wantBulk(t, 3, 0)(projSvc.SwitchProjectWorkflow(proj1ID, wf2ID, map[int]int{wf1Done: wf2Doing}))
 		projAfter, err := projRepo.FindOne(proj1ID)
-		noErr(t, err)
-		t2After, err := taskSvc.GetTask(t2.ID)
-		noErr(t, err)
-		unmappedAfter, err := taskSvc.GetTask(unmapped.ID)
-		noErr(t, err)
-		if projAfter.Workflow != wf2ID || t2After.Stage != wf2Doing || unmappedAfter.Stage != wf2Open {
-			t.Fatalf("post-switch: wf=%d t2.Stage=%d unmapped.Stage=%d", projAfter.Workflow, t2After.Stage, unmappedAfter.Stage)
+		testdb.NoErr(t, err)
+		if projAfter.Workflow != wf2ID || getTask(t, t2.ID).Stage != wf2Doing || getTask(t, unmapped.ID).Stage != wf2Open {
+			t.Fatalf("post-switch: wf=%d t2=%d unmapped=%d", projAfter.Workflow, getTask(t, t2.ID).Stage, getTask(t, unmapped.ID).Stage)
 		}
 
-		// ListAssignees: user spelling wins on case collisions, trims, excludes blanks/NULL, sorts case-insensitively.
-		mustExec(t, db, `INSERT INTO user (email, name, password_hash) VALUES
-			('a@example.invalid', '  Alice Smith  ', 'x'),
-			('d@example.invalid', 'devon', 'x'),
-			('b@example.invalid', '   ', 'x');`)
-		newTask(cl2, wf2Open, "blank-task", "   ")
-		mustExec(t, db, "UPDATE task SET assignee = NULL WHERE id = ?", crossCopy.NewIDs[0])
-		newTask(cl2, wf2Open, "devon-task", "Devon")
+		// ListAssignees: user spelling wins on case collisions, trims, excludes blanks/NULL, sorts.
+		testdb.MustExec(t, db, `INSERT INTO user (email, name, password_hash) VALUES
+			('a@example.invalid', '  Alice Smith  ', 'x'), ('d@example.invalid', 'devon', 'x'), ('b@example.invalid', '   ', 'x');`)
+		blankTk := newTask(t, cl2, wf2Open, "blank-task", "   ")
+		nullTk := newTask(t, cl2, wf2Open, "null-task", "")
+		testdb.MustExec(t, db, "UPDATE task SET assignee = NULL WHERE id = ?", nullTk.ID)
+		_ = blankTk
+		newTask(t, cl2, wf2Open, "devon-task", "Devon")
 		gotAssignees, err := taskSvc.ListAssignees()
-		noErr(t, err)
-		wantAssignees := []string{"Alice Smith", "Contractor Bob", "devon"}
-		if !reflect.DeepEqual(gotAssignees, wantAssignees) {
-			t.Fatalf("ListAssignees = %v, want %v", gotAssignees, wantAssignees)
+		testdb.NoErr(t, err)
+		if want := []string{"Alice Smith", "Contractor Bob", "devon"}; !slices.Equal(gotAssignees, want) {
+			t.Fatalf("ListAssignees = %v, want %v", gotAssignees, want)
 		}
 	})
 }

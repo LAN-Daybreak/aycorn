@@ -21,11 +21,8 @@ func TestTimefmt(t *testing.T) {
 			t.Errorf("Normalize(%q) = (%q, %v), want (%q, err=%v)", tc.in, got, err, tc.want, tc.wantErr)
 		}
 	}
-	if timefmt.Format(nil) != nil {
-		t.Fatal("Format(nil) != nil")
-	}
 	ts := time.Date(2026, 8, 22, 23, 59, 59, 999_000_000, time.FixedZone("UTC+2", 2*3600))
-	if got := timefmt.Format(&ts); got != "2026-08-22T21:59:59Z" {
-		t.Fatalf("Format = %v", got)
+	if timefmt.Format(nil) != nil || timefmt.Format(&ts) != "2026-08-22T21:59:59Z" {
+		t.Fatalf("Format(nil)=%v Format(ts)=%v", timefmt.Format(nil), timefmt.Format(&ts))
 	}
 }
