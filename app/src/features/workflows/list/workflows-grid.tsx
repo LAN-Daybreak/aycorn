@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WorkflowCard } from "@/features/workflows/list/workflow-card";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
+import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflows";
 
 type FilterTab = "all" | "in-use" | "unused";
 

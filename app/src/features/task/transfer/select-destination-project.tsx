@@ -15,7 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ProjectIcon } from "@/features/projects/project-icon";
-import { useAllProjectsQuery } from "@/queries/useAllProjectsQuery";
+import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
 import { cn } from "@/lib/utils";
 
 type Props = {

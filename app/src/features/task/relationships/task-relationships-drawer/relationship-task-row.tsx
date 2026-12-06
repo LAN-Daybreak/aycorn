@@ -9,7 +9,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useDeleteTaskRelationshipMutation } from "@/features/task/relationships/queries/useDeleteTaskRelationshipMutation";
+import { useDeleteTaskRelationshipMutation } from "@/features/task/relationships/queries/useTaskRelationships";
 import { Link } from "@tanstack/react-router";
 
 export function RelationshipTaskRow({

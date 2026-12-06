@@ -5,10 +5,6 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -16,16 +12,8 @@ import { Switch } from "@/components/ui/switch";
 import { useCalendar } from "@/features/calendar/contexts/calendar-context";
 
 export function Settings() {
-  const {
-    badgeVariant,
-    setBadgeVariant,
-    use24HourFormat,
-    toggleTimeFormat,
-    agendaModeGroupBy,
-    setAgendaModeGroupBy,
-    view,
-  } = useCalendar();
-  const isDotVariant = badgeVariant === "dot";
+  const { badgeVariant, setBadgeVariant, use24HourFormat, toggleTimeFormat } =
+    useCalendar();
 
   return (
     <DropdownMenu>
@@ -40,7 +28,7 @@ export function Settings() {
             Use dot badge
             <DropdownMenuShortcut>
               <Switch
-                checked={isDotVariant}
+                checked={badgeVariant === "dot"}
                 onCheckedChange={(checked) =>
                   setBadgeVariant(checked ? "dot" : "colored")
                 }
@@ -50,30 +38,10 @@ export function Settings() {
           <DropdownMenuItem>
             Use 24 hour format
             <DropdownMenuShortcut>
-              <Switch
-                checked={use24HourFormat}
-                onCheckedChange={toggleTimeFormat}
-              />
+              <Switch checked={use24HourFormat} onCheckedChange={toggleTimeFormat} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
         </DropdownMenuGroup>
-        {view === "agenda" && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Group by</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={agendaModeGroupBy}
-                onValueChange={(value) =>
-                  setAgendaModeGroupBy(value as "date" | "type")
-                }
-              >
-                <DropdownMenuRadioItem value="date">Date</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="type">Type</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-          </>
-        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -4,7 +4,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { useContext } from "react";
-import { ProjectContext } from "@/contexts/project/ProjectContext";
+import { ProjectContext } from "@/contexts/project-context";
 import { Button } from "@/components/ui/button";
 import { Plus, Search } from "lucide-react";
 import { useChecklistMutation } from "@/queries/useChecklistMutation";

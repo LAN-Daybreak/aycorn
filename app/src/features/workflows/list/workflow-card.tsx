@@ -12,7 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { WorkflowStageChip } from "@/features/workflows/shared/workflow-stage-chip";
-import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflowMutation";
+import { useWorkflowMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { WorkflowCardMenu } from "@/features/workflows/list/workflow-card-menu";
 import { DeleteWorkflowDialog } from "@/features/workflows/list/delete-workflow-dialog";
 import { selectedItemClasses, useSharedSelection } from "@/hooks/useSelection";

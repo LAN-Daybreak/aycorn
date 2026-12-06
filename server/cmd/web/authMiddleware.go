@@ -94,14 +94,9 @@ func originMatchesRequest(origin string, r *http.Request) bool {
 func withCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) && isMutatingMethod(r.Method) {
-			if origin := r.Header.Get("Origin"); origin != "" {
-				if !originMatchesRequest(origin, r) {
-					writeJSON(w, http.StatusForbidden, authErrorResponse{
-						Error:   "forbidden",
-						Message: "Cross-origin request rejected.",
-					})
-					return
-				}
+			if origin := r.Header.Get("Origin"); origin != "" && !originMatchesRequest(origin, r) {
+				writeAuthErr(w, http.StatusForbidden, "forbidden", "Cross-origin request rejected.")
+				return
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -120,27 +115,18 @@ func (app *app) withAuth(next http.Handler) http.Handler {
 
 		cookie, err := r.Cookie(sessionCookieName)
 		if err != nil || cookie.Value == "" {
-			writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-				Error:   "unauthorized",
-				Message: "Please sign in.",
-			})
+			writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 			return
 		}
 
 		user, err := app.authService.ValidateSession(cookie.Value)
 		if err != nil {
 			if errors.Is(err, services.ErrUnauthorized) {
-				writeJSON(w, http.StatusUnauthorized, authErrorResponse{
-					Error:   "unauthorized",
-					Message: "Please sign in.",
-				})
+				writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
 				return
 			}
 			log.Println("validate session:", err)
-			writeJSON(w, http.StatusInternalServerError, authErrorResponse{
-				Error:   "internal_error",
-				Message: "Internal server error.",
-			})
+			writeAuthErr(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
 

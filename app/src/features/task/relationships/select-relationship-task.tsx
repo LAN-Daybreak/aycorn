@@ -13,9 +13,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAllTasksForRelationshipQuery } from "@/features/task/relationships/queries/useAllTasksForRelationshipQuery";
-import { useAllProjectsQuery } from "@/queries/useAllProjectsQuery";
-import { useAllStagesQuery } from "@/features/stage/queries/useAllStagesQuery";
+import { useAllTasksForRelationshipQuery } from "@/features/task/relationships/queries/useTaskRelationships";
+import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
+import { useAllStagesQuery } from "@/features/workflows/shared/queries/useWorkflows";
 import { WorkflowStageChip } from "@/features/workflows/shared/workflow-stage-chip";
 import type { Project, Stage, TaskWithProject } from "@/types/types";
 import TaskPriorityIcon from "../properties/icons/TaskPriorityIcon";

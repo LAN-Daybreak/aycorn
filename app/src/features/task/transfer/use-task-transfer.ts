@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationshipsQuery";
-import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransferMutation";
+import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
+import { useTaskTransferMutation } from "@/features/task/transfer/queries/useTaskTransfer";
 import type { TransferTask } from "@/features/task/transfer/transfer-tasks-dialog";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { pluralize } from "@/utils/pluralize";
 
 type Options = {

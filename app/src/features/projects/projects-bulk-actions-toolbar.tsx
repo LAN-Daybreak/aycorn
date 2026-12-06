@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -16,17 +16,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { BulkActionsToolbarBase } from "@/components/bulk-actions-toolbar-base";
 import { IconPickerPopover } from "@/features/icon-picker/icon-picker-popover";
-import { ColorGrid } from "@/features/color-picker/color-grid";
+import { ColorPicker } from "@/features/color-picker/color-picker";
 import { useSharedSelection } from "@/hooks/useSelection";
-import { useAllProjectsMutation } from "@/queries/useAllProjectsMutation";
-import { bulkResultToast } from "@/features/workflows/shared/bulk-result-toast";
+import { useAllProjectsMutation } from "@/features/projects/queries/useProjects";
+import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { folderName } from "@/features/projects/folder-name";
 import type { Project, ProjectFolder } from "@/types/types";
 
@@ -50,7 +45,6 @@ export function ProjectsBulkActionsToolbar({
     bulkUpdateProjects,
     bulkDelete,
   } = useAllProjectsMutation();
-  const [colorOpen, setColorOpen] = useState(false);
 
   const selectedProjects = useMemo(
     () => projects.filter((p) => selectedIds.has(`proj-${p.ID}`)),
@@ -168,23 +162,17 @@ export function ProjectsBulkActionsToolbar({
             }
           />
 
-          <Popover open={colorOpen} onOpenChange={setColorOpen}>
-            <PopoverTrigger asChild>
+          <ColorPicker
+            value=""
+            onSelect={(color) => handleAppearance({ Color: color })}
+            align="center"
+            trigger={
               <Button variant="ghost" size="sm" disabled={busy}>
                 <Palette />
                 Color
               </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-2" align="center">
-              <ColorGrid
-                value=""
-                onSelect={(color) => {
-                  setColorOpen(false);
-                  handleAppearance({ Color: color });
-                }}
-              />
-            </PopoverContent>
-          </Popover>
+            }
+          />
 
           <Button
             variant="ghost"

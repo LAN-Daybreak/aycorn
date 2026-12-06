@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Popover,
   PopoverContent,
@@ -10,23 +10,26 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { StageColorSquare } from "@/features/workflows/details/stage-color-square";
 import { ColorGrid } from "@/features/color-picker/color-grid";
+import { stageSwatchClass } from "@/features/stage/stage-palette";
+import { cn } from "@/lib/utils";
 
 type ColorPickerProps = {
   value: string;
   onSelect: (color: string) => void;
   align?: "start" | "center" | "end";
+  trigger?: ReactNode;
 };
 
 /**
- * The swatch button + color grid in a popover. Used standalone and as the
- * headerSlot of the icon pickers.
+ * Swatch button (or custom trigger) + color grid in a popover. Used standalone,
+ * as the headerSlot of IconColorPicker, and in bulk action toolbars.
  */
 export function ColorPicker({
   value,
   onSelect,
   align = "start",
+  trigger,
 }: ColorPickerProps) {
   const [open, setOpen] = useState(false);
 
@@ -37,16 +40,23 @@ export function ColorPicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Change color">
-              <StageColorSquare color={value} />
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{value || "Pick a color"}</TooltipContent>
-      </Tooltip>
+      {trigger ? (
+        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Change color">
+                <span
+                  aria-label={`${value} color`}
+                  className={cn("inline-block size-4 rounded-sm", stageSwatchClass(value))}
+                />
+              </Button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent>{value || "Pick a color"}</TooltipContent>
+        </Tooltip>
+      )}
       {/* Picking a color must never reach an ancestor's onClick — the picker
           is used inside cards that navigate on click. */}
       <PopoverContent
