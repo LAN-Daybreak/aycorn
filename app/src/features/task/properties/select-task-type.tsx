@@ -3,7 +3,7 @@ import { useContext, useMemo, useState } from "react";
 import { TaskContext } from "@/contexts/task/TaskContext";
 import { useTaskTypesQuery } from "@/features/task-types/queries/useTaskTypesQuery";
 import { useTaskTypeCategoriesQuery } from "@/features/task-types/queries/useTaskTypeCategoriesQuery";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
 import {
   Command,

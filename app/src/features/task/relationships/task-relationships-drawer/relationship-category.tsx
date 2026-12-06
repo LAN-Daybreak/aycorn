@@ -1,7 +1,7 @@
 import { useState, useContext, useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
+import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { LinkIcon, PlusIcon } from "lucide-react";
 import {
   stageBadgeClass,

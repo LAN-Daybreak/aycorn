@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DynamicIcon } from "lucide-react/dynamic";
+import { DynamicIcon } from "@/features/icon-picker/dynamic-icon";
 import {
   AlertDialog,
   AlertDialogAction,

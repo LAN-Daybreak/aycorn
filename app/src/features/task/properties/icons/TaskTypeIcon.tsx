@@ -1,5 +1,5 @@
 import type { TaskType } from "@/types/types";
-import { DynamicIcon } from "lucide-react/dynamic";
+import { DynamicIcon } from "@/features/icon-picker/dynamic-icon";
 import { stageStrokeClass } from "@/features/stage/stage-palette";
 
 export default function TaskTypeIcon({ type }: { type: TaskType }) {
