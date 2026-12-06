@@ -117,17 +117,28 @@ func snapshot(db *sql.DB, dest string) error {
 	return nil
 }
 
-// rotateBackupsMatching keeps only the newest keep snapshots matching pattern
-// in dir, deleting the rest. keep <= 0 means keep everything. The timestamp in
-// each filename is fixed-width, so a lexical sort is chronological.
-func rotateBackupsMatching(dir, pattern string, keep int) {
+// autoBackupSuffix marks scheduled snapshots, which rotate separately from
+// manual, pre-migration and pre-restore snapshots.
+const autoBackupSuffix = "-auto.db"
+
+// rotateSnapshots keeps only the newest keep app-*.db snapshots in dir that are
+// (auto=true) or are not (auto=false) scheduled snapshots, deleting the rest, so
+// neither group can evict the other. keep <= 0 means keep everything. The
+// timestamp in each filename is fixed-width, so a lexical sort is chronological.
+func rotateSnapshots(dir string, keep int, auto bool) {
 	if keep <= 0 {
 		return
 	}
-	matches, err := filepath.Glob(filepath.Join(dir, pattern))
+	all, err := filepath.Glob(filepath.Join(dir, "app-*.db"))
 	if err != nil {
 		log.Printf("backup rotation: %v", err)
 		return
+	}
+	var matches []string
+	for _, m := range all {
+		if strings.HasSuffix(m, autoBackupSuffix) == auto {
+			matches = append(matches, m)
+		}
 	}
 	if len(matches) <= keep {
 		return
@@ -140,10 +151,10 @@ func rotateBackupsMatching(dir, pattern string, keep int) {
 	}
 }
 
-// rotateBackups keeps only the newest keep snapshots matching app-*.db in dir,
-// deleting the rest.
+// rotateBackups rotates manual, pre-migration and pre-restore snapshots,
+// leaving scheduled -auto.db snapshots alone.
 func rotateBackups(dir string, keep int) {
-	rotateBackupsMatching(dir, "app-*.db", keep)
+	rotateSnapshots(dir, keep, false)
 }
 
 // startBackupScheduler launches a background goroutine that takes periodic
@@ -204,9 +215,9 @@ func nextAutoBackupPath(backupDir string, now time.Time, lastSec string, seq int
 	for {
 		var name string
 		if seq == 0 {
-			name = fmt.Sprintf("app-%s-auto.db", ts)
+			name = fmt.Sprintf("app-%s%s", ts, autoBackupSuffix)
 		} else {
-			name = fmt.Sprintf("app-%s.%03d-auto.db", ts, seq)
+			name = fmt.Sprintf("app-%s.%03d%s", ts, seq, autoBackupSuffix)
 		}
 		dest := filepath.Join(backupDir, name)
 		if _, err := os.Stat(dest); os.IsNotExist(err) {
@@ -223,7 +234,7 @@ func takeAutoBackup(db *sql.DB, backupDir, dest string) error {
 	if err := snapshot(db, dest); err != nil {
 		return err
 	}
-	rotateBackupsMatching(backupDir, "app-*-auto.db", backupKeep())
+	rotateSnapshots(backupDir, backupKeep(), true)
 	log.Printf("Automatic backup written to %s", dest)
 	return nil
 }

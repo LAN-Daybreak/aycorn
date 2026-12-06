@@ -184,6 +184,15 @@ func TestBackupSchedulerRotationAndShutdown(t *testing.T) {
 		}
 	}
 
+	// Manual / pre-migration rotation must never evict scheduled snapshots.
+	rotateBackups(backupDir, 1)
+	if got, _ := filepath.Glob(filepath.Join(backupDir, "app-*-auto.db")); len(got) != len(autoMatches) {
+		t.Fatalf("non-auto rotation removed auto backups: before=%v after=%v", autoMatches, got)
+	}
+	if _, err := os.Stat(preserved[0]); err != nil {
+		t.Errorf("newest non-auto backup %s removed by rotation: %v", preserved[0], err)
+	}
+
 	// No further snapshots should be written after context cancellation.
 	time.Sleep(80 * time.Millisecond)
 	afterCancel, err := filepath.Glob(filepath.Join(backupDir, "app-*-auto.db"))
