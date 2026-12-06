@@ -25,6 +25,24 @@ func (repo *TaskRepo) ResolveDestination(checklistId int) (*TransferDestination,
 	)
 }
 
+// WorkflowIDsForTasks returns the distinct workflow IDs for the projects
+// owning the given tasks.
+func (repo *TaskRepo) WorkflowIDsForTasks(ids []int) ([]int, error) {
+	if len(ids) == 0 {
+		return []int{}, nil
+	}
+	placeholders, args := intIdPlaceholders(ids)
+	return queryScalars[int](
+		repo.DB,
+		`SELECT DISTINCT p.workflow
+		   FROM task t
+		  INNER JOIN checklist c ON c.id = t.checklist
+		  INNER JOIN project p ON p.id = c.project
+		  WHERE t.id IN (`+placeholders+`);`,
+		args...,
+	)
+}
+
 func (repo *TaskRepo) FindManyForTransfer(ids []int) ([]models.TaskWithProject, error) {
 	if len(ids) == 0 {
 		return []models.TaskWithProject{}, nil

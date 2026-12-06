@@ -51,7 +51,7 @@ func registerOrderedGroupRoutes(mux *http.ServeMux, basePath string, svc *servic
 		var transferID int
 		if v, exists := raw[transferField]; exists {
 			if err := json.Unmarshal(v, &transferID); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
+				respondDecodeErr(w, err)
 				return
 			}
 		}

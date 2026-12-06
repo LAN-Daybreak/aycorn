@@ -163,15 +163,20 @@ func TestLoginMeProtectedRouteAndLogoutFlow(t *testing.T) {
 		t.Fatalf("expected login cookie MaxAge=%d (90d), got %d", wantMaxAge, cookie.MaxAge)
 	}
 
-	// Valid login over HTTPS sets Secure=true.
+	// Valid login over HTTPS sets __Host-aycorn_session with Secure=true and
+	// expires any legacy aycorn_session cookie.
 	httpsReq := httptest.NewRequest(http.MethodPost, "https://aycorn.example/api/auth/login", bytes.NewReader(raw))
 	httpsReq.TLS = &tls.ConnectionState{}
 	httpsReq.RemoteAddr = "203.0.113.12:40002"
 	httpsRec := httptest.NewRecorder()
 	handler.ServeHTTP(httpsRec, httpsReq)
-	httpsCookie := findCookie(httpsRec.Result(), sessionCookieName)
-	if httpsCookie == nil || !httpsCookie.Secure {
-		t.Fatalf("expected Secure=true cookie on HTTPS request, got %+v", httpsCookie)
+	httpsCookie := findCookie(httpsRec.Result(), secureSessionCookieName)
+	if httpsCookie == nil || !httpsCookie.Secure || !httpsCookie.HttpOnly || httpsCookie.Path != "/" || httpsCookie.Domain != "" {
+		t.Fatalf("expected __Host-aycorn_session Secure=true cookie on HTTPS request, got %+v", httpsCookie)
+	}
+	legacyCookie := findCookie(httpsRec.Result(), sessionCookieName)
+	if legacyCookie == nil || legacyCookie.MaxAge >= 0 {
+		t.Fatalf("expected HTTPS login to expire legacy aycorn_session cookie, got %+v", legacyCookie)
 	}
 
 	// GET /api/auth/me with valid cookie -> 200 {user}.
@@ -307,9 +312,16 @@ func TestCSRFOriginCheck(t *testing.T) {
 		t.Fatalf("HTTPS POST with http Origin: got %d, want 403", tlsMismatchRec.Code)
 	}
 
-	// Proxied HTTPS (X-Forwarded-Proto: https) with http:// Origin -> 403, with https:// -> 200.
+	// Proxied HTTPS (X-Forwarded-Proto: https from a trusted proxy) with http:// Origin -> 403, with https:// -> 200.
+	trusted, err := parseTrustedProxies("127.0.0.1/32")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+	a.trustedProxies = trusted
+
 	xfpMismatch := httptest.NewRequest(http.MethodPost, "http://aycorn.example/api/project-folder", nil)
 	xfpMismatch.Host = "aycorn.example"
+	xfpMismatch.RemoteAddr = "127.0.0.1:40000"
 	xfpMismatch.Header.Set("X-Forwarded-Proto", "https")
 	xfpMismatch.Header.Set("Origin", "http://aycorn.example")
 	xfpMismatch.AddCookie(cookie)
@@ -321,14 +333,16 @@ func TestCSRFOriginCheck(t *testing.T) {
 
 	xfpMatch := httptest.NewRequest(http.MethodPost, "http://aycorn.example/api/project-folder", nil)
 	xfpMatch.Host = "aycorn.example:443"
+	xfpMatch.RemoteAddr = "127.0.0.1:40001"
 	xfpMatch.Header.Set("X-Forwarded-Proto", "https")
 	xfpMatch.Header.Set("Origin", "https://aycorn.example")
-	xfpMatch.AddCookie(cookie)
+	xfpMatch.AddCookie(&http.Cookie{Name: secureSessionCookieName, Value: token})
 	xfpMatchRec := httptest.NewRecorder()
 	handler.ServeHTTP(xfpMatchRec, xfpMatch)
 	if xfpMatchRec.Code != http.StatusOK {
 		t.Fatalf("X-Forwarded-Proto https POST with matching https Origin: got %d (%s), want 200", xfpMatchRec.Code, xfpMatchRec.Body.String())
 	}
+	a.trustedProxies = nil
 
 	// Matching Origin -> allowed.
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:5173/api/project-folder", nil)

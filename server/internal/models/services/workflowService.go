@@ -104,6 +104,9 @@ func (s *WorkflowService) DeleteWorkflow(id int) (bool, error) {
 }
 
 func (s *WorkflowService) BulkDeleteWorkflows(ids []int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	if len(ids) == 0 {
 		return models.BulkResult{}, nil
@@ -132,6 +135,9 @@ func (s *WorkflowService) BulkDeleteWorkflows(ids []int) (models.BulkResult, err
 }
 
 func (s *WorkflowService) BulkDuplicateWorkflows(ids []int) (BulkDuplicateResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return BulkDuplicateResult{}, err
+	}
 	ids = dedupeInts(ids)
 	newIDs := []int{}
 	skipped, failed := 0, 0

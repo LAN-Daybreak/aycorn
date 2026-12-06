@@ -74,5 +74,8 @@ func (s *OrderedGroupService) Delete(id int, transferID int) error {
 }
 
 func (s *OrderedGroupService) Reorder(ids []int) error {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return err
+	}
 	return s.Repo.Reorder(ids)
 }

@@ -23,7 +23,11 @@ export function EquationElement(props: PlateElementProps<TEquationElement>) {
   const [open, setOpen] = React.useState(false);
   const katexRef = React.useRef<HTMLDivElement>(null);
 
-  useEquationElement({ element, katexRef, options: { throwOnError: false } });
+  useEquationElement({
+    element,
+    katexRef,
+    options: { throwOnError: false, trust: false },
+  });
 
   const { onSubmit, props: inputProps, ref: inputRef } = useEquationInput({
     isInline: false,
@@ -81,9 +85,13 @@ export function InlineEquationElement(
   const { children, element } = props;
   const readOnly = useReadOnly();
   const [open, setOpen] = React.useState(false);
-  const katexRef = React.useRef<HTMLSpanElement>(null);
+  const katexRef = React.useRef<HTMLDivElement>(null);
 
-  useEquationElement({ element, katexRef: katexRef as any, options: { throwOnError: false } });
+  useEquationElement({
+    element,
+    katexRef,
+    options: { throwOnError: false, trust: false },
+  });
 
   const { onSubmit, props: inputProps, ref: inputRef } = useEquationInput({
     isInline: true,
@@ -101,7 +109,11 @@ export function InlineEquationElement(
       contentEditable={false}
     >
       {element.texExpression ? (
-        <span ref={katexRef} />
+        <span
+          ref={(el) => {
+            katexRef.current = el as unknown as HTMLDivElement | null;
+          }}
+        />
       ) : (
         <span className="text-sm">equation</span>
       )}
