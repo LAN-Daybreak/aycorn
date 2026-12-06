@@ -1,0 +1,20 @@
+.git
+.github
+.claude
+**/.claude
+**/node_modules
+**/.DS_Store
+**/*.log
+.env*
+!.env.example
+
+# Local data and build output
+server/app.db*
+server/dev.db
+server/backups/
+server/ui/dist/
+server/web
+aycorn
+dist-release/
+build/
+app/.tanstack/

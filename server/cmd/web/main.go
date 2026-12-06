@@ -54,7 +54,8 @@ func resolveDBPath() (string, error) {
 // Precedence:
 //  1. --port <n> CLI flag
 //  2. $AYCORN_PORT env var
-//  3. Default: 8000
+//  3. $PORT env var (set by container platforms such as Deply)
+//  4. Default: 8000
 func resolvePort() int {
 	args := os.Args[1:]
 	for i, arg := range args {
@@ -64,8 +65,10 @@ func resolvePort() int {
 			}
 		}
 	}
-	if p, err := strconv.Atoi(os.Getenv("AYCORN_PORT")); err == nil && p > 0 {
-		return p
+	for _, env := range []string{"AYCORN_PORT", "PORT"} {
+		if p, err := strconv.Atoi(os.Getenv(env)); err == nil && p > 0 {
+			return p
+		}
 	}
 	return 8000
 }

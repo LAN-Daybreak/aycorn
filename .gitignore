@@ -13,3 +13,4 @@ dist-release/
 build/Aycorn.app
 build/AppIcon.iconset
 server/cmd/web/build/
+.env

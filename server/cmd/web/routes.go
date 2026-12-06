@@ -10,6 +10,10 @@ func (app *app) routes() http.Handler {
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// Liveness probe for container health checks (Docker HEALTHCHECK).
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("ok"))
+	})
 	mux.HandleFunc("POST /api/auth/login", app.postAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", app.postAuthLogout)
 	mux.HandleFunc("GET /api/auth/me", app.getAuthMe)
