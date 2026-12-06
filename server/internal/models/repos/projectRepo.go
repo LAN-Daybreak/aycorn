@@ -36,14 +36,19 @@ func scanProject(s rowScanner, p *models.Project) error {
 	)
 }
 
+// All returns pinned projects first (in their manual pin order), followed by
+// unpinned projects most recently updated first — the order the projects page
+// renders cards in. A nil archived filter returns both open and archived, which
+// is what callers outside the projects page (task pickers, the upcoming page)
+// want: archiving is a projects-page concern only.
 func (repo *ProjectRepo) All(archived *bool) ([]models.Project, error) {
-	query := projectSelect
+	query := projectSelect + " LEFT JOIN pinned_project pin ON pin.project = p.id"
 	args := []any{}
 	if archived != nil {
 		query += " WHERE p.archived = ?"
 		args = append(args, *archived)
 	}
-	return queryRows(repo.DB, scanProject, query+" ORDER BY p.timeModified DESC;", args...)
+	return queryRows(repo.DB, scanProject, query+" ORDER BY (pin.project IS NULL) ASC, pin.sortIndex ASC, p.timeModified DESC, p.id ASC;", args...)
 }
 
 func (repo *ProjectRepo) FindOne(id int) (*models.Project, error) {
