@@ -8,8 +8,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { insertImage } from "@platejs/media";
-import { type TRange, type Value, KEYS, PathApi } from "platejs";
+import {
+  type TImageElement,
+  type TRange,
+  type Value,
+  KEYS,
+  PathApi,
+} from "platejs";
 import { Plate, usePlateEditor } from "platejs/react";
 import type { PlateEditor } from "platejs/react";
 import { toast } from "sonner";
@@ -75,19 +80,48 @@ const hasDraggedFiles = (dataTransfer: DataTransfer | null): boolean => {
   return Array.from(dataTransfer.types).includes("Files");
 };
 
+// Restores the caret saved before focus left the editor (e.g. the file picker).
+const restoreSelection = (
+  editor: PlateEditor,
+  savedSelection: TRange | null,
+) => {
+  if (
+    savedSelection &&
+    editor.api.hasPath(savedSelection.anchor.path) &&
+    editor.api.hasPath(savedSelection.focus.path)
+  ) {
+    editor.tf.select(savedSelection);
+  }
+};
+
+// Intrinsic pixel width, so small images aren't stretched to the editor width
+// (Resizable clamps wider ones to 100%). Undefined falls back to full width.
+const readImageWidth = async (file: File): Promise<number | undefined> => {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const { width } = bitmap;
+    bitmap.close();
+    return width;
+  } catch {
+    return undefined;
+  }
+};
+
 const insertUploadedImage = (
   editor: PlateEditor,
   url: string,
+  width: number | undefined,
   savedSelection: TRange | null,
 ) => {
+  const image: TImageElement = {
+    type: editor.getType(KEYS.img),
+    url,
+    ...(width ? { width } : {}),
+    children: [{ text: "" }],
+  };
+
   editor.tf.withoutNormalizing(() => {
-    if (
-      savedSelection &&
-      editor.api.hasPath(savedSelection.anchor.path) &&
-      editor.api.hasPath(savedSelection.focus.path)
-    ) {
-      editor.tf.select(savedSelection);
-    }
+    restoreSelection(editor, savedSelection);
 
     const currentBlock = editor.api.block();
     const shouldReplaceEmptyParagraph =
@@ -96,12 +130,12 @@ const insertUploadedImage = (
       editor.api.isEmpty(currentBlock[0]);
 
     if (editor.selection) {
-      insertImage(editor, url, { select: true });
+      editor.tf.insertNodes(image, { nextBlock: true, select: true });
       if (shouldReplaceEmptyParagraph) {
         editor.tf.removeNodes({ previousEmptyBlock: true });
       }
     } else {
-      insertImage(editor, url, {
+      editor.tf.insertNodes(image, {
         at: [editor.children.length],
         select: true,
       });
@@ -225,12 +259,17 @@ export function RichEditor({
       try {
         for (const file of validFiles) {
           try {
-            const uploaded = await uploadMutateAsyncRef.current({
-              taskId: activeTaskId,
-              file,
-            });
+            const [uploaded, width] = await Promise.all([
+              uploadMutateAsyncRef.current({ taskId: activeTaskId, file }),
+              readImageWidth(file),
+            ]);
             if (!isMountedRef.current) return;
-            insertUploadedImage(editor, uploaded.url, savedSelectionRef.current);
+            insertUploadedImage(
+              editor,
+              uploaded.url,
+              width,
+              savedSelectionRef.current,
+            );
             savedSelectionRef.current = editor.selection;
           } catch {
             // useAttachmentMutation.onError already surfaces the server error toast.
@@ -248,16 +287,33 @@ export function RichEditor({
     fileInputRef.current?.click();
   }, [editor]);
 
+  // The slash menu leaves focus on the drawer/page once the picker opens;
+  // return it to the saved caret whether a file was chosen or not.
+  const refocusEditor = useCallback(() => {
+    restoreSelection(editor, savedSelectionRef.current);
+    editor.tf.focus();
+  }, [editor]);
+
+  const hasImageUpload = taskId !== undefined;
+
+  useEffect(() => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    input.addEventListener("cancel", refocusEditor);
+    return () => input.removeEventListener("cancel", refocusEditor);
+  }, [hasImageUpload, refocusEditor]);
+
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = "";
+    refocusEditor();
     if (selected.length > 0) {
       void uploadImageFiles(selected);
     }
   };
 
   const handlePasteCapture = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (taskId === undefined) return;
+    if (!hasImageUpload) return;
     const files = extractImageFiles(e.clipboardData);
     if (files.length === 0) return;
     e.preventDefault();
@@ -267,7 +323,7 @@ export function RichEditor({
   };
 
   const handleDragOverCapture = (e: DragEvent<HTMLDivElement>) => {
-    if (taskId === undefined) return;
+    if (!hasImageUpload) return;
     if (!hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
@@ -282,7 +338,7 @@ export function RichEditor({
 
   const handleDropCapture = (e: DragEvent<HTMLDivElement>) => {
     setIsDragOver(false);
-    if (taskId === undefined) return;
+    if (!hasImageUpload) return;
     const rawFiles = e.dataTransfer?.files;
     if (!rawFiles || rawFiles.length === 0) return;
     e.preventDefault();
@@ -299,16 +355,13 @@ export function RichEditor({
   };
 
   const imageUploadContextValue = useMemo(
-    () => ({
-      hasImageUpload: taskId !== undefined,
-      openImagePicker,
-    }),
-    [taskId, openImagePicker],
+    () => ({ hasImageUpload, openImagePicker }),
+    [hasImageUpload, openImagePicker],
   );
 
   return (
     <EditorImageUploadContext.Provider value={imageUploadContextValue}>
-      {taskId !== undefined && (
+      {hasImageUpload && (
         <input
           ref={fileInputRef}
           type="file"
