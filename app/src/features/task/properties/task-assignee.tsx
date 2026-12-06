@@ -39,6 +39,10 @@ type AssigneeOption = {
 
 const CUSTOM_OPTION_KEY = "__custom__";
 const NO_SELECTION_KEY = "__none__";
+// While typing, the highlight follows the text (exact match, else the custom
+// "Use …" option) instead of a fixed index, so Enter never commits a different
+// person whose name merely contains what was typed.
+const AUTO_ACTIVE_INDEX = -2;
 
 const orderAssignees = (assignees: string[], currentUserKey: string): string[] => {
   if (currentUserKey === "") return assignees;
@@ -98,12 +102,20 @@ export function TaskAssignee({
   const trimmedDraft = draft.trim();
   const filterQuery = hasTyped ? trimmedDraft.toLowerCase() : "";
 
+  // An exact (case-insensitive) match is listed first so it is the natural
+  // Enter target; the rest keep their order (signed-in user first).
   const matchedAssignees =
     filterQuery === ""
       ? orderedAssignees
-      : orderedAssignees.filter((name) =>
-          name.toLowerCase().includes(filterQuery),
-        );
+      : [
+          ...orderedAssignees.filter(
+            (name) => name.toLowerCase() === filterQuery,
+          ),
+          ...orderedAssignees.filter((name) => {
+            const lower = name.toLowerCase();
+            return lower !== filterQuery && lower.includes(filterQuery);
+          }),
+        ];
 
   const suggestionOptions: AssigneeOption[] = matchedAssignees.map((name) => ({
     key: `suggestion:${name}`,
@@ -133,12 +145,20 @@ export function TaskAssignee({
     ? [...suggestionOptions, customOption]
     : suggestionOptions;
 
+  const autoActiveIndex = hasExactMatch
+    ? 0
+    : customOption
+      ? options.length - 1
+      : -1;
+
   const effectiveActiveIndex =
-    activeIndex >= 0 && activeIndex < options.length
-      ? activeIndex
-      : activeIndex >= options.length && options.length > 0
-        ? 0
-        : -1;
+    activeIndex === AUTO_ACTIVE_INDEX
+      ? autoActiveIndex
+      : activeIndex >= 0 && activeIndex < options.length
+        ? activeIndex
+        : activeIndex >= options.length && options.length > 0
+          ? 0
+          : -1;
 
   const activeOptionKey =
     effectiveActiveIndex >= 0 ? options[effectiveActiveIndex].key : "";
@@ -180,7 +200,7 @@ export function TaskAssignee({
     setDraft(next);
     setHasTyped(true);
     setOpen(true);
-    setActiveIndex(next.trim() !== "" ? 0 : -1);
+    setActiveIndex(next.trim() !== "" ? AUTO_ACTIVE_INDEX : -1);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
