@@ -1,26 +1,134 @@
-import { useEffect, useRef, useState } from "react";
-import { type Value } from "platejs";
+import {
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { insertImage } from "@platejs/media";
+import { type TRange, type Value, KEYS, PathApi } from "platejs";
 import { Plate, usePlateEditor } from "platejs/react";
 import type { PlateEditor } from "platejs/react";
+import { toast } from "sonner";
 
 import { Editor, EditorContainer } from "@/components/ui/editor";
 import {
   BASE_EDITOR_PLUGINS,
   DESKTOP_EDITOR_PLUGINS,
 } from "@/features/editor/editor-plugins";
+import { EditorImageUploadContext } from "@/features/editor/image-upload-context";
+import {
+  ACCEPTED_IMAGE_ACCEPT,
+  ACCEPTED_IMAGE_MIME_TYPES,
+  MAX_ATTACHMENT_BYTES,
+  useAttachmentMutation,
+} from "@/features/task/queries/useAttachmentMutation";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useIsMobile } from "@/hooks/useMobile";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_VALUE = [{ type: "p", children: [{ text: "" }] }];
+const IMAGE_EXTENSION_RE =
+  /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|heif|avif|tiff?)$/i;
+
+const isAcceptedImageMime = (mime: string): boolean =>
+  (ACCEPTED_IMAGE_MIME_TYPES as readonly string[]).includes(mime);
+
+const isImageLikeFile = (file: File): boolean =>
+  file.type.startsWith("image/") || IMAGE_EXTENSION_RE.test(file.name);
+
+const extractImageFiles = (dataTransfer: DataTransfer | null): File[] => {
+  if (!dataTransfer) return [];
+  const files: File[] = [];
+  if (dataTransfer.files && dataTransfer.files.length > 0) {
+    for (const file of Array.from(dataTransfer.files)) {
+      if (isImageLikeFile(file)) {
+        files.push(file);
+      }
+    }
+    return files;
+  }
+  if (dataTransfer.items) {
+    for (const item of Array.from(dataTransfer.items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+  }
+  return files;
+};
+
+const hasDraggedFiles = (dataTransfer: DataTransfer | null): boolean => {
+  if (!dataTransfer) return false;
+  if (dataTransfer.items && dataTransfer.items.length > 0) {
+    for (const item of Array.from(dataTransfer.items)) {
+      if (item.kind === "file" && (!item.type || item.type.startsWith("image/"))) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return Array.from(dataTransfer.types).includes("Files");
+};
+
+const insertUploadedImage = (
+  editor: PlateEditor,
+  url: string,
+  savedSelection: TRange | null,
+) => {
+  editor.tf.withoutNormalizing(() => {
+    if (
+      savedSelection &&
+      editor.api.hasPath(savedSelection.anchor.path) &&
+      editor.api.hasPath(savedSelection.focus.path)
+    ) {
+      editor.tf.select(savedSelection);
+    }
+
+    const currentBlock = editor.api.block();
+    const shouldReplaceEmptyParagraph =
+      currentBlock !== undefined &&
+      currentBlock[0].type === KEYS.p &&
+      editor.api.isEmpty(currentBlock[0]);
+
+    if (editor.selection) {
+      insertImage(editor, url, { select: true });
+      if (shouldReplaceEmptyParagraph) {
+        editor.tf.removeNodes({ previousEmptyBlock: true });
+      }
+    } else {
+      insertImage(editor, url, {
+        at: [editor.children.length],
+        select: true,
+      });
+    }
+  });
+
+  // Move selection to the block following the inserted image so the user can
+  // immediately continue typing (TrailingBlockPlugin ensures one exists).
+  const insertedBlock = editor.api.block();
+  if (insertedBlock) {
+    const nextPath = PathApi.next(insertedBlock[1]);
+    if (editor.api.hasPath(nextPath)) {
+      editor.tf.select(editor.api.start(nextPath) ?? nextPath);
+    }
+  }
+  editor.tf.focus();
+};
 
 export function RichEditor({
+  taskId,
   initialValue = DEFAULT_VALUE,
   onDebounceChange,
   onEditorReady,
   debounceDuration = 250,
   className = "",
 }: {
+  taskId?: number;
   initialValue?: Value;
   onDebounceChange?: (value: Value) => void;
   onEditorReady?: (editor: PlateEditor) => void;
@@ -28,6 +136,7 @@ export function RichEditor({
   className?: string;
 }) {
   const isMobile = useIsMobile();
+  const { upload } = useAttachmentMutation();
 
   const editor = usePlateEditor({
     plugins: [
@@ -38,10 +147,32 @@ export function RichEditor({
   });
 
   const [value, setValue] = useState<Value>(initialValue);
+  const [isDragOver, setIsDragOver] = useState(false);
   const hasEmitted = useRef(false);
+  const isMountedRef = useRef(true);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const savedSelectionRef = useRef<TRange | null>(null);
+  const taskIdRef = useRef(taskId);
+  const uploadMutateAsyncRef = useRef(upload.mutateAsync);
+
+  useEffect(() => {
+    taskIdRef.current = taskId;
+  }, [taskId]);
+
+  useEffect(() => {
+    uploadMutateAsyncRef.current = upload.mutateAsync;
+  }, [upload.mutateAsync]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     onEditorReady?.(editor);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const debouncedValue = useDebounce(value, debounceDuration);
@@ -52,16 +183,160 @@ export function RichEditor({
       return;
     }
     onDebounceChange?.(debouncedValue);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedValue]);
 
+  const uploadImageFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const activeTaskId = taskIdRef.current;
+      if (!activeTaskId || activeTaskId <= 0) {
+        toast.error("Task is still being created — please try again in a moment.");
+        return;
+      }
+
+      const validFiles: File[] = [];
+      for (const file of files) {
+        if (file.size === 0) {
+          toast.error("Image file is empty.");
+          continue;
+        }
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          toast.error("Image must be 10 MiB or smaller.");
+          continue;
+        }
+        if (file.type && !isAcceptedImageMime(file.type)) {
+          toast.error(
+            "Unsupported image type. Allowed types are PNG, JPEG, GIF, and WebP.",
+          );
+          continue;
+        }
+        validFiles.push(file);
+      }
+
+      if (validFiles.length === 0) return;
+
+      const loadingToastId = toast.loading(
+        validFiles.length === 1
+          ? "Uploading image..."
+          : `Uploading ${validFiles.length} images...`,
+      );
+
+      try {
+        for (const file of validFiles) {
+          try {
+            const uploaded = await uploadMutateAsyncRef.current({
+              taskId: activeTaskId,
+              file,
+            });
+            if (!isMountedRef.current) return;
+            insertUploadedImage(editor, uploaded.url, savedSelectionRef.current);
+            savedSelectionRef.current = editor.selection;
+          } catch {
+            // useAttachmentMutation.onError already surfaces the server error toast.
+          }
+        }
+      } finally {
+        toast.dismiss(loadingToastId);
+      }
+    },
+    [editor],
+  );
+
+  const openImagePicker = useCallback(() => {
+    savedSelectionRef.current = editor.selection;
+    fileInputRef.current?.click();
+  }, [editor]);
+
+  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (selected.length > 0) {
+      void uploadImageFiles(selected);
+    }
+  };
+
+  const handlePasteCapture = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (taskId === undefined) return;
+    const files = extractImageFiles(e.clipboardData);
+    if (files.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    savedSelectionRef.current = editor.selection;
+    void uploadImageFiles(files);
+  };
+
+  const handleDragOverCapture = (e: DragEvent<HTMLDivElement>) => {
+    if (taskId === undefined) return;
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDropCapture = (e: DragEvent<HTMLDivElement>) => {
+    setIsDragOver(false);
+    if (taskId === undefined) return;
+    const rawFiles = e.dataTransfer?.files;
+    if (!rawFiles || rawFiles.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const imageFiles = extractImageFiles(e.dataTransfer);
+    if (imageFiles.length === 0) {
+      toast.error(
+        "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
+      );
+      return;
+    }
+    savedSelectionRef.current = editor.selection;
+    void uploadImageFiles(imageFiles);
+  };
+
+  const imageUploadContextValue = useMemo(
+    () => ({
+      hasImageUpload: taskId !== undefined,
+      openImagePicker,
+    }),
+    [taskId, openImagePicker],
+  );
+
   return (
-    <Plate editor={editor} onChange={({ value }) => setValue(value)}>
-      <EditorContainer className="h-auto">
-        <Editor
-          placeholder="Type or press '/' for commands..."
-          className={cn("h-auto min-h-64 pb-16", className)}
+    <EditorImageUploadContext.Provider value={imageUploadContextValue}>
+      {taskId !== undefined && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={ACCEPTED_IMAGE_ACCEPT}
+          multiple
+          aria-label="Upload image"
+          tabIndex={-1}
+          className="sr-only"
+          onChange={handleFileInputChange}
         />
-      </EditorContainer>
-    </Plate>
+      )}
+      <Plate editor={editor} onChange={({ value }) => setValue(value)}>
+        <EditorContainer
+          className={cn(
+            "h-auto transition-colors",
+            isDragOver && "rounded-md bg-accent/30 ring-2 ring-ring/60",
+          )}
+          onPasteCapture={handlePasteCapture}
+          onDragOverCapture={handleDragOverCapture}
+          onDragLeave={handleDragLeave}
+          onDropCapture={handleDropCapture}
+        >
+          <Editor
+            placeholder="Type or press '/' for commands..."
+            className={cn("h-auto min-h-64 pb-16", className)}
+          />
+        </EditorContainer>
+      </Plate>
+    </EditorImageUploadContext.Provider>
   );
 }

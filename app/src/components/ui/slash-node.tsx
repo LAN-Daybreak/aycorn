@@ -8,6 +8,7 @@ import {
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
+  ImageIcon,
   LightbulbIcon,
   ListIcon,
   ListOrdered,
@@ -20,6 +21,7 @@ import {
 import { type TComboboxInputElement, KEYS } from "platejs";
 import { PlateElement } from "platejs/react";
 
+import { useEditorImageUpload } from "@/features/editor/image-upload-context";
 import { insertBlock, insertInlineElement } from "@/features/editor/transforms";
 
 import {
@@ -197,6 +199,29 @@ export function SlashInputElement(
   props: PlateElementProps<TComboboxInputElement>,
 ) {
   const { editor, element } = props;
+  const { hasImageUpload, openImagePicker } = useEditorImageUpload();
+
+  const allGroups: Group[] = hasImageUpload
+    ? [
+        ...groups.slice(0, 1),
+        {
+          group: "Media",
+          items: [
+            {
+              focusEditor: false,
+              icon: <ImageIcon />,
+              keywords: ["picture", "photo", "img", "media", "upload"],
+              label: "Image",
+              value: KEYS.img,
+              onSelect: () => {
+                openImagePicker();
+              },
+            },
+          ],
+        },
+        ...groups.slice(1),
+      ]
+    : groups;
 
   return (
     <PlateElement {...props} as="span">
@@ -206,7 +231,7 @@ export function SlashInputElement(
         <InlineComboboxContent>
           <InlineComboboxEmpty>No results</InlineComboboxEmpty>
 
-          {groups.map(({ group, items }) => (
+          {allGroups.map(({ group, items }) => (
             <InlineComboboxGroup key={group}>
               <InlineComboboxGroupLabel>{group}</InlineComboboxGroupLabel>
 

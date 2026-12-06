@@ -105,6 +105,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
 
       <RichEditor
         key={task.ID}
+        taskId={task.ID}
         onDebounceChange={handleEditorValueChange}
         onEditorReady={handleEditorReady}
         debounceDuration={250}
