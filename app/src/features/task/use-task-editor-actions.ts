@@ -3,6 +3,7 @@ import type { Value } from "platejs";
 import type { PlateEditor } from "platejs/react";
 import { serializeMd } from "@platejs/markdown";
 import { toast } from "sonner";
+import { copyToClipboard } from "@/utils/clipboard";
 import { TaskContext } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
 import { extractPlainText } from "@/features/task/task-utils";
@@ -32,23 +33,27 @@ export function useTaskEditorActions(projectId: number) {
     }
   };
 
-  const handleCopyAsMarkdown = () => {
+  const handleCopyAsMarkdown = async () => {
     if (!editorRef.current) return;
     try {
       const bodyMd = serializeMd(editorRef.current);
       const content = task.Name ? `# ${task.Name}\n\n${bodyMd}` : bodyMd;
-      navigator.clipboard.writeText(content);
+      await copyToClipboard(content);
       toast("Copied as markdown");
     } catch {
       toast.error("Failed to copy as markdown");
     }
   };
 
-  const handleCopyAsPlainText = () => {
-    const bodyText = extractPlainText(task.Body);
-    const content = task.Name ? `${task.Name}\n\n${bodyText}` : bodyText;
-    navigator.clipboard.writeText(content);
-    toast("Copied as plain text");
+  const handleCopyAsPlainText = async () => {
+    try {
+      const bodyText = extractPlainText(task.Body);
+      const content = task.Name ? `${task.Name}\n\n${bodyText}` : bodyText;
+      await copyToClipboard(content);
+      toast("Copied as plain text");
+    } catch {
+      toast.error("Failed to copy as plain text");
+    }
   };
 
   const handleEditorReady = (editor: PlateEditor) => {

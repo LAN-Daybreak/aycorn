@@ -31,6 +31,7 @@ import {
   useRevokeApiTokenMutation,
 } from "@/features/mcp/queries/useMcpTokensQuery";
 import type { ApiToken, CreatedApiToken } from "@/features/mcp/types";
+import { copyToClipboard } from "@/utils/clipboard";
 import { formatMonthDay } from "@/utils/date";
 
 type ApiTokensCardProps = {
@@ -82,7 +83,7 @@ export function ApiTokensCard({ tokens, isLoading }: ApiTokensCardProps) {
       return;
     }
     try {
-      await navigator.clipboard.writeText(createdToken.token);
+      await copyToClipboard(createdToken.token);
       setCopiedNew(true);
       toast.success("Token copied to clipboard.");
     } catch {

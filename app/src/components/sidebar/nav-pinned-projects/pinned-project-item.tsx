@@ -10,6 +10,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { copyToClipboard } from "@/utils/clipboard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -63,9 +64,7 @@ export function PinnedProjectItem({ project, isReordering, onDelete }: Props) {
 
   const handleCopyLink = async () => {
     try {
-      await navigator.clipboard.writeText(
-        `${window.location.origin}${projectPath}`,
-      );
+      await copyToClipboard(`${window.location.origin}${projectPath}`);
       toast("Link copied.");
     } catch {
       toast.error("Failed to copy link.");

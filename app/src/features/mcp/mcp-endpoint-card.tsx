@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
+import { copyToClipboard } from "@/utils/clipboard";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -43,7 +44,7 @@ export function McpEndpointCard({ mcpEndpoint }: McpEndpointCardProps) {
 
   const handleCopy = async (key: string, value: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyToClipboard(value);
       setCopiedKey(key);
       toast.success(`${label} copied.`);
       window.setTimeout(() => {

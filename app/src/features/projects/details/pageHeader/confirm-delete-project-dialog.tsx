@@ -1,4 +1,5 @@
 import { Check, Copy } from "lucide-react";
+import { copyToClipboard } from "@/utils/clipboard";
 import { useContext, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,10 +42,14 @@ export function DeleteProjectDialog({ open, onOpenChange }: DeleteProjectDialogP
     [input, projectName],
   );
 
-  function handleCopy() {
-    navigator.clipboard.writeText(projectName);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  async function handleCopy() {
+    try {
+      await copyToClipboard(projectName);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Failed to copy project name.");
+    }
   }
 
   function handleOpenChange(nextOpen: boolean) {
