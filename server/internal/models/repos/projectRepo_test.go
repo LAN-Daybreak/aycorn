@@ -13,7 +13,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// seedWorkflowAndFolder returns ids a project can reference.
 func seedWorkflowAndFolder(t *testing.T, db *sql.DB) (workflowID, folderID int) {
 	t.Helper()
 	res, err := db.Exec("INSERT INTO workflow (name) VALUES ('Test workflow');")
@@ -29,9 +28,9 @@ func seedWorkflowAndFolder(t *testing.T, db *sql.DB) (workflowID, folderID int) 
 	return int(wf), int(folder)
 }
 
-// A fresh DB (all migrations in one run) must yield a working project table:
-// new projects default to archived=0 / icon='folder' and can be read back.
-func TestFreshDBCreatesReadableProjects(t *testing.T) {
+// Fresh DB yields readable projects with defaults, clean schema, and no
+// leaked pool connection on missing-row lookups.
+func TestProjectRepoBasics(t *testing.T) {
 	db := openTestRepoDB(t)
 	repo := &repos.ProjectRepo{DB: db}
 	workflowID, folderID := seedWorkflowAndFolder(t, db)
@@ -40,16 +39,12 @@ func TestFreshDBCreatesReadableProjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
 	}
-
 	project, err := repo.FindOne(int(id))
 	if err != nil {
 		t.Fatalf("FindOne: %v", err)
 	}
-	if project.Archived {
-		t.Fatalf("new project is archived")
-	}
-	if project.Icon != "folder" {
-		t.Fatalf("icon = %q, want default \"folder\"", project.Icon)
+	if project.Archived || project.Icon != "folder" {
+		t.Fatalf("defaults: archived=%v icon=%q, want false/\"folder\"", project.Archived, project.Icon)
 	}
 
 	var schema string
@@ -59,9 +54,17 @@ func TestFreshDBCreatesReadableProjects(t *testing.T) {
 	if !strings.Contains(schema, "archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0, 1))") {
 		t.Fatalf("project.archived definition is corrupted:\n%s", schema)
 	}
+
+	// Missing project returns sql.ErrNoRows and does not hang the single-conn pool.
+	if _, err := repo.FindOne(999); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("FindOne(999) err = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := repo.All(nil); err != nil {
+		t.Fatalf("All after missing FindOne: %v", err)
+	}
 }
 
-// 00012 must repair rows written while the definition was corrupted.
+// Migration 00012 must repair rows written while the definition was corrupted.
 func TestRepairMigrationFixesCorruptedProjectRows(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "corrupted.db")
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
@@ -99,14 +102,10 @@ func TestRepairMigrationFixesCorruptedProjectRows(t *testing.T) {
 	}
 
 	project, err := repo.FindOne(int(id))
-	if err != nil {
-		t.Fatalf("FindOne after repair: %v", err)
-	}
-	if project.Archived || project.Icon != "folder" {
-		t.Fatalf("after repair: archived=%v icon=%q, want false/\"folder\"", project.Archived, project.Icon)
+	if err != nil || project.Archived || project.Icon != "folder" {
+		t.Fatalf("after repair: project=%+v err=%v", project, err)
 	}
 
-	// New rows get proper defaults again.
 	id2, err := repo.CreateProject(workflowID, folderID)
 	if err != nil {
 		t.Fatalf("CreateProject after repair: %v", err)
@@ -116,19 +115,5 @@ func TestRepairMigrationFixesCorruptedProjectRows(t *testing.T) {
 	}
 	if !archived.Valid || archived.Int64 != 0 || icon != "folder" {
 		t.Fatalf("new row after repair: archived=%v icon=%q", archived, icon)
-	}
-}
-
-// A missing project must be a clean sql.ErrNoRows (→ 404), and must not leak
-// the pool's single connection: the follow-up query would otherwise hang.
-func TestFindOneMissingProjectDoesNotLeakConnection(t *testing.T) {
-	db := openTestRepoDB(t)
-	repo := &repos.ProjectRepo{DB: db}
-
-	if _, err := repo.FindOne(999); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("FindOne(999) err = %v, want sql.ErrNoRows", err)
-	}
-	if _, err := repo.All(nil); err != nil {
-		t.Fatalf("All after missing FindOne: %v", err)
 	}
 }

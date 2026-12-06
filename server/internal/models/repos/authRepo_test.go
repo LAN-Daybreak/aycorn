@@ -46,70 +46,28 @@ func TestCreateSessionIfPasswordHashMatchesRejectsStaleHash(t *testing.T) {
 
 	nowMs := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	expiresAt := nowMs + int64(30*24*time.Hour/time.Millisecond)
-
-	// Creating a session with the current password hash succeeds.
-	created, err := repo.CreateSessionIfPasswordHashMatches(models.Session{
-		TokenHash:  "tok-initial",
-		UserID:     user.ID,
-		CreatedAt:  nowMs,
-		LastSeenAt: nowMs,
-		ExpiresAt:  expiresAt,
-	}, oldHash)
-	if err != nil {
-		t.Fatalf("CreateSessionIfPasswordHashMatches current hash: %v", err)
-	}
-	if !created {
-		t.Fatal("expected session creation to succeed with current password hash")
-	}
-
-	// Simulate a password change committing before a racing login inserts its session.
-	updated, err := repo.ChangePasswordAndRotateSession(
-		user.ID,
-		oldHash,
-		newHash,
-		"tok-initial",
-		nowMs,
-		models.Session{
-			TokenHash:  "tok-rotated",
+	sess := func(tok string) models.Session {
+		return models.Session{
+			TokenHash:  tok,
 			UserID:     user.ID,
 			CreatedAt:  nowMs,
 			LastSeenAt: nowMs,
 			ExpiresAt:  expiresAt,
-		},
-	)
-	if err != nil || !updated {
+		}
+	}
+
+	if created, err := repo.CreateSessionIfPasswordHashMatches(sess("tok-initial"), oldHash); err != nil || !created {
+		t.Fatalf("initial session: created=%v err=%v", created, err)
+	}
+	if updated, err := repo.ChangePasswordAndRotateSession(user.ID, oldHash, newHash, "tok-initial", nowMs, sess("tok-rotated")); err != nil || !updated {
 		t.Fatalf("ChangePasswordAndRotateSession: updated=%v err=%v", updated, err)
 	}
-
-	// Stale hash from the racing login must not create a session.
-	created, err = repo.CreateSessionIfPasswordHashMatches(models.Session{
-		TokenHash:  "tok-stale-login",
-		UserID:     user.ID,
-		CreatedAt:  nowMs,
-		LastSeenAt: nowMs,
-		ExpiresAt:  expiresAt,
-	}, oldHash)
-	if err != nil {
-		t.Fatalf("CreateSessionIfPasswordHashMatches stale hash: %v", err)
-	}
-	if created {
-		t.Fatal("expected session creation with stale password hash to fail")
+	if created, err := repo.CreateSessionIfPasswordHashMatches(sess("tok-stale"), oldHash); err != nil || created {
+		t.Fatalf("stale hash session: created=%v err=%v, want false/nil", created, err)
 	}
 
-	// Confirm the stale session row was not inserted and only the rotated session exists.
-	var staleCount int
-	if err := db.QueryRow("SELECT COUNT(*) FROM session WHERE token_hash = ?", "tok-stale-login").Scan(&staleCount); err != nil {
-		t.Fatalf("count stale session: %v", err)
-	}
-	if staleCount != 0 {
-		t.Fatalf("expected 0 stale sessions in DB, got %d", staleCount)
-	}
-
-	var totalCount int
-	if err := db.QueryRow("SELECT COUNT(*) FROM session WHERE user_id = ?", user.ID).Scan(&totalCount); err != nil {
-		t.Fatalf("count user sessions: %v", err)
-	}
-	if totalCount != 1 {
-		t.Fatalf("expected only the 1 rotated session in DB, got %d", totalCount)
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM session WHERE user_id = ?", user.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("session count = %d (err=%v), want 1 (only rotated)", count, err)
 	}
 }
