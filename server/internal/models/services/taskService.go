@@ -1,6 +1,7 @@
 package services
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -17,6 +18,10 @@ type TaskService struct {
 	// StageRepo backs the move/copy validation in taskTransferService.go:
 	// stages are workflow-scoped, so a cross-project transfer has to check them.
 	StageRepo *repos.StageRepo
+	// ProjectRepo and ChecklistRepo back project-scoped task creation and
+	// placement validation (e.g. from MCP tools).
+	ProjectRepo   *repos.ProjectRepo
+	ChecklistRepo *repos.ChecklistRepo
 	// AuthRepo backs ListAssignees so every user account appears as an assignee
 	// suggestion automatically without a separate assignee table.
 	AuthRepo *repos.AuthRepo
@@ -120,6 +125,169 @@ func (s *TaskService) CreateChecklistTask(task *models.ChecklistTask) (*models.C
 	}
 
 	return newTask, nil
+}
+
+var (
+	ErrInvalidPriority      = errors.New("priority must be Urgent, High, Medium, or Low")
+	ErrInvalidPlannedDates  = errors.New("planned_end requires planned_start and must be on or after planned_start")
+	ErrChecklistNotInProj   = errors.New("checklist does not belong to this project")
+	ErrProjectHasNoChecklst = errors.New("project has no checklists")
+	ErrInvalidTaskType      = errors.New("task type not found")
+)
+
+func isValidTaskPriority(p string) bool {
+	switch p {
+	case "Urgent", "High", "Medium", "Low":
+		return true
+	default:
+		return false
+	}
+}
+
+// CreateTaskInProject resolves project defaults (default checklist, open stage,
+// default task type) and enforces all project/workflow placement invariants
+// before inserting the task.
+func (s *TaskService) CreateTaskInProject(projectID int, task *models.ChecklistTask) (*models.ChecklistTask, error) {
+	if task.Priority == "" {
+		task.Priority = "Medium"
+	}
+	if !isValidTaskPriority(task.Priority) {
+		return nil, ErrInvalidPriority
+	}
+	if task.TimePlannedEnd != nil && (task.TimePlannedStart == nil || task.TimePlannedEnd.Before(*task.TimePlannedStart)) {
+		return nil, ErrInvalidPlannedDates
+	}
+
+	project, err := s.ProjectRepo.FindOne(projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	checklists, err := s.ChecklistRepo.InProject(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Checklist == 0 {
+		for _, cl := range checklists {
+			if cl.IsDefault {
+				task.Checklist = cl.ID
+				break
+			}
+		}
+		if task.Checklist == 0 && len(checklists) > 0 {
+			task.Checklist = checklists[0].ID
+		}
+		if task.Checklist == 0 {
+			return nil, ErrProjectHasNoChecklst
+		}
+	} else {
+		found := false
+		for _, cl := range checklists {
+			if cl.ID == task.Checklist {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, ErrChecklistNotInProj
+		}
+	}
+
+	stages, err := s.StageRepo.ByWorkflow(project.Workflow, 0)
+	if err != nil {
+		return nil, err
+	}
+	if task.Stage == 0 {
+		for _, st := range stages {
+			if st.Type == "open" {
+				task.Stage = st.ID
+				break
+			}
+		}
+		if task.Stage == 0 {
+			return nil, ErrNoOpenStage
+		}
+	} else {
+		found := false
+		for _, st := range stages {
+			if st.ID == task.Stage {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, ErrInvalidDestinationStage
+		}
+	}
+
+	if task.Type.ID != 0 && s.TaskTypeRepo != nil {
+		if _, err := s.TaskTypeRepo.FindOne(task.Type.ID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrInvalidTaskType
+			}
+			return nil, err
+		}
+	}
+
+	return s.CreateChecklistTask(task)
+}
+
+// UpdateTaskValidated checks priority, planned dates, task type, and project
+// checklist/stage placement invariants, then atomically updates the task and
+// optional body inside a single transaction.
+func (s *TaskService) UpdateTaskValidated(projectID int, updated *models.ChecklistTask, newBody *string) (bool, error) {
+	if !isValidTaskPriority(updated.Priority) {
+		return false, ErrInvalidPriority
+	}
+	if updated.TimePlannedEnd != nil && (updated.TimePlannedStart == nil || updated.TimePlannedEnd.Before(*updated.TimePlannedStart)) {
+		return false, ErrInvalidPlannedDates
+	}
+
+	project, err := s.ProjectRepo.FindOne(projectID)
+	if err != nil {
+		return false, err
+	}
+
+	stages, err := s.StageRepo.ByWorkflow(project.Workflow, 0)
+	if err != nil {
+		return false, err
+	}
+	validStage := false
+	for _, st := range stages {
+		if st.ID == updated.Stage {
+			validStage = true
+			break
+		}
+	}
+	if !validStage {
+		return false, ErrInvalidDestinationStage
+	}
+
+	checklists, err := s.ChecklistRepo.InProject(projectID)
+	if err != nil {
+		return false, err
+	}
+	validChecklist := false
+	for _, cl := range checklists {
+		if cl.ID == updated.Checklist {
+			validChecklist = true
+			break
+		}
+	}
+	if !validChecklist {
+		return false, ErrChecklistNotInProj
+	}
+
+	if s.TaskTypeRepo != nil {
+		if _, err := s.TaskTypeRepo.FindOne(updated.Type.ID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, ErrInvalidTaskType
+			}
+			return false, err
+		}
+	}
+
+	return s.TaskRepo.UpdateTaskWithBody(updated, newBody)
 }
 
 func (s *TaskService) UpdateTask(updatedTask *models.ChecklistTask) (bool, error) {

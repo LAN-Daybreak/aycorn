@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -109,7 +110,14 @@ func findAvailablePort(host string, startPort int) (net.Listener, int, error) {
 }
 
 type app struct {
+	publicURL         string
+	trustedProxies    []netip.Prefix
+	defaultLocation   *time.Location
+	mcpAllowedOrigins map[string]bool
+
 	authRepo             *repos.AuthRepo
+	tokenRepo            *repos.TokenRepo
+	oauthRepo            *repos.OAuthRepo
 	projectRepo          *repos.ProjectRepo
 	checklistRepo        *repos.ChecklistRepo
 	workflowRepo         *repos.WorkflowRepo
@@ -120,6 +128,8 @@ type app struct {
 	projectFolderRepo    *repos.ProjectFolderRepo
 
 	authService             *services.AuthService
+	tokenService            *services.TokenService
+	oauthService            *services.OAuthService
 	projectService          *services.ProjectService
 	projectFolderService    *services.ProjectFolderService
 	checklistService        *services.ChecklistService
@@ -197,6 +207,11 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "token":
+			if err := runTokenCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 	}
 
@@ -208,6 +223,8 @@ func main() {
 	log.Printf("Using database at %s", dbPath)
 
 	authRepo := &repos.AuthRepo{DB: db}
+	tokenRepo := &repos.TokenRepo{DB: db}
+	oauthRepo := &repos.OAuthRepo{DB: db}
 	projectRepo := &repos.ProjectRepo{DB: db}
 	checklistRepo := &repos.ChecklistRepo{DB: db}
 	taskRepo := &repos.TaskRepo{DB: db}
@@ -219,6 +236,8 @@ func main() {
 	projectFolderRepo := &repos.ProjectFolderRepo{DB: db}
 
 	authService := services.NewAuthService(authRepo)
+	tokenService := services.NewTokenService(tokenRepo, authRepo)
+	oauthService := services.NewOAuthService(oauthRepo, authRepo)
 	projectService := &services.ProjectService{
 		ProjectRepo:   projectRepo,
 		TaskRepo:      taskRepo,
@@ -235,10 +254,12 @@ func main() {
 		TaskRepo:      taskRepo,
 	}
 	taskService := &services.TaskService{
-		TaskRepo:     taskRepo,
-		TaskTypeRepo: taskTypeRepo,
-		StageRepo:    stageRepo,
-		AuthRepo:     authRepo,
+		TaskRepo:      taskRepo,
+		TaskTypeRepo:  taskTypeRepo,
+		StageRepo:     stageRepo,
+		ProjectRepo:   projectRepo,
+		ChecklistRepo: checklistRepo,
+		AuthRepo:      authRepo,
 	}
 	workflowService := &services.WorkflowService{
 		WorkflowRepo: workflowRepo,
@@ -266,7 +287,14 @@ func main() {
 	}
 
 	app := app{
+		publicURL:         resolvePublicURL(),
+		trustedProxies:    resolveTrustedProxies(),
+		defaultLocation:   resolveDefaultLocation(),
+		mcpAllowedOrigins: resolveMCPAllowedOrigins(),
+
 		authRepo:             authRepo,
+		tokenRepo:            tokenRepo,
+		oauthRepo:            oauthRepo,
 		projectRepo:          projectRepo,
 		checklistRepo:        checklistRepo,
 		workflowRepo:         workflowRepo,
@@ -277,6 +305,8 @@ func main() {
 		projectFolderRepo:    projectFolderRepo,
 
 		authService:             authService,
+		tokenService:            tokenService,
+		oauthService:            oauthService,
 		projectService:          projectService,
 		projectFolderService:    projectFolderService,
 		checklistService:        checklistService,

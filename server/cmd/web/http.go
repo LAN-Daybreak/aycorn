@@ -11,9 +11,10 @@ import (
 )
 
 // withCommon centralizes request logging around the whole mux in routes().
+// Logs r.URL.Path (never query strings) so OAuth codes/state are never logged.
 func withCommon(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Println(r.Method, r.RequestURI)
+		log.Println(r.Method, r.URL.Path)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -24,8 +25,8 @@ func withCommon(next http.Handler) http.Handler {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	res, err := json.Marshal(v)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 		log.Println(err.Error())
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

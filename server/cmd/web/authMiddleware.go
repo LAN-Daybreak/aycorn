@@ -6,7 +6,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -94,6 +96,13 @@ func originMatchesRequest(origin string, r *http.Request) bool {
 func withCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) && isMutatingMethod(r.Method) {
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				writeJSON(w, http.StatusForbidden, authErrorResponse{
+					Error:   "forbidden",
+					Message: "Cross-origin request rejected.",
+				})
+				return
+			}
 			if origin := r.Header.Get("Origin"); origin != "" {
 				if !originMatchesRequest(origin, r) {
 					writeJSON(w, http.StatusForbidden, authErrorResponse{
@@ -194,4 +203,81 @@ func clientIP(r *http.Request) string {
 		return addr
 	}
 	return "unknown"
+}
+
+// resolveTrustedProxies parses AYCORN_TRUSTED_PROXIES (comma-separated IPs or
+// CIDRs, e.g. "127.0.0.1/32,172.16.0.0/12,10.0.0.0/8,::1/128"). Empty by
+// default so forwarded headers cannot be spoofed when not behind a proxy.
+func resolveTrustedProxies() []netip.Prefix {
+	return parseTrustedProxies(os.Getenv("AYCORN_TRUSTED_PROXIES"))
+}
+
+func parseTrustedProxies(raw string) []netip.Prefix {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for _, entry := range strings.Split(trimmed, ",") {
+		part := strings.TrimSpace(entry)
+		if part == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(part); err == nil {
+			prefixes = append(prefixes, p)
+			continue
+		}
+		if addr, err := netip.ParseAddr(part); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+			continue
+		}
+		log.Printf("warning: ignoring invalid AYCORN_TRUSTED_PROXIES entry %q", part)
+	}
+	return prefixes
+}
+
+func isTrustedProxyAddr(addr netip.Addr, trusted []netip.Prefix) bool {
+	unmapped := addr.Unmap()
+	for _, p := range trusted {
+		if p.Contains(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+// requestClientIP resolves the caller's IP for rate limiting. When RemoteAddr
+// belongs to a configured AYCORN_TRUSTED_PROXIES CIDR, it trusts
+// CF-Connecting-IP first, then the right-most untrusted hop in X-Forwarded-For.
+func (app *app) requestClientIP(r *http.Request) string {
+	remote := clientIP(r)
+	if len(app.trustedProxies) == 0 {
+		return remote
+	}
+	remoteAddr, err := netip.ParseAddr(remote)
+	if err != nil || !isTrustedProxyAddr(remoteAddr, app.trustedProxies) {
+		return remote
+	}
+
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		if addr, err := netip.ParseAddr(cf); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate := strings.TrimSpace(parts[i])
+			addr, err := netip.ParseAddr(candidate)
+			if err != nil {
+				continue
+			}
+			if !isTrustedProxyAddr(addr, app.trustedProxies) {
+				return addr.Unmap().String()
+			}
+		}
+	}
+
+	return remote
 }

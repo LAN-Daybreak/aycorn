@@ -70,6 +70,24 @@ func (r *AuthRepo) ListUserNames() ([]string, error) {
 	return names, rows.Err()
 }
 
+func (r *AuthRepo) ListUsers() ([]models.User, error) {
+	rows, err := r.DB.Query("SELECT id, email, name, created_at FROM user ORDER BY id;")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	users := []models.User{}
+	for rows.Next() {
+		var u models.User
+		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
 // CreateSessionIfPasswordHashMatches inserts a session only if the user still
 // exists with expectedPasswordHash, preventing a concurrent password change
 // from leaving behind a session created from a stale password check.
@@ -169,6 +187,15 @@ func (r *AuthRepo) ChangePasswordAndRotateSession(
 	}
 
 	if _, err := tx.Exec("DELETE FROM session WHERE user_id = ?;", userID); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec("DELETE FROM api_token WHERE user_id = ?;", userID); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(
+		"UPDATE oauth_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL;",
+		nowMs, userID,
+	); err != nil {
 		return false, err
 	}
 

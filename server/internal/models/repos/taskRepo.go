@@ -209,6 +209,65 @@ func (repo *TaskRepo) UpdateTaskBody(taskId int, body string) (bool, error) {
 	return rowsAffected > 0, nil
 }
 
+// UpdateTaskWithBody updates a task's metadata and (when newBody != nil) its
+// body inside a single transaction so partial updates cannot occur.
+func (repo *TaskRepo) UpdateTaskWithBody(task *models.ChecklistTask, newBody *string) (bool, error) {
+	tx, err := repo.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.Exec(`
+		UPDATE task SET
+			name = ?,
+			checklist = ?,
+			timePlannedStart = ?,
+			timePlannedEnd = ?,
+			hasTimePlannedStart = ?,
+			hasTimePlannedEnd = ?,
+			timeCompleted = ?,
+			assignee = ?,
+			priority = ?,
+			type = ?,
+			stage = ?
+		WHERE id = ?;`,
+		task.Name,
+		task.Checklist,
+		timefmt.Format(task.TimePlannedStart),
+		timefmt.Format(task.TimePlannedEnd),
+		task.HasTimePlannedStart,
+		task.HasTimePlannedEnd,
+		timefmt.Format(task.TimeCompleted),
+		task.Assignee,
+		task.Priority,
+		task.Type.ID,
+		task.Stage,
+		task.ID,
+	)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if affected == 0 {
+		return false, nil
+	}
+
+	if newBody != nil {
+		if _, err := tx.Exec(`UPDATE task SET body = ? WHERE id = ?;`, *newBody, task.ID); err != nil {
+			return false, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 	query := `
 		SELECT

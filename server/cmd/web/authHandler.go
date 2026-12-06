@@ -33,7 +33,7 @@ func (app *app) postAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, token, maxAge, err := app.authService.Login(clientIP(r), body.Email, body.Password)
+	user, token, maxAge, err := app.authService.Login(app.requestClientIP(r), body.Email, body.Password)
 	if err != nil {
 		var rlErr *services.RateLimitError
 		if errors.As(err, &rlErr) {
@@ -133,7 +133,7 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newToken, maxAge, err := app.authService.ChangePassword(
-		clientIP(r),
+		app.requestClientIP(r),
 		user.ID,
 		cookie.Value,
 		body.Current,
