@@ -172,7 +172,7 @@ func testDomain(t *testing.T, db *sql.DB) {
 	wantErr(t, errOf(taskSvc.BulkMove([]int{t1.ID}, clB, nil)), ErrDestinationStageRequired)
 	wantErr(t, errOf(taskSvc.BulkMove([]int{t1.ID}, clB, &aOpen)), ErrInvalidDestinationStage)
 	wantBulk(1, 1)(taskSvc.BulkMove([]int{t1.ID, 9999}, clB, &bDoing))
-	if moved := getTask(t1.ID); moved.Checklist != clB || moved.Stage != bDoing {
+	if moved := getTask(t1.ID); moved.Checklist != clB || moved.Stage != bDoing || moved.Priority != "High" {
 		t.Fatalf("moved = %+v", moved)
 	}
 	wantBulk(1, 1)(taskSvc.BulkDelete([]int{crossID, crossID, 9999}))
@@ -187,15 +187,15 @@ func testDomain(t *testing.T, db *sql.DB) {
 		t.Fatalf("post-switch: wf=%d t2=%d unmapped=%d", projAfter.Workflow, t2After.Stage, unmappedAfter.Stage)
 	}
 
-	// ListAssignees: user spelling wins on case collisions, trims, excludes blanks/NULL, sorts.
+	// ListAssignees: user spelling wins on case collisions, trims, excludes blanks/NULL, sorts case-insensitively.
 	testdb.MustExec(t, db, `INSERT INTO user (email, name, password_hash) VALUES
-		('a@example.invalid', '  Alice Smith  ', 'x'), ('d@example.invalid', 'devon', 'x'), ('b@example.invalid', '   ', 'x');`)
+		('a@example.invalid', '  Alice Smith  ', 'x'), ('d@example.invalid', 'ben', 'x'), ('b@example.invalid', '   ', 'x');`)
 	newTask(clB, bOpen, "blank-task", "   ")
 	testdb.MustExec(t, db, "UPDATE task SET assignee = NULL WHERE id = ?", newTask(clB, bOpen, "null-task", "").ID)
-	newTask(clB, bOpen, "devon-task", "Devon")
+	newTask(clB, bOpen, "ben-task", "Ben")
 	gotAssignees, err := taskSvc.ListAssignees()
 	testdb.NoErr(t, err)
-	if want := []string{"Alice Smith", "Contractor Bob", "devon"}; !slices.Equal(gotAssignees, want) {
+	if want := []string{"Alice Smith", "ben", "Contractor Bob"}; !slices.Equal(gotAssignees, want) {
 		t.Fatalf("ListAssignees = %v, want %v", gotAssignees, want)
 	}
 }

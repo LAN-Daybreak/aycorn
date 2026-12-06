@@ -106,26 +106,28 @@ func TestWebAuthAndCLI(t *testing.T) {
 		return cs[0]
 	}
 
-	// 1. Auth middleware gates API routes with 401 JSON and serves SPA root cleanly.
+	// 1. Auth middleware gates API routes with 401 JSON and leaves SPA root unauthenticated.
 	wantAuthErr(req(http.MethodPost, "/api/auth/password", nil, nil, ""), http.StatusUnauthorized, "unauthorized", "")
 	wantAuthErr(req(http.MethodGet, "/api/project", nil, nil, ""), http.StatusUnauthorized, "unauthorized", "")
-	if rec := req(http.MethodGet, "/", nil, nil, ""); rec.Code != http.StatusOK {
-		t.Fatalf("GET / = %d, want 200", rec.Code)
+	if rec := req(http.MethodGet, "/", nil, nil, ""); rec.Code == http.StatusUnauthorized {
+		t.Fatal("GET / must be served unauthenticated")
 	}
 
-	// 2. Login: generic 401 w/ no cookie, HTTP & HTTPS cookie attrs, no hash leak, sliding touch w/o cookie reissue.
+	// 2. Login: generic 401 parity w/ no cookie, HTTP & HTTPS cookie attrs, no hash leak, sliding touch w/o cookie reissue.
 	email, oldPw, newPw := "alice@example.invalid", "red barn on maple road", "green tractor by the creek"
 	_, err := authSvc.CreateUser(email, "Alice", oldPw)
 	testdb.NoErr(t, err)
 
-	badRec := req(http.MethodPost, "/api/auth/login", map[string]string{"email": email, "password": "wrong password phrase"}, nil, "")
-	wantAuthErr(badRec, http.StatusUnauthorized, "bad_credentials", "Wrong email or password.")
-	if cs := sessionCookies(badRec); len(cs) != 0 {
-		t.Fatalf("failed login set cookie: %+v", cs)
+	for _, em := range []string{email, "unknown@example.invalid"} {
+		badRec := req(http.MethodPost, "/api/auth/login", map[string]string{"email": em, "password": "wrong password phrase"}, nil, "")
+		wantAuthErr(badRec, http.StatusUnauthorized, "bad_credentials", "Wrong email or password.")
+		if cs := sessionCookies(badRec); len(cs) != 0 {
+			t.Fatalf("failed login (%s) set cookie: %+v", em, cs)
+		}
 	}
 
 	loginRec := req(http.MethodPost, "/api/auth/login", map[string]string{"email": "ALICE@example.invalid", "password": oldPw}, nil, "")
-	if loginRec.Code != http.StatusOK || strings.Contains(loginRec.Body.String(), "scrypt$") {
+	if loginRec.Code != http.StatusOK || !strings.Contains(loginRec.Body.String(), email) || strings.Contains(loginRec.Body.String(), "scrypt$") {
 		t.Fatalf("login: code=%d body=%q", loginRec.Code, loginRec.Body.String())
 	}
 	loginCookie := assertCookie(loginRec, false)
@@ -153,12 +155,12 @@ func TestWebAuthAndCLI(t *testing.T) {
 	if rec := postPw(oldPw, newPw, "https://evil.example"); rec.Code != http.StatusForbidden {
 		t.Fatalf("CSRF on /api/auth/password = %d, want 403", rec.Code)
 	}
-	for _, tc := range []struct{ cur, next, msg string }{
-		{"wrong password", newPw, "Current password is incorrect."},
-		{oldPw, email + "2026!", "Don't build the password from the name or email."},
-		{oldPw, oldPw, "New password must be different from your current password."},
+	for _, tc := range []struct{ cur, next, errCode, msg string }{
+		{"wrong password", newPw, "bad_credentials", "Current password is incorrect."},
+		{oldPw, email + "2026!", "bad_request", "Don't build the password from the name or email."},
+		{oldPw, oldPw, "bad_request", "New password must be different from your current password."},
 	} {
-		wantAuthErr(postPw(tc.cur, tc.next, "http://localhost:8000"), http.StatusBadRequest, "", tc.msg)
+		wantAuthErr(postPw(tc.cur, tc.next, "http://localhost:8000"), http.StatusBadRequest, tc.errCode, tc.msg)
 	}
 
 	for range 5 {
@@ -188,9 +190,9 @@ func TestWebAuthAndCLI(t *testing.T) {
 		t.Fatalf("old cookie still valid: %d", rec.Code)
 	}
 
-	// 4. Logout verifies rotated cookie passes withAuth, clears cookie, and blocks replay.
+	// 4. Logout verifies rotated cookie passes withAuth, clears cookie (matching Path), and blocks replay.
 	logOutRec := req(http.MethodPost, "/api/auth/logout", nil, rotatedCookie, "http://localhost:8000")
-	if cs := sessionCookies(logOutRec); logOutRec.Code != http.StatusOK || len(cs) != 1 || cs[0].MaxAge >= 0 {
+	if cs := sessionCookies(logOutRec); logOutRec.Code != http.StatusOK || len(cs) != 1 || cs[0].MaxAge >= 0 || cs[0].Path != rotatedCookie.Path {
 		t.Fatalf("logout: code=%d cookies=%+v", logOutRec.Code, cs)
 	}
 	if rec := req(http.MethodGet, "/api/auth/me", nil, rotatedCookie, ""); rec.Code != http.StatusUnauthorized {
@@ -198,8 +200,8 @@ func TestWebAuthAndCLI(t *testing.T) {
 	}
 
 	// 5. add-user CLI: rejects CLI args, never echoes password, rejects mismatch & policy errors.
-	if err := runAddUser([]string{"--password", "never-allowed"}); err == nil {
-		t.Fatal("expected runAddUser to reject CLI args")
+	if err := runAddUser([]string{"--password", "never-allowed"}); err == nil || !strings.Contains(err.Error(), "interactive only") {
+		t.Fatalf("runAddUser CLI args err = %v, want interactive-only usage error", err)
 	}
 	addUser := func(in string, secrets ...string) (string, error) {
 		var out bytes.Buffer

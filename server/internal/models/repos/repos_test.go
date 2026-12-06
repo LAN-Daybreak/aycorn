@@ -74,8 +74,9 @@ func TestRepos(t *testing.T) {
 		t.Fatalf("stale session: ok=%v err=%v, want false/nil", ok, err)
 	}
 	var count int
-	testdb.NoErr(t, db.QueryRow("SELECT COUNT(*) FROM session WHERE user_id = ?", user.ID).Scan(&count))
-	if count != 1 {
-		t.Fatalf("session count = %d, want 1", count)
+	var soleTok string
+	testdb.NoErr(t, db.QueryRow("SELECT COUNT(*), MIN(token_hash) FROM session WHERE user_id = ?", user.ID).Scan(&count, &soleTok))
+	if count != 1 || soleTok != "tok-rot" {
+		t.Fatalf("sessions = (%d, %q), want (1, tok-rot)", count, soleTok)
 	}
 }

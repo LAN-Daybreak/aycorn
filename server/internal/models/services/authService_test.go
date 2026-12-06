@@ -101,15 +101,19 @@ func TestLockoutWindowMathAndRateLimit(t *testing.T) {
 	svc := &AuthService{Now: func() time.Time { return now }}
 	for i := range RateLimitMax + 25 {
 		if i == RateLimitMax {
-			now = now.Add(time.Millisecond)
+			now = base.Add(RateLimitWindow / 2)
 		}
 		if svc.AllowRequest("198.51.100.5") != (i < RateLimitMax) {
 			t.Fatalf("AllowRequest(%d) unexpected", i)
 		}
 	}
-	now = now.Add(RateLimitWindow)
-	if !svc.AllowRequest("198.51.100.5") {
-		t.Fatal("rejected flood must not extend rate limit window")
+	// Advance to base + RateLimitWindow (only half a window past the flood):
+	// rejected flood hits must not have extended the window, so full quota returns.
+	now = base.Add(RateLimitWindow)
+	for i := range RateLimitMax {
+		if !svc.AllowRequest("198.51.100.5") {
+			t.Fatalf("full quota not restored at request %d after flood", i+1)
+		}
 	}
 }
 
@@ -123,14 +127,15 @@ func testAuthService(t *testing.T, db *sql.DB) {
 	svc.Now = func() time.Time { return now }
 	svc.FailureDelay = func() { delayCalls++ }
 
-	seedFailures := func(ip, acct string, n int) {
+	seedFailuresAt := func(ip, acct string, n int, at time.Time) {
 		t.Helper()
 		for range n {
 			testdb.MustExec(t, db,
 				`INSERT INTO login_attempt (at, ip, account, success, reason) VALUES (?, ?, ?, 0, 'bad_credentials')`,
-				now.UnixMilli(), ip, acct)
+				at.UnixMilli(), ip, acct)
 		}
 	}
+	seedFailures := func(ip, acct string, n int) { seedFailuresAt(ip, acct, n, now) }
 	wantDelay := func(n int) {
 		t.Helper()
 		if delayCalls != n {
@@ -216,10 +221,16 @@ func testAuthService(t *testing.T, db *sql.DB) {
 	wantDelay(1)
 	assertLocked(loginErr("198.51.100.99", "GHOST@example.invalid", "wrong"), "locked_account")
 
-	// Both IP (15m) and account (24h) locked -> CheckLock reports the longer 24h lock.
-	seedFailures("198.51.100.7", "both@example.invalid", 20)
+	// Both IP (15m) and account (24h) locked -> CheckLock reports the longer 24h lock,
+	// and keeps holding after the older 10 failures age past the 24h window (proving 48h SQL lookback).
+	seedFailuresAt("198.51.100.8", "both@example.invalid", 10, now.Add(-23*time.Hour))
+	seedFailures("198.51.100.7", "both@example.invalid", 10)
 	if lock, err := svc.CheckLock("198.51.100.7", "both@example.invalid"); err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds < int((23*time.Hour).Seconds()) {
 		t.Fatalf("CheckLock both locked = (%+v, %v), want locked_account ~24h", lock, err)
+	}
+	now = now.Add(2 * time.Hour)
+	if lock, err := svc.CheckLock("198.51.100.7", "both@example.invalid"); err != nil || lock == nil || lock.Reason != "locked_account" || lock.RetryAfterSeconds < int((21*time.Hour).Seconds()) {
+		t.Fatalf("CheckLock after +2h lookback = (%+v, %v), want locked_account ~22h", lock, err)
 	}
 
 	// 3. ChangePassword: empty/wrong current share lockout with Login, rotation revokes all sessions.
