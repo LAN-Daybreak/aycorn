@@ -1,137 +1,97 @@
 # Aycorn Frontend — Agent Instructions
 
-Loaded when working in `app/`. Read alongside the root [`CLAUDE.md`](../CLAUDE.md) (cross-cutting rules, the Bulk Actions contract, the edit-in-place / create-empty UX philosophy).
+Frontend-only rules. Cross-layer contracts, commands, and UX invariants live in the root [`CLAUDE.md`](../CLAUDE.md). Paths below are relative to `app/src/`.
 
----
+## Placement
 
-## Project Structure
+| What | Where |
+|---|---|
+| Domain UI, hooks, wire types, query hooks | `features/<owner>/` (queries in `features/<owner>/queries/`), even when consumed by other features |
+| Domain-neutral hooks | `hooks/` |
+| Pure utilities | `utils/` |
+| Library adapters (`cn`) | `lib/` |
+| shadcn/registry primitives | `components/ui/` — primitives only, no domain logic |
+| Truly cross-domain types (e.g. `BulkResult`) | `types/types.ts` |
 
-```
-src/
-  components/     # legacy shared components (migrating away from this)
-  features/       # preferred — organize files by the feature that uses them
-  hooks/          # global hooks used across multiple features
-  utils/          # global utils used across multiple features
-  queries/        # global TanStack Query hooks (grouped by feature)
-```
+- `components/` (non-ui), `queries/`, and `contexts/` are legacy. Don't add to them; move a file to its owning feature when you substantially edit it.
+- Shared widgets for a feature live at the feature root — sibling sub-views don't import from each other.
+- Split a component past ~250 lines or when it mixes rendering, mutation orchestration, and interaction state — by purpose, not into micro-files.
 
-**Migration direction:** New code goes in `src/features/<feature-name>/`. As existing hooks, utils, and queries become clearly feature-specific, migrate them there. Keep things in the global directories only if they're genuinely shared across features.
+## TypeScript & React
 
----
+- Function components only; declare components with `function Name()`, everything else as `const name = () => {}`.
+- One component per file; children go in a directory named after the parent (e.g. `features/relationship-types/relationship-types-data-table.tsx` + `relationship-types-data-table/`).
+- `@/` imports only; no barrel files; `type` over `interface`; no `any` (use `unknown` and narrow).
+- No Zod/runtime-validation libraries. Validate at boundaries by hand (route search, wire mappers).
 
-## React & TypeScript Rules
+## Server data (TanStack Query)
 
-- **Functional components only.** No class components.
-- **No barrel files** (`index.ts` re-exports). Import directly from the source file.
-- **Always use `@/` path aliases** — never relative paths in `.ts`/`.tsx` files.
-  - ✅ `import { useProjects } from "@/hooks/useProjects"`
-  - ❌ `import { useProjects } from "../../hooks/useProjects"`
-- Prefer `type` over `interface` for all type definitions.
-- **Never use `any`.** If a type is unknown, use `unknown` and narrow it.
-- No Zod or runtime validation — keep it simple.
+- **Never inline `useQuery`/`useMutation` in components.** One hook file per endpoint group owns the URL, query key, serialization, invalidation, and outcome toast.
+- **One owning mutation per endpoint.** Don't create a second hook for the same endpoint with different invalidation — extend the owner. It invalidates every affected key (lists, details, facets, pickers).
+- Use `useQueryClient()` inside hooks; never import `queryClient` from `main.tsx`.
+- **HTTP:** check `res.ok` before decoding; read the error body (JSON or text) like `features/auth/queries/useAuthQuery.ts`; verify endpoint-specific success payloads (a JSON `false` is not success); pass the query `signal` to `fetch`.
+- 401 handling is centralized in `features/auth/auth-session.ts` (`installAuthFetchInterceptor`, `isUnauthorizedError`) plus the cache `onError` hooks in `main.tsx`. Don't handle 401 per hook. Inline `400`s (e.g. password policy) are rendered by the form.
+- **Wire types vs domain types:** list payloads omit `Body`; detail sends it as a JSON string. Keep list, detail, and write payload types separate and normalize in the query hook — don't widen `Task` to fit.
+- Derive request params and the query key from the same normalized filter object (`features/task-filters/hooks/useTaskFilters.ts`, `features/task-filters/date-params.ts`).
+- **No optimistic updates** — wait for the server. Two carve-outs, both revert to server state on error: dnd-kit reorder/move (reference: `features/workflows/details/stage-list.tsx`) and toggle switches.
+- Bulk outcomes: call `bulkResultToast` once per action with the server's counts.
 
----
+## Client state & routing
 
-## State Management
+- Server state stays in TanStack Query. React Context holds feature UI state only — never a mutable mirror of query data. No Zustand/Redux.
+- Validate route params/search in `validateSearch` (reference: `routes/upcoming.tsx`); don't cast.
+- Per-viewer persistence uses the existing `useLocalStorage` (currently in `features/calendar/hooks.ts`; move it to `hooks/` when touched).
 
-- **Client state** lives in React Contexts. Don't introduce Zustand, Redux, or other state libraries.
-- **Server state** is fetched via TanStack Query. Queries are grouped into hooks by feature (e.g., `useTaskQueries`, `useProjectQueries`).
-- **Always wait for server confirmation** before updating UI — no optimistic updates. **Two carve-outs:**
-  1. drag-reorder / drag-move (dnd-kit): Reordering must feel instant, so update local order on drop, fire the mutation, and **revert to server state on error**. This applies to single and bulk drag (see `stage-list.tsx`).
-  2. Toggle switches for boolean/membership state: the animation is what makes a toggle feel responsive, so update local state immediately and revert on error.
-- **TanStack queries and mutations must live in a dedicated hook file** under `queries/` (or the feature's `queries/` folder). Never write `useQuery` / `useMutation` inline in a component. Components consume the hook; the hook owns the URL, the cache key, and the invalidations. This keeps fetch logic out of the render tree and makes it reusable across components.
+## UI
 
----
+- **Compose existing primitives before writing new ones.** Install missing shadcn components with `npx shadcn@latest add <component>`; never hand-author a Radix wrapper.
 
-## Styling & Components
+| Need | Use |
+|---|---|
+| Modal form / confirmation | `Dialog` / `AlertDialog` |
+| Task or filter side panel | `Drawer` (+ `FilterDrawerFrame` for filters) |
+| Mobile sidebar | `Sheet` |
+| Searchable picker | `Popover` + `Command`; multi: `MultiSelectCombobox` |
+| Dates | `DatePickerInput`, `DateRangePicker`; formatting in `utils/date.ts` |
+| Inline rename | `EditableHeader` + `useFocusAndSelect` |
+| Loading / empty | `Skeleton` / `Empty` |
+| Task bits | `TaskAssignee`, `TaskTypeBadge`, `sharedTaskType` |
+| Data-driven colors | `features/stage/stage-palette.ts` |
 
-- Use **Tailwind CSS** for all styling. No CSS modules, no styled-components.
-- If **shadcn/ui** has a component for something, use it — don't write a custom component from scratch.
-- **Adding shadcn components** — always use the shadcn CLI (`npx shadcn@latest add <component>`) to install. It writes the component file into `src/components/ui/` and installs the right peer deps. Don't `npm install` the radix package by hand or hand-author the wrapper file.
-- Loading states and empty states are handled per-component. If a shared pattern becomes obvious (e.g., a skeleton wrapper used in 3+ places), flag it as a refactor opportunity but don't abstract prematurely.
-- **Truncated text always gets a tooltip.** Whenever text is truncated (via `truncate` or `line-clamp-*`), wrap it in a `<Tooltip>` that shows the full text. Only render the `<TooltipContent>` when there's actually content to show.
-- **Frontend error handling:** show a toast notification on any failed action. Don't silently swallow errors.
+- **Styling:** Tailwind only. Semantic tokens from `index.css` for chrome (`bg-background`, `text-muted-foreground`, `border-border`…) — no palette colors, no undefined legacy tokens (`bg-bg-secondary`, `text-t-primary`). Data colors come only from `stage-palette.ts` literal classes. `cn()` for conditional classes. Lucide icons. Inline `style` only for computed geometry or library APIs.
+- **States:** distinguish pending (skeleton), empty, filtered-empty, and error. Never render "No X yet" while loading.
+- **Errors:** every failed action shows a toast; never swallow.
+- **Truncated text** (`truncate`, `line-clamp-*`) gets a `Tooltip` with the full text, rendered only when there is content.
+- **A11y:** every interactive element is a native `<button>`/link with an accessible name and visible focus. No click-only `div`s.
+- **Forms** (rare — see auto-save rule): native `<form>`, labeled inputs, inline validation, duplicate-submit guard (`features/auth/login-page.tsx`, `features/auth/change-password-form.tsx`).
 
----
+## Bulk selection & toolbars
 
-## Frontend Gotcha: portal'd dialogs/menus bubble through the React tree
+- Toolbars build on `components/bulk-actions-toolbar-base.tsx`, which owns the container, animation, "{n} selected", clear button, and Delete + confirm. Feature toolbars pass callbacks and add only their action buttons.
+- Drag-select comes from `PageContent` (`components/page/Page.tsx`) via `hooks/useSelection.tsx`. Items use `useSharedSelection().getItemProps(id)` and `selectedItemClasses({ ring })` (`ring: false` for table rows). Reference: `components/project/views/kanbanView/kanban-item.tsx`.
+- Multi-drag goes through `wrapDragStart` / `wrapDragEnd(consumer, bulkHandler)`.
+- **Every dnd-kit draggable carries `data-task-card=""`** (and handles `data-drag-handle=""`), even if not selectable — otherwise the selection rectangle appears mid-drag.
 
-Radix primitives (`AlertDialog`, `DropdownMenu`, etc., via shadcn) render their content through a **portal** — it's elsewhere in the DOM, but React **synthetic events still bubble through the React component tree**, not the DOM tree.
+## Drag & drop
 
-Consequence: a dialog/menu rendered as a child of a click-to-navigate `Card` (or any element with an `onClick`) will fire that parent handler when the user clicks *inside the dialog*. This bit the workflow cards (clicking "Delete" in the confirm dialog navigated to the workflow page).
+- Desktop: whole card is the drag target. Mobile: only a grip handle — split `onTouchStart` out of `listeners` onto a `<button data-drag-handle="" style={{ touchAction: "none" }}>` with `hidden pointer-coarse:flex`. References: `kanban-item.tsx`, `features/task-types/task-type-card.tsx`.
+- Click-to-edit inside a draggable relies on `PointerSensor` `activationConstraint: { distance: 4 }` — don't stop `onPointerDown` propagation. Do stop `onKeyDown` propagation on editables so app shortcuts don't fire.
+- Always register `KeyboardSensor` (reference: `features/projects/projects-page.tsx`).
+- Add `cursor-text` to an `EditableHeader` inside a `cursor-grab` container.
+- `EditableHeader`: always rendered on leaf cards; rendered only while `isEditing` on navigation cards (e.g. `features/workflows/list/workflow-card.tsx`) so clicks still navigate.
 
-Fix: render the dialog/menu as a **sibling** of the clickable container, not a descendant of it (lift it out and use a fragment). This pattern recurs here because cards navigate on click and commonly contain a menu + confirm dialog.
+## Gotchas
 
----
+- **Portalled overlays bubble through the React tree.** A dialog/menu rendered inside a clickable card fires the card's `onClick`. Render it as a sibling of the clickable element (fragment), not a descendant.
+- **Task types are global** — every type is usable on every task. Pickers use `useTaskTypesQuery()`; `useProjectTaskTypesQuery(projectId)` only feeds project filters (types already in use). `features/task/properties/select-task-type.tsx` renders an "Uncategorized" group; the task types page does not.
+- **Assignees:** pickers use `useAssigneesQuery()` (users ∪ task assignees); filter drawers use `useTaskFacetsQuery()` (task values only). Mutations that can introduce a new assignee invalidate `["assignees"]`.
+- `features/task/task-editor-drawer.tsx` commits the editor explicitly before close resets context — keep that when deduplicating it with `features/task/task-page/`.
 
-## Code Style
+## Do not copy
 
-- **File length:** Aim for short-to-moderate. If a file is getting long, split it by purpose (not just by line count).
-- **One component per file.** Each component lives in its own file. If a component has dependent / child components, put them in a directory named after the parent (without the extension) alongside the parent file. Example: `projects-data-table.tsx` lives next to a `table/` directory that contains its child components like `sortable-header.tsx` and `project-row-actions.tsx`.
-- **Function declaration style.** Components are declared with `function Name() {}`. Every other function — event handlers, helpers, and anything else defined inside a component or module — uses `const name = () => {}`. This makes components visually distinct from the handlers and helpers around them.
-- **Naming:** Clear and descriptive. One word is great if it's unambiguous; use more words if needed for clarity. Never sacrifice clarity for brevity.
-- **Abstraction:** Accept some repetition to keep readability. Abstract into hooks wherever it makes sense — hooks are the primary abstraction mechanism on the frontend.
-- **Dependencies:**
-  - Small things → write it yourself.
-  - Bigger things (calendar, rich text, etc.) → prefer a shadcn-style owned copy in the codebase over a runtime library dependency.
-  - Last resort → a library (used for things like DnD that are complex and edge-case-heavy).
-
----
-
-## Drag & DnD Patterns
-
-### Desktop whole-card / mobile handle-only
-
-For card-like surfaces that are dnd-kit-draggable, use this split:
-- **Desktop:** the whole card is the drag target. Apply dnd-kit's pointer listeners (everything except `onTouchStart`) to the card's outer element.
-- **Mobile:** only a grip handle is draggable. Pull `onTouchStart` out of the listeners and put it on a `<button data-drag-handle="" style={{ touchAction: "none" }}>` that is `hidden pointer-coarse:flex`. The rest of the card is not a drag surface on touch.
-
-```tsx
-const { onTouchStart, ...pointerListeners } = (listeners ?? {}) as {
-  onTouchStart?: React.TouchEventHandler;
-} & Record<string, (e: React.SyntheticEvent) => void>;
-```
-
-`kanban-item.tsx` and `task-type-card.tsx` are the references.
-
-### Click-to-edit coexisting with drag
-
-Do **not** use `onPointerDown` stop-propagation on editable areas inside a draggable card to prevent accidental drags. Instead, rely on dnd-kit's `activationConstraint: { distance: 4 }` on the `PointerSensor`. A short click (pointer-down + pointer-up without moving 4 px) focuses the editable naturally. A drag only activates after 4 px of movement. Stop-propagation on `onPointerDown` would break drag-from-title, which should work.
-
-Do keep `onKeyDown` stop-propagation on editable containers so app-level keyboard shortcuts don't fire while the user is typing.
-
-Add `cursor-text` to the `EditableHeader` className when it lives inside a `cursor-grab` container — otherwise the grab cursor cascades in and the text cursor never appears on hover.
-
-### When to always-render `EditableHeader` vs. render conditionally
-
-- **Leaf cards** (clicking the card does nothing, or only opens an inline edit): always render `EditableHeader` directly. The component handles its own placeholder via CSS and has its own hover styling. No need to swap between a static `<span>` and an editable — the conditional swap loses the placeholder and hover affordance.
-- **Navigation cards** (clicking the card navigates somewhere, like `workflow-card.tsx`): render `EditableHeader` conditionally, only when `isEditing` is true. When the card navigates on click, the primary click action is navigation — always-on contenteditable would intercept clicks and prevent navigation.
-
----
-
-## Feature Notes
-
-### Authentication (`features/auth/`)
-
-- **Auth gate (`auth-gate.tsx`)**: Wraps `<RouterProvider>` in `src/main.tsx`. On load, `useAuthMeQuery()` calls `GET /api/auth/me`; while pending it renders a centered spinner, on `401` (`null` user) it renders `<LoginPage />`, and on login success `useAuthMutations().login` sets the `["auth", "me"]` cache entry and invalidates all other queries so the app mounts with fresh data.
-- **Central 401 handling (`auth-session.ts` + `main.tsx`)**: Existing feature query/mutation hooks call raw `fetch("/api/...")` directly. To handle expired sessions centrally without editing every hook, `installAuthFetchInterceptor` wraps `window.fetch` once at startup and transitions back to `<LoginPage />` (clearing non-auth queries and setting `["auth", "me"]` to `null`) whenever any protected `/api/*` request returns `401`. `QueryCache` and `MutationCache` `onError` in `main.tsx` also check `isUnauthorizedError` (`HttpError` with `status === 401`) as defense-in-depth.
-- **Profile & password change (`/profile`, `profile-account-card.tsx`, `change-password-form.tsx`)**: Shows the signed-in user's read-only name and email alongside a "Change password" form (current, new, confirm) powered by `useChangePasswordMutation()` (`POST /api/auth/password`, invalidating `["auth", "me"]` on success). This form is a deliberate exception to the auto-save rule because changing a password requires confirming the current password. `400` validation/policy errors render inline without triggering the central `401` handler, while a `401` still returns to `<LoginPage />`.
-- **Sidebar footer (`sidebar-user-footer.tsx`)**: Rendered in `AppSidebar`'s `<SidebarFooter>`, showing a keyboard-reachable link (avatar initials, truncated name/email with tooltips) to `/profile` and a "Sign out" button calling `POST /api/auth/logout`.
-- **Cookies & Vite proxy**: All API calls are same-origin (`/api/*`), so cookies are sent automatically (`credentials: "same-origin"`), and Vite's dev proxy forwards `Cookie` / `Set-Cookie` and preserves `Host` to match the backend's `Origin` CSRF check.
-
-### Task Types (`features/task-types/`)
-
-Task types belong to categories (`TaskTypeCategory`). The global task types page (`/task-types`) renders a collapsible, reorderable category section per category, each containing a card grid. Task type ordering within categories is deferred.
-
-**Every task type is usable on every task in every project.** There is no per-project enablement — creating a type on `/task-types` makes it immediately available everywhere. Category is the only grouping, and `select-task-type.tsx` renders one `CommandGroup` per category so the picker stays scannable as the list grows. `task_type.category` is nullable, so that selector also renders an "Uncategorized" group; the task types page does not, and silently hides such types.
-
-Two query hooks look similar but answer different questions:
-- `useTaskTypesQuery()` — every type, globally. This is what a picker should use.
-- `useProjectTaskTypesQuery(projectId)` — only the types that a task in that project *already uses*. Availability is not project-scoped, so this exists purely to keep the project's type **filters** from listing options that match nothing.
-
-`Task.Type` is an object in the client cache but a numeric column on the wire. Bulk changes travel as `Partial<Task>` (so optimistic patches stay well-shaped) and are converted at the fetch boundary by `toWireChanges` in `features/task/shared/shared-task-type.ts`, which also exports `sharedTaskType` for the by-ID mixed-selection check both bulk toolbars need.
-
-### Assignee Picker (`features/task/properties/task-assignee.tsx`)
-
-- **Query hook (`features/task/queries/useAssigneesQuery.ts`)**: `useAssigneesQuery()` fetches `GET /api/assignees` (`ASSIGNEES_QUERY_KEY = ["assignees"]`) for the picker's suggestions (all user account names merged with distinct task assignees). Invalidated by `useTaskMutation` and `useUpcomingBulkMutation` so newly typed assignees appear immediately without reload. Filter drawers keep using `useTaskFacetsQuery` so they only list assignees present on tasks.
-- **Combobox (`task-assignee.tsx`)**: Built with shadcn `Popover` (`PopoverAnchor` + `PopoverContent`) and `Command` (`shouldFilter={false}`), preserving free-text entry and both controlled (bulk toolbars) and uncontrolled (`TaskContext`) modes. Shows the signed-in user first with `(you)` via `useAuthMeQuery()`, supports full keyboard control (Arrows + Enter, Enter for custom text, Escape reverts without saving, Tab moves focus normally), and tracks committed state so selection/Enter never double-saves on blur.
+- The three `NewTaskEditorDrawer` copies, the two `DeleteProjectDialog`s, kanban vs list assignee pills, `components/project/views/listView/list-view/list-view-task-name.tsx` (use `EditableHeader`) — consolidate instead of adding another.
+- Bulk mutations split across `queries/useTaskMutation.ts` and `features/upcoming/queries/useUpcomingBulkMutation.ts` (divergent invalidation), and broad optimistic cache rewrites in `useTaskMutation.ts`.
+- JSON decoding without `res.ok` (`queries/useTaskQuery.ts`, `queries/useChecklistMutation.ts`); duplicated fetch boilerplate in `features/projects/queries/useProjectFolderMutation.ts` / `features/task-types/queries/useTaskTypeCategoryMutation.ts`.
+- Mutable entity mirrors in `contexts/`; the unvalidated search cast in `routes/project.$projectId.tsx`.
+- `features/calendar/helpers.ts` (monolith), `features/calendar/schemas.ts`, local color maps (`features/calendar/views/weekView/event-block.tsx`), click-only `div`s in the week view, `components/ui/responsive-modal.tsx`, `components/ui/date-time-picker.tsx`.
+- The grouped DnD controller duplicated in `features/projects/projects-page.tsx` / `features/task-types/task-types-page.tsx`.
