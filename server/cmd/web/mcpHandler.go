@@ -62,7 +62,7 @@ func (app *app) publicBaseURL(r *http.Request) string {
 	if app.publicURL != "" {
 		return app.publicURL
 	}
-	scheme := requestScheme(r)
+	scheme := app.requestScheme(r)
 	host := r.Host
 	if host == "" {
 		host = "localhost:8000"
@@ -130,7 +130,7 @@ func (app *app) isAllowedMCPOrigin(origin string, r *http.Request) bool {
 	if isLoopbackHostname(u.Host) {
 		return true
 	}
-	if originMatchesRequest(origin, r) {
+	if app.originMatchesRequest(origin, r) {
 		return true
 	}
 	if app.publicURL != "" {

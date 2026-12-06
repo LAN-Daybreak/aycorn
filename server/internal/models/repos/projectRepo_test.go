@@ -132,3 +132,69 @@ func TestFindOneMissingProjectDoesNotLeakConnection(t *testing.T) {
 		t.Fatalf("All after missing FindOne: %v", err)
 	}
 }
+
+// All must return pinned projects first (in their manual pin order), followed
+// by unpinned projects ordered most recently modified first.
+func TestAllOrdersPinnedProjectsFirst(t *testing.T) {
+	db := openTestRepoDB(t)
+	repo := &repos.ProjectRepo{DB: db}
+	workflowID, folderID := seedWorkflowAndFolder(t, db)
+
+	create := func(name, modifiedAt string) int {
+		t.Helper()
+		id, err := repo.CreateProject(workflowID, folderID)
+		if err != nil {
+			t.Fatalf("CreateProject(%s): %v", name, err)
+		}
+		if _, err := db.Exec(
+			"UPDATE project SET name = ?, timeModified = ? WHERE id = ?;",
+			name, modifiedAt, id,
+		); err != nil {
+			t.Fatalf("set name/timeModified(%s): %v", name, err)
+		}
+		return int(id)
+	}
+
+	oldestPinned := create("Oldest Pinned", "2026-01-01 00:00:00")
+	newerUnpinned := create("Newer Unpinned", "2026-04-01 00:00:00")
+	olderUnpinned := create("Older Unpinned", "2026-02-01 00:00:00")
+	secondPinned := create("Second Pinned", "2026-03-01 00:00:00")
+
+	if _, err := repo.UpdateManyPinned([]int{secondPinned, oldestPinned}, true); err != nil {
+		t.Fatalf("UpdateManyPinned: %v", err)
+	}
+
+	openOnly := false
+	got, err := repo.All(&openOnly)
+	if err != nil {
+		t.Fatalf("All(false): %v", err)
+	}
+
+	wantOrder := []int{secondPinned, oldestPinned, newerUnpinned, olderUnpinned}
+	if len(got) != len(wantOrder) {
+		t.Fatalf("len(All) = %d, want %d", len(got), len(wantOrder))
+	}
+	for i, wantID := range wantOrder {
+		if got[i].ID != wantID {
+			t.Fatalf("All[%d].ID = %d (%q), want %d", i, got[i].ID, got[i].Name, wantID)
+		}
+	}
+	if !got[0].Pinned || !got[1].Pinned || got[2].Pinned || got[3].Pinned {
+		t.Fatalf("unexpected Pinned flags: %v, %v, %v, %v", got[0].Pinned, got[1].Pinned, got[2].Pinned, got[3].Pinned)
+	}
+
+	// Reordering pinned projects must update their relative order in All too.
+	if err := repo.ReorderPinned([]int{oldestPinned, secondPinned}); err != nil {
+		t.Fatalf("ReorderPinned: %v", err)
+	}
+	got, err = repo.All(nil)
+	if err != nil {
+		t.Fatalf("All(nil): %v", err)
+	}
+	wantAfterReorder := []int{oldestPinned, secondPinned, newerUnpinned, olderUnpinned}
+	for i, wantID := range wantAfterReorder {
+		if got[i].ID != wantID {
+			t.Fatalf("after reorder All[%d].ID = %d (%q), want %d", i, got[i].ID, got[i].Name, wantID)
+		}
+	}
+}

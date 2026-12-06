@@ -44,7 +44,7 @@ func resolveDBPath() (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(cfgDir, "aycorn")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := ensurePrivateDir(dir); err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "app.db"), nil
@@ -231,6 +231,10 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 		db.Close()
 		return nil, "", err
 	}
+	if err := hardenDBFiles(dbPath); err != nil {
+		db.Close()
+		return nil, "", err
+	}
 	return db, dbPath, nil
 }
 
@@ -272,7 +276,6 @@ func main() {
 
 	app := newApp(db)
 	app.publicURL = resolvePublicURL()
-	app.trustedProxies = resolveTrustedProxies()
 	app.defaultLocation = resolveDefaultLocation()
 	app.mcpAllowedOrigins = resolveMCPAllowedOrigins()
 
@@ -283,13 +286,26 @@ func main() {
 	if userCount == 0 {
 		log.Println("No users yet — run `aycorn add-user` to create an account.")
 	}
+
+	trustedProxies, err := parseTrustedProxies(os.Getenv("AYCORN_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("invalid AYCORN_TRUSTED_PROXIES: %v", err)
+	}
+	app.trustedProxies = trustedProxies
 	host := resolveHost()
 	ln, port, err := findAvailablePort(host, resolvePort())
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	server := http.Server{Handler: app.routes()}
+	server := http.Server{
+		Handler:           app.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 
 	// Start the server in a goroutine so we can listen for shutdown signals.
 	go func() {

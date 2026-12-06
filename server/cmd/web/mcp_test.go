@@ -201,13 +201,17 @@ func TestTrustedProxyClientIPAndRateLimits(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/oauth/register", nil)
 	req.RemoteAddr = "172.18.0.1:50000"
 	req.Header.Set("CF-Connecting-IP", "203.0.113.9")
-	if got := a.requestClientIP(req); got != "172.18.0.1" {
+	if got := a.clientIP(req); got != "172.18.0.1" {
 		t.Fatalf("expected RemoteAddr when untrusted, got %q", got)
 	}
 
 	// With trustedProxies configured, CF-Connecting-IP isolates callers behind the proxy.
-	a.trustedProxies = parseTrustedProxies("127.0.0.1/32,172.16.0.0/12")
-	if got := a.requestClientIP(req); got != "203.0.113.9" {
+	trusted, err := parseTrustedProxies("127.0.0.1/32,172.16.0.0/12")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+	a.trustedProxies = trusted
+	if got := a.clientIP(req); got != "203.0.113.9" {
 		t.Fatalf("expected CF-Connecting-IP when trusted, got %q", got)
 	}
 
@@ -215,7 +219,7 @@ func TestTrustedProxyClientIPAndRateLimits(t *testing.T) {
 	xffReq := httptest.NewRequest(http.MethodPost, "http://localhost:8000/oauth/register", nil)
 	xffReq.RemoteAddr = "127.0.0.1:50000"
 	xffReq.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.42, 172.18.0.1")
-	if got := a.requestClientIP(xffReq); got != "203.0.113.42" {
+	if got := a.clientIP(xffReq); got != "203.0.113.42" {
 		t.Fatalf("expected right-most untrusted XFF IP, got %q", got)
 	}
 

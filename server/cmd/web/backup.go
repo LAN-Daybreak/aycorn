@@ -45,6 +45,27 @@ func backupKeep() int {
 	return defaultBackupKeep
 }
 
+// ensurePrivateDir creates dir with 0700 permissions and tightens an existing
+// directory owned by Aycorn to 0700 so database and backup files are accessible
+// only to the owning user.
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o700)
+}
+
+// hardenDBFiles sets 0600 permissions on the SQLite database file and its
+// WAL/SHM sidecar files if present.
+func hardenDBFiles(dbPath string) error {
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // snapshot writes a consistent, defragmented copy of the live DB to dest using
 // SQLite's VACUUM INTO (safe even while the DB is in use, journal-mode agnostic).
 // VACUUM INTO refuses to overwrite, so we guard explicitly for a clearer error.
@@ -54,11 +75,14 @@ func snapshot(db *sql.DB, dest string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
 	if _, err := db.Exec("VACUUM INTO ?", dest); err != nil {
 		return fmt.Errorf("snapshot to %s: %w", dest, err)
+	}
+	if err := os.Chmod(dest, 0o600); err != nil {
+		return fmt.Errorf("chmod snapshot %s: %w", dest, err)
 	}
 	return nil
 }
@@ -131,6 +155,9 @@ func backupBeforeMigrate(db *sql.DB, dbPath string) error {
 		return nil
 	}
 	dir := resolveBackupDir(dbPath)
+	if err := ensurePrivateDir(dir); err != nil {
+		return fmt.Errorf("pre-migration backup dir: %w", err)
+	}
 	dest := filepath.Join(dir, timestampedName(fmt.Sprintf("-pre-v%d", latest)))
 	if err := snapshot(db, dest); err != nil {
 		return fmt.Errorf("pre-migration backup failed (refusing to migrate unprotected): %w", err)
@@ -162,7 +189,11 @@ func runBackup(args []string) error {
 	if len(args) > 0 && args[0] != "" {
 		dest = args[0]
 	} else {
-		dest = filepath.Join(resolveBackupDir(dbPath), timestampedName(""))
+		dir := resolveBackupDir(dbPath)
+		if err := ensurePrivateDir(dir); err != nil {
+			return err
+		}
+		dest = filepath.Join(dir, timestampedName(""))
 		rotate = true
 	}
 
@@ -183,24 +214,11 @@ func runBackup(args []string) error {
 
 // runRestore handles `aycorn restore <src>`: install a snapshot as the live DB
 // (for moving to new hardware or rolling back). It validates the snapshot, backs
-// up the current DB first so the restore itself is reversible, then swaps the
-// file in. The next `aycorn` run migrates the schema forward via goose.
+// up the current DB first so the restore itself is reversible, atomically swaps
+// the file in, removes stale WAL/SHM sidecars, and clears active sessions.
 func runRestore(args []string) error {
 	if len(args) == 0 || args[0] == "" {
 		return fmt.Errorf("usage: aycorn restore <snapshot.db>")
-	}
-	src := args[0]
-	if _, err := os.Stat(src); err != nil {
-		return fmt.Errorf("snapshot not found: %s", src)
-	}
-
-	// Best-effort guard; the pre-restore snapshot below is the real protection.
-	if aycornRunning() {
-		return fmt.Errorf("an aycorn server appears to be running — stop it first (`make stop` or `pkill aycorn`) before restoring")
-	}
-
-	if err := integrityCheck(src); err != nil {
-		return err
 	}
 
 	dbPath, err := resolveDBPath()
@@ -208,13 +226,42 @@ func runRestore(args []string) error {
 		return err
 	}
 
+	// Best-effort guard scoped to the target DB when lsof is available,
+	// falling back to process-name detection on minimal containers.
+	if dbInUse(dbPath) {
+		return fmt.Errorf("an aycorn server appears to be using %s — stop it first (`make stop` or `pkill aycorn`) before restoring", dbPath)
+	}
+
+	return restoreDB(args[0], dbPath)
+}
+
+func restoreDB(src, dbPath string) error {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("snapshot not found: %s", src)
+	}
+
+	dstInfo, dstErr := os.Stat(dbPath)
+	if dstErr == nil && os.SameFile(srcInfo, dstInfo) {
+		return fmt.Errorf("refusing to restore database onto itself: %s", dbPath)
+	}
+
+	if err := integrityCheck(src); err != nil {
+		return err
+	}
+
 	// Snapshot the current DB first so restore is reversible.
-	if fi, err := os.Stat(dbPath); err == nil && fi.Size() > 0 {
+	if dstErr == nil && dstInfo.Size() > 0 {
 		db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
 		if err != nil {
 			return err
 		}
-		dest := filepath.Join(resolveBackupDir(dbPath), timestampedName("-pre-restore"))
+		backupDir := resolveBackupDir(dbPath)
+		if err := ensurePrivateDir(backupDir); err != nil {
+			db.Close()
+			return fmt.Errorf("could not prepare backup directory before restore: %w", err)
+		}
+		dest := filepath.Join(backupDir, timestampedName("-pre-restore"))
 		err = snapshot(db, dest)
 		db.Close()
 		if err != nil {
@@ -223,12 +270,41 @@ func runRestore(args []string) error {
 		fmt.Printf("Backed up current database to %s\n", dest)
 	}
 
-	if err := copyFile(src, dbPath); err != nil {
+	if err := atomicRestoreFile(src, dbPath); err != nil {
 		return err
 	}
+
+	if err := hardenDBFiles(dbPath); err != nil {
+		return fmt.Errorf("harden restored DB permissions: %w", err)
+	}
+
 	fmt.Printf("Restored %s → %s\n", src, dbPath)
-	fmt.Println("Stop any running server before restoring. Run `aycorn` to start; migrations will roll the schema forward.")
+	fmt.Println("All active sessions in the restored database were cleared; users will need to sign in again.")
+	fmt.Println("Note: user accounts and passwords now reflect the restored snapshot.")
+	fmt.Println("Run `aycorn` to start; migrations will roll the schema forward.")
 	return nil
+}
+
+// clearRestoredSessions removes any rows from the session table (if present) in
+// a restored database so previously revoked or pre-snapshot sessions cannot be
+// reactivated after a rollback.
+func clearRestoredSessions(dbPath string) error {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	var exists int
+	err = db.QueryRow("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session';").Scan(&exists)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec("DELETE FROM session;")
+	return err
 }
 
 // integrityCheck opens path as a SQLite DB and runs PRAGMA integrity_check.
@@ -248,9 +324,36 @@ func integrityCheck(path string) error {
 	return nil
 }
 
+// dbInUse checks whether another process currently has dbPath (or its WAL) open.
+// When lsof is available this is scoped specifically to dbPath (catching both
+// installed `aycorn` binaries and `go run ./cmd/web` dev servers without
+// blocking restores of an unrelated database). On minimal containers without
+// lsof, it falls back to `pgrep -x aycorn`.
+func dbInUse(dbPath string) bool {
+	if _, err := exec.LookPath("lsof"); err == nil {
+		self := os.Getpid()
+		for _, target := range []string{dbPath, dbPath + "-wal"} {
+			if _, statErr := os.Stat(target); statErr != nil {
+				continue
+			}
+			out, err := exec.Command("lsof", "-t", "--", target).Output()
+			if err != nil {
+				continue
+			}
+			for _, field := range strings.Fields(string(out)) {
+				pid, err := strconv.Atoi(field)
+				if err == nil && pid != self {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return aycornRunning()
+}
+
 // aycornRunning best-effort detects an installed aycorn binary by process name.
-// It won't catch a `go run ./cmd/web` dev session (the process isn't named
-// "aycorn"); the pre-restore snapshot covers that gap. The current process is
+// Used as a fallback when lsof is not installed. The current process is
 // excluded so `aycorn restore` doesn't flag itself.
 func aycornRunning() bool {
 	out, err := exec.Command("pgrep", "-x", "aycorn").Output()
@@ -270,9 +373,12 @@ func aycornRunning() bool {
 	return false
 }
 
-// copyFile copies src to dst, creating parent dirs as needed.
-func copyFile(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+// atomicRestoreFile stages src into a 0600 temp file alongside dst, clears any
+// restored sessions inside the staged file before swap, removes stale -wal/-shm
+// sidecars, and atomically renames the staged file into place.
+func atomicRestoreFile(src, dst string) error {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	in, err := os.Open(src)
@@ -280,13 +386,63 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.Create(dst)
+
+	tmp, err := os.CreateTemp(dir, ".aycorn-restore-*.tmp")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+			_ = os.Remove(tmpPath + "-wal")
+			_ = os.Remove(tmpPath + "-shm")
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	return out.Close()
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	// Clear sessions in the staged temp file BEFORE swapping it into place so
+	// a failure leaves the live database untouched and never exposes revoked
+	// sessions.
+	if err := clearRestoredSessions(tmpPath); err != nil {
+		return fmt.Errorf("clear sessions in restored DB: %w", err)
+	}
+	for _, tmpSidecar := range []string{tmpPath + "-wal", tmpPath + "-shm"} {
+		if err := os.Remove(tmpSidecar); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove temp sidecar %s: %w", tmpSidecar, err)
+		}
+	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		return err
+	}
+
+	// Remove stale destination WAL/SHM sidecars before rename so SQLite can
+	// never replay an old WAL onto the newly restored database.
+	for _, sidecar := range []string{dst + "-wal", dst + "-shm"} {
+		if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale sidecar %s: %w", sidecar, err)
+		}
+	}
+
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return os.Chmod(dst, 0o600)
 }

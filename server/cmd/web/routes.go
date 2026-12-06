@@ -138,5 +138,5 @@ func (app *app) routes() http.Handler {
 		mux.Handle("GET /", spa)
 	}
 
-	return withCommon(withCSRF(app.withAuth(mux)))
+	return app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux))))
 }

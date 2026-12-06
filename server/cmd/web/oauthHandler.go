@@ -82,7 +82,7 @@ func (app *app) postOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 
-	if err := app.oauthService.CheckRegisterRateLimit(app.requestClientIP(r)); err != nil {
+	if err := app.oauthService.CheckRegisterRateLimit(app.clientIP(r)); err != nil {
 		writeOAuthError(w, err)
 		return
 	}
@@ -252,7 +252,7 @@ func (app *app) postOAuthToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 
-	if err := app.oauthService.CheckTokenRateLimit(app.requestClientIP(r)); err != nil {
+	if err := app.oauthService.CheckTokenRateLimit(app.clientIP(r)); err != nil {
 		writeOAuthError(w, err)
 		return
 	}
@@ -316,7 +316,7 @@ func (app *app) postOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 
-	if err := app.oauthService.CheckRevokeRateLimit(app.requestClientIP(r)); err != nil {
+	if err := app.oauthService.CheckRevokeRateLimit(app.clientIP(r)); err != nil {
 		writeOAuthError(w, err)
 		return
 	}

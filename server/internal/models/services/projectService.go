@@ -198,6 +198,9 @@ func (s *ProjectService) BulkSetFolder(ids []int, folderId int) (models.BulkResu
 }
 
 func (s *ProjectService) ReorderPinnedProjects(ids []int) (models.BulkResult, error) {
+	if err := checkBulkLimit(len(ids)); err != nil {
+		return models.BulkResult{}, err
+	}
 	ids = dedupeInts(ids)
 	current, err := s.ProjectRepo.PinnedIDs()
 	if err != nil {
