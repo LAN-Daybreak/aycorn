@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   DndContext,
+  KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
@@ -11,6 +12,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
   arrayMove,
+  sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { Plus } from "lucide-react";
@@ -40,15 +42,20 @@ export function StageList({
   const { createStage, reorderStages, bulkMoveStages } =
     useStageMutation(workflowId);
   const { wrapDragEnd } = useSharedSelection();
-  const [items, setItems] = useState(stages);
-
-  useEffect(() => {
-    setItems(stages);
-  }, [stages]);
+  const [prevStages, setPrevStages] = useState(stages);
+  const [dragOrder, setDragOrder] = useState<Stage[] | null>(null);
+  if (prevStages !== stages) {
+    setPrevStages(stages);
+    setDragOrder(null);
+  }
+  const items = dragOrder ?? stages;
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: { distance: 4 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
 
@@ -62,13 +69,13 @@ export function StageList({
       if (oldIndex === -1 || newIndex === -1) return;
 
       const reordered = arrayMove(items, oldIndex, newIndex);
-      setItems(reordered);
+      setDragOrder(reordered);
 
       reorderStages.mutate(
         reordered.map((s) => s.ID),
         {
           onError: (err) => {
-            setItems(stages);
+            setDragOrder(null);
             toast(err.message || "Failed to reorder stages.");
           },
         },
@@ -111,13 +118,13 @@ export function StageList({
         ...block,
         ...remaining.slice(insertIdx),
       ];
-      setItems(next);
+      setDragOrder(next);
 
       bulkMoveStages.mutate(
         { ids: block.map((s) => s.ID), beforeId },
         {
           onError: (err) => {
-            setItems(stages);
+            setDragOrder(null);
             toast(err.message || "Failed to move stages.");
           },
         },

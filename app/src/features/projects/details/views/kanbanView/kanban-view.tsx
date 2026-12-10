@@ -1,9 +1,16 @@
 import {
   DndContext,
   DragOverlay,
+  KeyboardCode,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
   type DragEndEvent,
   type DragStartEvent,
   type DropAnimation,
+  type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import { KanbanColumn } from "@/features/projects/details/views/kanbanView/kanban-column";
@@ -13,14 +20,51 @@ import type { ChecklistTask, Task } from "@/types/types";
 import { KanbanItem } from "./kanban-item";
 import { useTaskMutation } from "@/queries/useTaskMutation";
 import { ProjectContext } from "@/contexts/project-context";
-import {
-  useSensor,
-  useSensors,
-  PointerSensor,
-  TouchSensor,
-} from "@dnd-kit/core";
 import { useSharedSelection } from "@/hooks/useSelection";
 import { toast } from "sonner";
+
+// Kanban cards are draggable (not sortable), so sortableKeyboardCoordinates
+// cannot resolve activeDroppable; jump directly between droppable columns.
+const kanbanKeyboardCoordinates: KeyboardCoordinateGetter = (
+  event,
+  { context: { active, collisionRect, droppableRects, droppableContainers, over } },
+) => {
+  if (
+    event.code !== KeyboardCode.Left &&
+    event.code !== KeyboardCode.Right
+  ) {
+    return undefined;
+  }
+  event.preventDefault();
+  if (!active || !collisionRect) return undefined;
+
+  const currentRect =
+    (over ? droppableRects.get(over.id) : null) ?? collisionRect;
+  const candidates: { left: number; top: number; dist: number }[] = [];
+
+  for (const entry of droppableContainers.getEnabled()) {
+    if (!entry || entry.disabled || entry.id === over?.id) continue;
+    const rect = droppableRects.get(entry.id);
+    if (!rect) continue;
+    if (event.code === KeyboardCode.Right && rect.left > currentRect.left) {
+      candidates.push({
+        left: rect.left,
+        top: rect.top,
+        dist: rect.left - currentRect.left,
+      });
+    } else if (event.code === KeyboardCode.Left && rect.left < currentRect.left) {
+      candidates.push({
+        left: rect.left,
+        top: rect.top,
+        dist: currentRect.left - rect.left,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return undefined;
+  candidates.sort((a, b) => a.dist - b.dist);
+  return { x: candidates[0].left, y: candidates[0].top };
+};
 
 const overlayDropAnimation: DropAnimation = {
   duration: 200,
@@ -76,9 +120,8 @@ export function KanbanView({
 
   const { getItemProps, wrapDragStart, wrapDragEnd } = useSharedSelection();
 
-  const handleDragEnd = wrapDragEnd(
+  const handleWrappedDragEnd = wrapDragEnd(
     (e: DragEndEvent) => {
-      preserveScroll();
       const overId = e.over?.id;
       if (overId === undefined) {
         setDraggedTask(null);
@@ -99,7 +142,6 @@ export function KanbanView({
       setDraggedTask(null);
     },
     (ids, over) => {
-      preserveScroll();
       const sourceStageId = draggedTask?.Stage;
       setDraggedTask(null);
       if (!over) return;
@@ -115,7 +157,8 @@ export function KanbanView({
           newStage,
         );
       }
-      const stageName = Stages.find((s) => s.ID === newStage)?.Name ?? "stage";
+      const stageName =
+        Stages.find((s) => s.ID === newStage)?.Name.trim() || "Untitled stage";
       bulkUpdate.mutate(
         { tasks: movingTasks, changes: { Stage: newStage } },
         {
@@ -128,6 +171,11 @@ export function KanbanView({
       );
     },
   );
+
+  const handleDragEnd = (e: DragEndEvent) => {
+    preserveScroll();
+    handleWrappedDragEnd(e);
+  };
 
   const handleDragStart = wrapDragStart((e: DragStartEvent) => {
     setDraggedTask(
@@ -149,6 +197,9 @@ export function KanbanView({
       // so event.cancelable stays true when drag activates, letting preventDefault work.
       // Future context menu: detect onDragEnd with over===null + minimal movement.
       activationConstraint: { delay: 300, tolerance: 3 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: kanbanKeyboardCoordinates,
     }),
   );
 
