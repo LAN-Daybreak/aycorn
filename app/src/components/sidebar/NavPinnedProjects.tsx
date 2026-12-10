@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -30,23 +30,52 @@ import { PinnedProjectItem } from "@/components/sidebar/nav-pinned-projects/pinn
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
 import type { Project } from "@/types/types";
 
+const EMPTY_PINNED_PROJECTS: Project[] = [];
+
+type PinnedDragOverride = {
+  baseOrderKey: string;
+  orderedIds: number[];
+};
+
 export function NavPinnedProjects() {
-  const { data: pinnedProjects = [], isFetching } = usePinnedProjectsQuery();
+  const { data: pinnedProjects = EMPTY_PINNED_PROJECTS, isFetching } =
+    usePinnedProjectsQuery();
   const { reorderPinnedProjects } = useAllProjectsMutation();
 
   const [isReordering, setIsReordering] = useState(false);
-  const [items, setItems] = useState<Project[]>([]);
+  const [dragOrder, setDragOrder] = useState<PinnedDragOverride | null>(null);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
-  useEffect(() => {
-    setItems(pinnedProjects);
-  }, [pinnedProjects]);
+  const pinnedOrderKey = pinnedProjects.map((p) => p.ID).join(",");
+  if (dragOrder !== null && dragOrder.baseOrderKey !== pinnedOrderKey) {
+    setDragOrder(null);
+  }
+
+  const items = useMemo(() => {
+    if (!dragOrder || dragOrder.baseOrderKey !== pinnedOrderKey) {
+      return pinnedProjects;
+    }
+    const byId = new Map(pinnedProjects.map((p) => [p.ID, p]));
+    const ordered: Project[] = [];
+    for (const id of dragOrder.orderedIds) {
+      const project = byId.get(id);
+      if (project) {
+        ordered.push(project);
+        byId.delete(id);
+      }
+    }
+    for (const remaining of byId.values()) {
+      ordered.push(remaining);
+    }
+    return ordered;
+  }, [dragOrder, pinnedOrderKey, pinnedProjects]);
 
   // Reorder mode is meaningless with fewer than two pins, and leaving it on
   // after an unpin would strand the user in a mode with nothing to drag.
-  useEffect(() => {
-    if (items.length < 2) setIsReordering(false);
-  }, [items.length]);
+  if (isReordering && items.length < 2) {
+    setIsReordering(false);
+  }
+  const reorderingActive = isReordering && items.length > 1;
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -64,18 +93,19 @@ export function NavPinnedProjects() {
     if (oldIndex === -1 || newIndex === -1) return;
 
     // Optimistic per the dnd drag-reorder carve-out; revert on error.
-    const reordered = arrayMove(items, oldIndex, newIndex);
-    setItems(reordered);
-
-    reorderPinnedProjects.mutate(
-      reordered.map((p) => p.ID),
-      {
-        onError: () => {
-          setItems(pinnedProjects);
-          toast.error("Failed to reorder pinned projects.");
-        },
-      },
+    const reorderedIds = arrayMove(
+      items.map((p) => p.ID),
+      oldIndex,
+      newIndex,
     );
+    setDragOrder({ baseOrderKey: pinnedOrderKey, orderedIds: reorderedIds });
+
+    reorderPinnedProjects.mutate(reorderedIds, {
+      onError: () => {
+        setDragOrder(null);
+        toast.error("Failed to reorder pinned projects.");
+      },
+    });
   };
 
   if (isFetching && items.length === 0) return null;
@@ -84,7 +114,7 @@ export function NavPinnedProjects() {
     <PinnedProjectItem
       key={project.ID}
       project={project}
-      isReordering={isReordering}
+      isReordering={reorderingActive}
       onDelete={setProjectToDelete}
     />
   ));
@@ -99,12 +129,12 @@ export function NavPinnedProjects() {
             className="aspect-auto w-auto px-1.5 text-xs font-medium"
             onClick={() => setIsReordering((prev) => !prev)}
           >
-            {isReordering ? "Done" : "Reorder"}
+            {reorderingActive ? "Done" : "Reorder"}
           </SidebarGroupAction>
         )}
 
         <SidebarMenu>
-          {isReordering ? (
+          {reorderingActive ? (
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}

@@ -24,9 +24,12 @@ import { ProjectsBulkActionsToolbar } from "@/features/projects/projects-bulk-ac
 import { NewProjectButton } from "@/features/projects/new-project-button";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
-import type { Project } from "@/types/types";
+import type { Project, ProjectFolder } from "@/types/types";
 
 type ArchiveFilter = "open" | "archived";
+
+const EMPTY_PROJECTS: Project[] = [];
+const EMPTY_FOLDERS: ProjectFolder[] = [];
 
 const getProjectFolder = (p: Project) => p.Folder;
 const matchesProjectSearch = (p: Project, q: string) =>
@@ -37,9 +40,9 @@ export function ProjectsPage() {
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("open");
   const archivedView = archiveFilter === "archived";
 
-  const { data: projects = [], isFetching: projectsFetching } =
+  const { data: projects = EMPTY_PROJECTS, isFetching: projectsFetching } =
     useAllProjectsQuery(archivedView);
-  const { data: folders = [], isFetching: foldersFetching } =
+  const { data: folders = EMPTY_FOLDERS, isFetching: foldersFetching } =
     useProjectFoldersQuery();
   const { bulkSetFolder } = useAllProjectsMutation();
   const { createFolder, reorderFolders } = useProjectFolderMutation();
@@ -121,6 +124,8 @@ export function ProjectsPage() {
     [visibleFolders, board.itemsByGroup],
   );
 
+  const displayedCount = search ? board.totalFilteredCount : projects.length;
+
   return (
     <div className="flex flex-col gap-4 flex-1 min-h-0">
       <div className="flex gap-2 items-center flex-col md:flex-row">
@@ -134,9 +139,7 @@ export function ProjectsPage() {
             <Search />
           </InputGroupAddon>
           <InputGroupAddon align="inline-end">
-            {search
-              ? `${board.totalFilteredCount} projects`
-              : `${projects.length} projects`}
+            {displayedCount === 1 ? "1 project" : `${displayedCount} projects`}
           </InputGroupAddon>
         </InputGroup>
 
@@ -197,7 +200,7 @@ export function ProjectsPage() {
                     key={folder.ID}
                     folder={folder}
                     allFolders={board.orderedGroups}
-                    projects={board.filteredByGroup.get(folder.ID) ?? []}
+                    projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_PROJECTS}
                     isDropTarget={board.isGroupDropTarget(folder.ID)}
                     collapsed={isCollapsed(folder.ID)}
                     onToggleCollapsed={() => toggleFolderCollapsed(folder.ID)}

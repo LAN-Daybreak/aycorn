@@ -28,6 +28,11 @@ const cancelDropAnimation: DropAnimation = { duration: 250, easing: "ease" };
 
 type MoveCallbacks = { onSettled: () => void };
 
+type GroupDragOverride = {
+  baseOrderKey: string;
+  orderedIds: number[];
+};
+
 type Options<TGroup extends { ID: number }, TItem extends { ID: number }> = {
   groups: TGroup[];
   items: TItem[];
@@ -58,13 +63,30 @@ export function useGroupedSortableBoard<
 }: Options<TGroup, TItem>) {
   const { wrapDragStart, wrapDragEnd } = useSharedSelection();
 
-  const [prevGroups, setPrevGroups] = useState(groups);
-  const [dragOrder, setDragOrder] = useState<TGroup[] | null>(null);
-  if (prevGroups !== groups) {
-    setPrevGroups(groups);
+  const groupsOrderKey = groups.map((g) => g.ID).join(",");
+  const [dragOrder, setDragOrder] = useState<GroupDragOverride | null>(null);
+  if (dragOrder !== null && dragOrder.baseOrderKey !== groupsOrderKey) {
     setDragOrder(null);
   }
-  const orderedGroups = dragOrder ?? groups;
+
+  const orderedGroups = useMemo(() => {
+    if (!dragOrder || dragOrder.baseOrderKey !== groupsOrderKey) {
+      return groups;
+    }
+    const byId = new Map(groups.map((g) => [g.ID, g]));
+    const ordered: TGroup[] = [];
+    for (const id of dragOrder.orderedIds) {
+      const group = byId.get(id);
+      if (group) {
+        ordered.push(group);
+        byId.delete(id);
+      }
+    }
+    for (const remaining of byId.values()) {
+      ordered.push(remaining);
+    }
+    return ordered;
+  }, [dragOrder, groups, groupsOrderKey]);
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [dragOverGroupId, setDragOverGroupId] = useState<number | null>(null);
@@ -126,11 +148,17 @@ export function useGroupedSortableBoard<
       activeId !== overId
     ) {
       setDragOrder((prev) => {
-        const current = prev ?? groups;
-        const oldIndex = current.findIndex((g) => `${groupPrefix}${g.ID}` === activeId);
-        const newIndex = current.findIndex((g) => `${groupPrefix}${g.ID}` === overId);
-        if (oldIndex === -1 || newIndex === -1) return prev;
-        return arrayMove(current, oldIndex, newIndex);
+        const currentIds =
+          prev && prev.baseOrderKey === groupsOrderKey
+            ? prev.orderedIds
+            : groups.map((g) => g.ID);
+        const oldIndex = currentIds.findIndex((id) => `${groupPrefix}${id}` === activeId);
+        const newIndex = currentIds.findIndex((id) => `${groupPrefix}${id}` === overId);
+        if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return prev;
+        return {
+          baseOrderKey: groupsOrderKey,
+          orderedIds: arrayMove(currentIds, oldIndex, newIndex),
+        };
       });
     }
 
@@ -149,16 +177,19 @@ export function useGroupedSortableBoard<
 
     if (!over) {
       if (activeId.startsWith(itemPrefix)) setDropResult("cancel");
+      if (activeId.startsWith(groupPrefix)) setDragOrder(null);
       return;
     }
 
     const overId = String(over.id);
 
     if (activeId.startsWith(groupPrefix) && overId.startsWith(groupPrefix)) {
-      onReorderGroups(
-        orderedGroups.map((g) => g.ID),
-        () => setDragOrder(null),
-      );
+      const nextIds = orderedGroups.map((g) => g.ID);
+      if (nextIds.join(",") === groupsOrderKey) {
+        setDragOrder(null);
+        return;
+      }
+      onReorderGroups(nextIds, () => setDragOrder(null));
     } else if (activeId.startsWith(itemPrefix) && overId.startsWith(groupPrefix)) {
       const itemId = parseInt(activeId.slice(itemPrefix.length));
       const newGroupId = parseInt(overId.slice(groupPrefix.length));
@@ -213,6 +244,7 @@ export function useGroupedSortableBoard<
   const handleDragCancel = () => {
     setActiveDragId(null);
     setDragOverGroupId(null);
+    setDragOrder(null);
     setDropResult("cancel");
   };
 
