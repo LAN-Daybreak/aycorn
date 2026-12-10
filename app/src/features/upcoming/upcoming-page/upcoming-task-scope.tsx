@@ -60,9 +60,11 @@ export function UpcomingTaskScope({
   const { projectIdByTaskId, projectById } = useContext(TaskScopeLookupContext);
   const projectId = projectIdByTaskId.get(task.ID);
 
-  // Memoize the ID-only fallback so ProjectProvider doesn't see a fresh
-  // defaultState reference on every parent render while projects are loading.
-  const fallbackProject = useMemo(
+  // The project list may not have loaded yet. Seed with the ID alone so the
+  // drawer's mutations target the right project from the first render; the
+  // loader fills in the rest. Memoized so ProjectProvider doesn't see a fresh
+  // defaultState (and re-seed its state) on every parent render.
+  const idOnlyProject = useMemo(
     () =>
       projectId === undefined
         ? undefined
@@ -71,18 +73,13 @@ export function UpcomingTaskScope({
   );
 
   // Nothing to scope to — the task isn't in the current result set.
-  if (projectId === undefined || fallbackProject === undefined) {
-    return <>{children}</>;
-  }
+  if (idOnlyProject === undefined) return <>{children}</>;
 
-  // The project list may not have loaded yet. Seed with the ID alone so the
-  // drawer's mutations target the right project from the first render; the
-  // loader fills in the rest.
-  const project = projectById[projectId] ?? fallbackProject;
+  const project = projectById[idOnlyProject.ID] ?? idOnlyProject;
 
   return (
     <ProjectProvider defaultState={project}>
-      <UpcomingProjectDetailsLoader projectId={projectId} open={open} />
+      <UpcomingProjectDetailsLoader projectId={idOnlyProject.ID} open={open} />
       {children}
     </ProjectProvider>
   );

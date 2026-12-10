@@ -69,7 +69,7 @@ export function ProjectProvider({
   const [Project, SetProject] = useState<Project>(defaultState);
   if (defaultState !== prevDefault) {
     setPrevDefault(defaultState);
-    if (defaultState.ID !== 0 && defaultState !== Project) {
+    if (defaultState.ID !== 0) {
       SetProject(defaultState);
     }
   }

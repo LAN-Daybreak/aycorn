@@ -106,9 +106,9 @@ export const useSelection = ({
   const handleBeforeStart = useCallback((e: SelectionEvent): boolean | void => {
     const target = e.event?.target;
     if (!(target instanceof Element)) return;
-    if (target.closest("[data-selection-ignore], [role='checkbox']")) {
-      return false;
-    }
+    // Checkboxes own their own toggle; letting viselect treat the press as a
+    // single tap would toggle the item a second time.
+    if (target.closest("[role='checkbox']")) return false;
     const native = e.event;
     const modifierHeld =
       !!native && hasModifier(native as unknown as PointerEvent);
@@ -120,13 +120,26 @@ export const useSelection = ({
     }
   }, []);
 
+  // `selectedIds` is the source of truth; selection can also change outside
+  // viselect (checkboxes, row clicks, the clear button). Reseed viselect's store
+  // from it so appends and Cmd-click toggles start from what the user sees.
   const handleStart = useCallback(
     (e: SelectionEvent) => {
       const native = e.event;
       const isAppend =
         !!native && "ctrlKey" in native && (native.ctrlKey || native.metaKey);
-      if (!isAppend) {
-        e.selection.clearSelection();
+      e.selection.clearSelection(true, true);
+      if (isAppend) {
+        const current = selectedIdsRef.current;
+        e.selection.select(
+          e.selection
+            .getSelectables()
+            .filter((el) => current.has((el as HTMLElement).dataset.id ?? "")),
+          true,
+        );
+        // Leave them as "stored" only, the state viselect itself starts from.
+        e.selection.clearSelection(false, true);
+      } else {
         setSelectedIds(new Set());
       }
     },
