@@ -24,7 +24,11 @@ import { TaskTypeCategorySection } from "@/features/task-types/task-type-categor
 import { TaskTypesBulkActionsToolbar } from "@/features/task-types/task-types-bulk-actions-toolbar";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
-import type { TaskTypeGlobal } from "@/types/types";
+import { pluralize } from "@/utils/pluralize";
+import type { TaskTypeCategory, TaskTypeGlobal } from "@/types/types";
+
+const EMPTY_TASK_TYPES: TaskTypeGlobal[] = [];
+const EMPTY_CATEGORIES: TaskTypeCategory[] = [];
 
 const getTypeCategory = (t: TaskTypeGlobal) => t.Category;
 const matchesTypeSearch = (t: TaskTypeGlobal, q: string) =>
@@ -33,9 +37,9 @@ const matchesTypeSearch = (t: TaskTypeGlobal, q: string) =>
 export function TaskTypesPage() {
   const [search, setSearch] = useState("");
   const [usageFilter, setUsageFilter] = useState<TaskTypeUsageFilter>("all");
-  const { data: types = [], isFetching: typesFetching } =
+  const { data: types = EMPTY_TASK_TYPES, isFetching: typesFetching } =
     useTaskTypesQuery(usageFilter);
-  const { data: categories = [], isFetching: categoriesFetching } =
+  const { data: categories = EMPTY_CATEGORIES, isFetching: categoriesFetching } =
     useTaskTypeCategoriesQuery();
   const { updateTaskType, bulkUpdateTaskTypes } = useTaskTypeMutation();
   const { createCategory, reorderCategories } = useTaskTypeCategoryMutation();
@@ -107,7 +111,7 @@ export function TaskTypesPage() {
             <Search />
           </InputGroupAddon>
           <InputGroupAddon align="inline-end">
-            {search ? `${board.totalFilteredCount} types` : `${types.length} types`}
+            {pluralize(search ? board.totalFilteredCount : types.length, "type")}
           </InputGroupAddon>
         </InputGroup>
 
@@ -163,7 +167,7 @@ export function TaskTypesPage() {
                     key={category.ID}
                     category={category}
                     allCategories={board.orderedGroups}
-                    types={board.filteredByGroup.get(category.ID) ?? []}
+                    types={board.filteredByGroup.get(category.ID) ?? EMPTY_TASK_TYPES}
                     isDropTarget={board.isGroupDropTarget(category.ID)}
                     collapsed={isCollapsed(category.ID)}
                     onToggleCollapsed={() => toggleCategoryCollapsed(category.ID)}

@@ -35,6 +35,7 @@ import { LinkPlugin } from "@platejs/link/react";
 import { ListPlugin } from "@platejs/list/react";
 import { MarkdownPlugin } from "@platejs/markdown";
 import { EquationPlugin, InlineEquationPlugin } from "@platejs/math/react";
+import { ImagePlugin } from "@platejs/media/react";
 import {
   BlockSelectionPlugin,
   CursorOverlayPlugin,
@@ -95,6 +96,7 @@ import { HrElement } from "@/components/ui/hr-node";
 import { KbdLeaf } from "@/components/ui/kbd-node";
 import { LinkElement } from "@/components/ui/link-node";
 import { LinkFloatingToolbar } from "@/components/ui/link-toolbar";
+import { ImageElement } from "@/components/ui/media-image-node";
 import { ParagraphElement } from "@/components/ui/paragraph-node";
 import { SlashInputElement } from "@/components/ui/slash-node";
 import {
@@ -107,6 +109,23 @@ import { ToggleElement } from "@/components/ui/toggle-node";
 import { AutoformatKit } from "@/features/editor/plugins/autoformat-kit";
 
 const lowlight = createLowlight(common);
+
+const normalizeLocalAttachmentUrl = (src: string | null): string | null => {
+  if (!src) return null;
+  if (src.startsWith("/api/attachment/")) return src;
+  try {
+    const parsed = new URL(src, window.location.origin);
+    if (
+      parsed.origin === window.location.origin &&
+      parsed.pathname.startsWith("/api/attachment/")
+    ) {
+      return parsed.pathname;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
 
 const INDENT_TARGETS = [
   ...KEYS.heading,
@@ -208,6 +227,26 @@ export const BASE_EDITOR_PLUGINS = [
   }),
   EquationPlugin.withComponent(EquationElement),
   InlineEquationPlugin.withComponent(InlineEquationElement),
+  ImagePlugin.configure({
+    options: {
+      disableEmbedInsert: true,
+      disableUploadInsert: true,
+    },
+    parsers: {
+      html: {
+        deserializer: {
+          rules: [{ validNodeName: "IMG" }],
+          parse: ({ element, type }) => {
+            const url = normalizeLocalAttachmentUrl(
+              element.getAttribute("src"),
+            );
+            if (!url) return;
+            return { type, url };
+          },
+        },
+      },
+    },
+  }).withComponent(ImageElement),
   SlashPlugin.configure({
     options: {
       triggerQuery: (editor: SlateEditor) =>

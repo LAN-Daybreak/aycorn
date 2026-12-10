@@ -1,10 +1,17 @@
 import * as React from "react";
-import { Outlet, createRootRoute, useRouterState } from "@tanstack/react-router";
+import {
+  CatchBoundary,
+  Outlet,
+  createRootRoute,
+  useRouterState,
+} from "@tanstack/react-router";
+import { RouteErrorFallback } from "@/components/route-error-fallback";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 
 export const Route = createRootRoute({
   component: RootComponent,
+  errorComponent: RouteErrorFallback,
 });
 
 function MobileSidebarClose() {
@@ -13,7 +20,7 @@ function MobileSidebarClose() {
 
   React.useEffect(() => {
     if (isMobile) setOpenMobile(false);
-  }, [pathname]);
+  }, [pathname, isMobile, setOpenMobile]);
 
   React.useEffect(() => {
     if (!isMobile) return;
@@ -32,6 +39,7 @@ function MobileSidebarClose() {
 
 function RootComponent() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const href = useRouterState({ select: (s) => s.location.href });
   const sidebarCookie = document.cookie
     .split("; ")
     .find((c) => c.startsWith("sidebar_state="))
@@ -55,7 +63,12 @@ function RootComponent() {
       <MobileSidebarClose />
       <AppSidebar variant="inset" />
       <SidebarInset>
-        <Outlet />
+        <CatchBoundary
+          getResetKey={() => href}
+          errorComponent={RouteErrorFallback}
+        >
+          <Outlet />
+        </CatchBoundary>
       </SidebarInset>
     </SidebarProvider>
   );

@@ -1,12 +1,17 @@
 import type { Task, TaskType } from "@/types/types";
 
+const valuesEqual = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((v, i) => v === b[i])
+    : a === b;
+
 export const sharedTaskValue = <K extends keyof Task>(
   tasks: Task[],
   key: K,
 ): Task[K] | undefined => {
   if (tasks.length === 0) return undefined;
   const first = tasks[0][key];
-  return tasks.every((t) => t[key] === first) ? first : undefined;
+  return tasks.every((t) => valuesEqual(t[key], first)) ? first : undefined;
 };
 
 /**
@@ -38,5 +43,5 @@ export const isUnchangedBy = (task: Task, changes: Partial<Task>): boolean =>
   Object.entries(changes).every(([key, value]) =>
     key === "Type"
       ? task.Type?.ID === (value as TaskType | undefined)?.ID
-      : task[key as keyof Task] === value,
+      : valuesEqual(task[key as keyof Task], value),
   );

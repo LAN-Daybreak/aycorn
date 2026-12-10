@@ -110,6 +110,8 @@ func findAvailablePort(host string, startPort int) (net.Listener, int, error) {
 }
 
 type app struct {
+	db                *sql.DB
+	dbPath            string
 	publicURL         string
 	trustedProxies    []netip.Prefix
 	defaultLocation   *time.Location
@@ -127,6 +129,7 @@ type app struct {
 	taskTypeService         *services.TaskTypeService
 	taskTypeCategoryService *services.OrderedGroupService
 	taskRelationshipService *services.TaskRelationshipService
+	attachmentService       *services.AttachmentService
 }
 
 func newApp(db *sql.DB) *app {
@@ -142,8 +145,10 @@ func newApp(db *sql.DB) *app {
 	taskTypeCategoryRepo := repos.NewTaskTypeCategoryRepo(db)
 	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
+	attachmentRepo := &repos.AttachmentRepo{DB: db}
 
 	return &app{
+		db:              db,
 		defaultLocation: time.Local,
 		authService:     services.NewAuthService(authRepo),
 		tokenService:    services.NewTokenService(tokenRepo, authRepo),
@@ -186,6 +191,10 @@ func newApp(db *sql.DB) *app {
 			ErrInvalidTransfer: services.ErrInvalidTransferCategory,
 		},
 		taskRelationshipService: &services.TaskRelationshipService{TaskRelationshipRepo: taskRelationshipRepo},
+		attachmentService: &services.AttachmentService{
+			AttachmentRepo: attachmentRepo,
+			TaskRepo:       taskRepo,
+		},
 	}
 }
 
@@ -267,6 +276,11 @@ func main() {
 		}
 	}
 
+	backupInterval, err := resolveBackupInterval()
+	if err != nil {
+		log.Fatalf("invalid AYCORN_BACKUP_INTERVAL: %v", err)
+	}
+
 	db, dbPath, err := openAndMigrateDB()
 	if err != nil {
 		log.Fatal(err)
@@ -275,6 +289,7 @@ func main() {
 	log.Printf("Using database at %s", dbPath)
 
 	app := newApp(db)
+	app.dbPath = dbPath
 	app.publicURL = resolvePublicURL()
 	app.defaultLocation = resolveDefaultLocation()
 	app.mcpAllowedOrigins = resolveMCPAllowedOrigins()
@@ -292,10 +307,20 @@ func main() {
 		log.Fatalf("invalid AYCORN_TRUSTED_PROXIES: %v", err)
 	}
 	app.trustedProxies = trustedProxies
+
 	host := resolveHost()
 	ln, port, err := findAvailablePort(host, resolvePort())
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	backupCtx, stopBackups := context.WithCancel(context.Background())
+	defer stopBackups()
+	backupDone := startBackupScheduler(backupCtx, db, dbPath, backupInterval)
+	if backupInterval > 0 {
+		log.Printf("Automatic backups scheduled every %s into %s", backupInterval, resolveBackupDir(dbPath))
+	} else {
+		log.Println("Automatic backups disabled (AYCORN_BACKUP_INTERVAL=0)")
 	}
 
 	server := http.Server{
@@ -321,10 +346,12 @@ func main() {
 	<-quit
 
 	log.Println("Shutting down — waiting for in-flight requests to finish...")
+	stopBackups()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatal("Forced shutdown:", err)
 	}
+	<-backupDone
 	log.Println("Done")
 }
