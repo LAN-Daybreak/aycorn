@@ -3,7 +3,7 @@ import {
   useRouter,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { AlertTriangle, Home, RotateCcw } from "lucide-react";
+import { Home, RotateCcw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -34,7 +34,7 @@ export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
       <Card className="w-full max-w-md">
         <CardHeader>
           <div className="mb-1 flex size-10 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
-            <AlertTriangle className="size-5" aria-hidden="true" />
+            <TriangleAlert className="size-5" aria-hidden="true" />
           </div>
           <CardTitle className="text-lg">Something went wrong</CardTitle>
           <CardDescription>

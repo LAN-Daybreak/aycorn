@@ -24,6 +24,7 @@ import {
 } from "@/features/upcoming/upcoming-page/upcoming-task-scope";
 import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-context";
 import { useSharedSelection } from "@/hooks/useSelection";
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
 import {
   useAllStagesQuery,
@@ -49,14 +50,14 @@ export function UpcomingPage({ layout, setLayout }: Props) {
 
   const [filterOpen, setFilterOpen] = useState(false);
 
-  const { data: tasks = [], isFetching } = useUpcomingTasksQuery(filters);
+  const { data: tasks = EMPTY_ARRAY, isFetching } = useUpcomingTasksQuery(filters);
   const { data: facets = { assignees: [], checklists: [] } } =
     useTaskFacetsQuery();
-  const { data: projects = [] } = useAllProjectsQuery();
-  const { data: workflows = [] } = useAllWorkflowsQuery();
-  const { data: allStagesData = [] } = useAllStagesQuery();
-  const { data: taskTypes = [] } = useTaskTypesQuery();
-  const { data: taskTypeCategories = [] } = useTaskTypeCategoriesQuery();
+  const { data: projects = EMPTY_ARRAY } = useAllProjectsQuery();
+  const { data: workflows = EMPTY_ARRAY } = useAllWorkflowsQuery();
+  const { data: allStagesData = EMPTY_ARRAY } = useAllStagesQuery();
+  const { data: taskTypes = EMPTY_ARRAY } = useTaskTypesQuery();
+  const { data: taskTypeCategories = EMPTY_ARRAY } = useTaskTypeCategoriesQuery();
 
   const projectById = useMemo(
     () => Object.fromEntries(projects.map((p) => [p.ID, p])),
