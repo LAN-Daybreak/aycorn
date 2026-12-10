@@ -30,7 +30,7 @@ type SelectionAreaProps = {
   className?: string;
 };
 
-type DragListeners = Record<string, (e: React.SyntheticEvent) => void>;
+export type DragListeners = Record<string, (e: React.SyntheticEvent) => void>;
 
 const hasModifier = (e: {
   ctrlKey?: boolean;

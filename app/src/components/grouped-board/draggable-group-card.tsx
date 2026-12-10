@@ -1,9 +1,7 @@
 import type React from "react";
 import { useDraggable } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
-import { useSharedSelection } from "@/hooks/useSelection";
-
-type DragListeners = Record<string, (e: React.SyntheticEvent) => void>;
+import { useSharedSelection, type DragListeners } from "@/hooks/useSelection";
 
 export type DraggableCardBindings = {
   dragRef: (node: HTMLElement | null) => void;

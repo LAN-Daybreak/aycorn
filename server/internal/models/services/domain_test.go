@@ -204,6 +204,120 @@ func testDomain(t *testing.T, db *sql.DB) {
 	if want := []string{"Alice Smith", "ben", "contractor bob", "Dana"}; !slices.Equal(gotAssignees, want) {
 		t.Fatalf("ListAssignees = %v, want %v", gotAssignees, want)
 	}
+
+	// 4. Per-project taskOrder JSON: new tasks get higher ranks (top of list),
+	// manual reorder (full and filtered subset), validation, and lifecycle sync.
+	wfOrd, stagesOrd := newWorkflow()
+	ordOpen := stagesOrd[0].ID
+	p1, cl1 := newProject(wfOrd)
+	p2, cl2 := newProject(wfOrd)
+
+	k1 := newTask(cl1, ordOpen, "First")
+	k2 := newTask(cl1, ordOpen, "Second")
+	k3 := newTask(cl1, ordOpen, "Third")
+	kOther := newTask(cl2, ordOpen, "Other")
+
+	taskIDsOf := func(pid int) ([]int, map[int]int) {
+		t.Helper()
+		d, err := projSvc.GetProjectDetails(pid, &repos.TaskFilters{})
+		testdb.NoErr(t, err)
+		out := make([]int, len(d.Tasks))
+		for i, tk := range d.Tasks {
+			out[i] = tk.ID
+		}
+		ord, err := projSvc.ProjectRepo.GetTaskOrder(pid)
+		testdb.NoErr(t, err)
+		return out, ord
+	}
+
+	ids, ord := taskIDsOf(p1)
+	if !slices.Equal(ids, []int{k3.ID, k2.ID, k1.ID}) {
+		t.Fatalf("initial order = %v, want [%d %d %d]", ids, k3.ID, k2.ID, k1.ID)
+	}
+	if ord[k1.ID] != 0 || ord[k2.ID] != 1 || ord[k3.ID] != 2 {
+		t.Fatalf("initial taskOrder ranks = %v, want 0/1/2", ord)
+	}
+
+	// Full reorder: move k1 to top -> [k1, k3, k2] with ranks 2, 1, 0.
+	updatedOrd, err := projSvc.ReorderProjectTasks(p1, []int{k1.ID, k3.ID, k2.ID})
+	testdb.NoErr(t, err)
+	if updatedOrd[k1.ID] != 2 || updatedOrd[k3.ID] != 1 || updatedOrd[k2.ID] != 0 {
+		t.Fatalf("reordered ranks = %v", updatedOrd)
+	}
+	ids, _ = taskIDsOf(p1)
+	if !slices.Equal(ids, []int{k1.ID, k3.ID, k2.ID}) {
+		t.Fatalf("after full reorder = %v, want [%d %d %d]", ids, k1.ID, k3.ID, k2.ID)
+	}
+
+	// Filtered subset reorder: swap only [k1, k2] -> k2 takes rank 2, k1 takes rank 0, k3 stays at 1.
+	updatedOrd, err = projSvc.ReorderProjectTasks(p1, []int{k2.ID, k1.ID})
+	testdb.NoErr(t, err)
+	if updatedOrd[k2.ID] != 2 || updatedOrd[k3.ID] != 1 || updatedOrd[k1.ID] != 0 {
+		t.Fatalf("partial reorder ranks = %v", updatedOrd)
+	}
+	ids, _ = taskIDsOf(p1)
+	if !slices.Equal(ids, []int{k2.ID, k3.ID, k1.ID}) {
+		t.Fatalf("after partial reorder = %v, want [%d %d %d]", ids, k2.ID, k3.ID, k1.ID)
+	}
+
+	// Validation: duplicates, foreign task, missing project.
+	wantErr(t, errOf(projSvc.ReorderProjectTasks(p1, []int{k1.ID, k1.ID})), ErrInvalidTaskOrder)
+	wantErr(t, errOf(projSvc.ReorderProjectTasks(p1, []int{kOther.ID})), ErrInvalidTaskOrder)
+	wantErr(t, errOf(projSvc.ReorderProjectTasks(999999, []int{})), sql.ErrNoRows)
+
+	// Lifecycle sync: copy adds copy to top; cross-project move removes from p1 and adds to top of p2; delete removes from p1.
+	cpRes, err := taskSvc.BulkCopy([]int{k1.ID}, nil, nil, false)
+	cpID := wantBulkID(1, 0, cpRes, err)
+	ids, ord = taskIDsOf(p1)
+	if ids[0] != cpID || ord[cpID] != 3 {
+		t.Fatalf("after copy: ids=%v ord=%v, want cpID=%d at rank 3", ids, ord, cpID)
+	}
+
+	wantBulk(1, 0)(taskSvc.BulkMove([]int{k3.ID}, cl2, nil))
+	_, ordP1 := taskIDsOf(p1)
+	idsP2, ordP2 := taskIDsOf(p2)
+	if _, stillInP1 := ordP1[k3.ID]; stillInP1 {
+		t.Fatalf("moved task %d still present in p1 taskOrder: %v", k3.ID, ordP1)
+	}
+	if !slices.Equal(idsP2, []int{k3.ID, kOther.ID}) || ordP2[k3.ID] <= ordP2[kOther.ID] {
+		t.Fatalf("p2 after move: ids=%v ord=%v", idsP2, ordP2)
+	}
+
+	deleted, err := taskSvc.DeleteTask(cpID)
+	testdb.NoErr(t, err)
+	if !deleted {
+		t.Fatalf("DeleteTask(%d) = false", cpID)
+	}
+	_, ordP1 = taskIDsOf(p1)
+	if _, stillPresent := ordP1[cpID]; stillPresent {
+		t.Fatalf("deleted task %d still present in p1 taskOrder: %v", cpID, ordP1)
+	}
+
+	// Cross-project checklist changes through BulkUpdate (UpdateManyFields path,
+	// then BulkUpdateTasks path with assignees) and single UpdateTask each move
+	// the task out of p1's taskOrder and onto the top of p2's.
+	kA := newTask(cl1, ordOpen, "Bulk fields")
+	kB := newTask(cl1, ordOpen, "Bulk with assignees", "Zed")
+	kC := newTask(cl1, ordOpen, "Single update")
+	wantBulk(1, 0)(taskSvc.BulkUpdate([]int{kA.ID}, map[string]any{"Checklist": cl2}))
+	wantBulk(1, 0)(taskSvc.BulkUpdate([]int{kB.ID}, map[string]any{"Checklist": cl2, "Assignees": []any{"Zed", "Yara"}}))
+	kC.Checklist = cl2
+	if ok, err := taskSvc.UpdateTask(kC); err != nil || !ok {
+		t.Fatalf("UpdateTask cross-project = (%v, %v)", ok, err)
+	}
+	_, ordP1 = taskIDsOf(p1)
+	idsP2, ordP2 = taskIDsOf(p2)
+	for _, id := range []int{kA.ID, kB.ID, kC.ID} {
+		if _, stillInP1 := ordP1[id]; stillInP1 {
+			t.Fatalf("moved task %d still present in p1 taskOrder: %v", id, ordP1)
+		}
+	}
+	if want := []int{kC.ID, kB.ID, kA.ID, k3.ID, kOther.ID}; !slices.Equal(idsP2, want) || len(ordP2) != len(want) {
+		t.Fatalf("p2 after bulk/single moves: ids=%v ord=%v, want ids %v", idsP2, ordP2, want)
+	}
+	if got := getTask(kB.ID).Assignees; !slices.Equal(got, []string{"Zed", "Yara"}) {
+		t.Fatalf("kB assignees after bulk move = %v, want [Zed Yara]", got)
+	}
 }
 
 func testTaskMultiAssignees(t *testing.T) {

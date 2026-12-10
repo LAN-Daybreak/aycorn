@@ -134,6 +134,52 @@ func TestAllOrdersPinnedProjectsFirst(t *testing.T) {
 	}
 }
 
+func TestProjectTaskOrderMigrationBackfill(t *testing.T) {
+	db := testdb.Open(t, 15)
+	testdb.MustExec(t, db, `
+		INSERT INTO workflow (id, name) VALUES (1, 'WF');
+		INSERT INTO stage (id, workflow, name, color, icon, position, type) VALUES
+			(1, 1, 'Open', 'gray', 'circle-dashed', 1, 'open'),
+			(2, 1, 'Done', 'purple', 'circle-check', 2, 'done');
+		INSERT INTO project (id, name, workflow, folder) VALUES (1, 'P1', 1, 1);
+		INSERT INTO checklist (id, project, name, isDefault) VALUES (1, 1, 'Default', 1);
+		INSERT INTO task (id, checklist, stage, type, name, priority, timeCreated) VALUES
+			(10, 1, 1, 1, 'Older Open', 'Medium', '2026-01-01T10:00:00Z'),
+			(11, 1, 2, 1, 'Newer Done', 'High',   '2026-01-03T10:00:00Z'),
+			(12, 1, 1, 1, 'Newer Open', 'Low',    '2026-01-02T10:00:00Z');
+	`)
+
+	testdb.NoErr(t, goose.Up(db, "sql"))
+
+	projRepo := &repos.ProjectRepo{DB: db}
+	order, err := projRepo.GetTaskOrder(1)
+	testdb.NoErr(t, err)
+	// Done task is lowest (0), older open is 1, newer open is highest (2).
+	if order[11] != 0 || order[10] != 1 || order[12] != 2 || len(order) != 3 {
+		t.Fatalf("backfilled taskOrder = %v, want map[11:0 10:1 12:2]", order)
+	}
+
+	taskRepo := &repos.TaskRepo{DB: db}
+	tasks, err := taskRepo.InProject(1, &repos.TaskFilters{})
+	testdb.NoErr(t, err)
+	wantIDs := []int{12, 10, 11}
+	if len(tasks) != len(wantIDs) {
+		t.Fatalf("len(InProject) = %d, want %d", len(tasks), len(wantIDs))
+	}
+	for i, wantID := range wantIDs {
+		if tasks[i].ID != wantID {
+			t.Fatalf("InProject[%d].ID = %d, want %d", i, tasks[i].ID, wantID)
+		}
+	}
+
+	rows, err := db.Query("PRAGMA foreign_key_check;")
+	testdb.NoErr(t, err)
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("PRAGMA foreign_key_check reported violations after migration 00016")
+	}
+}
+
 func TestTaskAssigneesMigrationTriggersAndCascade(t *testing.T) {
 	// Open at v13 before migration 00014 so we can test backfill from task.assignee.
 	db := testdb.Open(t, 13)

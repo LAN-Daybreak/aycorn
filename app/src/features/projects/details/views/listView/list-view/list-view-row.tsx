@@ -1,3 +1,11 @@
+import type {
+  CSSProperties,
+  KeyboardEventHandler,
+  TouchEventHandler,
+} from "react";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ChevronRightIcon, GripVertical, LandPlot } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
   Item,
@@ -8,7 +16,6 @@ import {
   ItemMedia,
 } from "@/components/ui/item";
 import { ListViewTaskName } from "@/features/projects/details/views/listView/list-view/list-view-task-name";
-import { ChevronRightIcon, LandPlot } from "lucide-react";
 import { AssigneePills } from "@/features/task/assignee-pills";
 import TaskEditorDrawer from "@/features/task/task-editor-drawer";
 import { StageIcon } from "@/features/stage/stage-visual";
@@ -16,7 +23,7 @@ import TaskTypeBadge from "@/features/task/properties/task-type-badge";
 import { TaskProvider } from "@/contexts/task-context";
 import TaskPriorityIcon from "@/features/task/properties/icons/TaskPriorityIcon";
 import { TaskPlannedDates } from "@/features/task/properties/task-planned-dates";
-import { selectedItemClasses } from "@/hooks/useSelection";
+import { selectedItemClasses, type DragListeners } from "@/hooks/useSelection";
 import { UnresolvedBlockersBadge } from "@/features/task/relationships/unresolved-blockers-badge";
 import { SubtaskProgressBar } from "@/features/task/relationships/subtask-progress-bar";
 import { cn } from "@/lib/utils";
@@ -27,24 +34,82 @@ export function ListViewRow({
   task,
   stage,
   showChecklist,
-  itemProps,
+  sortable,
+  getItemProps,
 }: {
   task: ChecklistTask;
   stage: Stage | undefined;
   showChecklist: boolean;
-  itemProps: Record<string, unknown>;
+  sortable: boolean;
+  getItemProps: (
+    id: string,
+    opts?: { listeners?: DragListeners },
+  ) => Record<string, unknown>;
 }) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: task.ID, disabled: !sortable });
+
+  // Desktop: whole row drags via PointerSensor (onPointerDown).
+  // Mobile & keyboard: dedicated grip button owns TouchSensor (onTouchStart)
+  // and KeyboardSensor (onKeyDown + sortable aria attributes) so scrolling on
+  // touch devices and Enter-to-open on the row link both stay unaffected.
+  const { onTouchStart, onKeyDown, ...pointerListeners } = (listeners ?? {}) as {
+    onTouchStart?: TouchEventHandler;
+    onKeyDown?: KeyboardEventHandler;
+  } & DragListeners;
+
+  const itemProps = getItemProps(
+    task.ID.toString(),
+    sortable ? { listeners: pointerListeners } : undefined,
+  );
   const itemClassName = (itemProps.className as string | undefined) ?? "";
   const subtaskProgress = useSubtaskProgress(task.ID);
+
+  const style: CSSProperties | undefined = sortable
+    ? {
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }
+    : undefined;
 
   return (
     <TaskProvider defaultState={task}>
       <TaskEditorDrawer>
         <Item asChild>
           <a
+            ref={sortable ? setNodeRef : undefined}
+            style={style}
             {...itemProps}
-            className={cn("px-0 sm:px-4", itemClassName, selectedItemClasses())}
+            data-task-card={sortable ? "" : undefined}
+            className={cn(
+              "px-0 sm:px-2",
+              sortable && "cursor-grab active:cursor-grabbing",
+              isDragging && "opacity-60 z-10 relative bg-background shadow-md",
+              itemClassName,
+              selectedItemClasses(),
+            )}
           >
+            {sortable && (
+              <button
+                type="button"
+                data-drag-handle=""
+                aria-label={`Reorder ${task.Name !== "" ? task.Name : "Untitled Task"}`}
+                {...attributes}
+                onTouchStart={onTouchStart}
+                onKeyDown={onKeyDown}
+                onClick={(e) => e.stopPropagation()}
+                style={{ touchAction: "none" }}
+                className="flex shrink-0 cursor-grab active:cursor-grabbing text-muted-foreground/60 hover:text-foreground focus-visible:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring rounded p-0.5 self-center"
+              >
+                <GripVertical className="size-4" />
+              </button>
+            )}
             <ItemMedia className="flex flex-col">
               <StageIcon stage={stage} />
               <TaskPriorityIcon variant={task.Priority} />
@@ -86,11 +151,11 @@ export function ListViewRow({
             <ItemActions>
               <span className="hidden sm:flex w-full justify-end gap-2">
                 {subtaskProgress && (
-                    <SubtaskProgressBar
-                        done={subtaskProgress.done}
-                        total={subtaskProgress.total}
-                        className="min-w-3xs"
-                    />
+                  <SubtaskProgressBar
+                    done={subtaskProgress.done}
+                    total={subtaskProgress.total}
+                    className="min-w-3xs"
+                  />
                 )}
                 <TaskTypeBadge type={task.Type} />
                 {showChecklist && (
@@ -105,9 +170,12 @@ export function ListViewRow({
               <ChevronRightIcon className="size-4" />
             </ItemActions>
             {subtaskProgress && (
-                <ItemFooter className="sm:hidden">
-                    <SubtaskProgressBar done={subtaskProgress.done} total={subtaskProgress.total} />
-                </ItemFooter>
+              <ItemFooter className="sm:hidden">
+                <SubtaskProgressBar
+                  done={subtaskProgress.done}
+                  total={subtaskProgress.total}
+                />
+              </ItemFooter>
             )}
           </a>
         </Item>

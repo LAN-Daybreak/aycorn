@@ -65,6 +65,7 @@ func (app *app) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/project/{projectId}/settings/workflow", app.getProjectWorkflowSettings)
 	mux.HandleFunc("PUT /api/project/{projectId}/settings/workflow", app.switchProjectWorkflow)
+	mux.HandleFunc("PUT /api/project/{projectId}/tasks/order", app.putProjectTasksOrder)
 	// Not "/{projectId}/task-types" — that collides with the literal
 	// "GET /api/project/checklist/{projectId}" pattern above.
 	mux.HandleFunc("GET /api/project/{projectId}/task-types/in-use", app.getProjectTaskTypes)

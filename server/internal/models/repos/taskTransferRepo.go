@@ -60,14 +60,30 @@ func (repo *TaskRepo) MoveMany(ids []int, checklistId int, stageId *int) (int, e
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	placeholders, idArgs := intIdPlaceholders(ids)
-	query := "UPDATE task SET checklist = ?"
-	args := []any{checklistId}
-	if stageId != nil {
-		query += ", stage = ?"
-		args = append(args, *stageId)
-	}
-	return execAffected(repo.DB, query+" WHERE id IN ("+placeholders+");", append(args, idArgs...)...)
+	affected := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		oldProjects, err := taskProjectsByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		destProjectID, err := checklistProjectID(tx, checklistId)
+		if err != nil {
+			return err
+		}
+		placeholders, idArgs := intIdPlaceholders(ids)
+		query := "UPDATE task SET checklist = ?"
+		args := []any{checklistId}
+		if stageId != nil {
+			query += ", stage = ?"
+			args = append(args, *stageId)
+		}
+		affected, err = execAffected(tx, query+" WHERE id IN ("+placeholders+");", append(args, idArgs...)...)
+		if err != nil {
+			return err
+		}
+		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
+	})
+	return affected, err
 }
 
 type CopyPlan struct {
@@ -98,6 +114,10 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 		}
 		defer insert.Close()
 
+		projectByChecklist := map[int]int{}
+		addedByProject := map[int][]int{}
+		projectOrder := []int{}
+
 		for _, plan := range plans {
 			res, err := insert.Exec(
 				plan.Name, plan.Source.Body, plan.ChecklistID, plan.StageID, plan.Source.Type.ID,
@@ -115,10 +135,29 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 			newIDs = append(newIDs, int(id))
 			pairs = append(pairs, idPair{oldID: plan.Source.ID, newID: id})
 
+			destProj, cached := projectByChecklist[plan.ChecklistID]
+			if !cached {
+				destProj, err = checklistProjectID(tx, plan.ChecklistID)
+				if err != nil {
+					return err
+				}
+				projectByChecklist[plan.ChecklistID] = destProj
+			}
+			if _, seen := addedByProject[destProj]; !seen {
+				projectOrder = append(projectOrder, destProj)
+			}
+			addedByProject[destProj] = append(addedByProject[destProj], int(id))
+
 			if copyRelationships {
 				if err := copyTaskRelationshipsInTx(tx, plan.Source.ID, id); err != nil {
 					return err
 				}
+			}
+		}
+
+		for _, projID := range projectOrder {
+			if err := addTasksToProjectOrderInTx(tx, projID, addedByProject[projID]); err != nil {
+				return err
 			}
 		}
 

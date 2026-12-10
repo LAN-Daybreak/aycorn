@@ -140,6 +140,7 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidTransferFolder),
 		errors.Is(err, services.ErrInvalidTransferCategory),
 		errors.Is(err, services.ErrInvalidPinnedOrder),
+		errors.Is(err, services.ErrInvalidTaskOrder),
 		errors.Is(err, services.ErrInvalidTimestamp),
 		errors.Is(err, services.ErrInvalidDestinationStage),
 		errors.Is(err, services.ErrDestinationChecklistRequired),

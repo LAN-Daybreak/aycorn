@@ -99,9 +99,9 @@ func scanTaskWithProjectAndBody(s rowScanner, t *models.TaskWithProject) error {
 }
 
 func (repo *TaskRepo) InProject(projectId int, taskFilters *TaskFilters) ([]models.ChecklistTask, error) {
-	query := "SELECT " + taskSelectBase + " " + taskFromJoin + " WHERE c.project = ?"
+	query := "SELECT " + taskSelectBase + " " + taskFromJoin + " INNER JOIN project p ON p.id = c.project WHERE c.project = ?"
 	query, args := appendTaskFilterClauses(query, []any{projectId}, taskFilters)
-	query += " ORDER BY t.timePlannedStart, t.timePlannedEnd, t.timeCreated DESC"
+	query += projectTaskOrderBy
 	return queryRows(repo.DB, scanChecklistTask, query, args...)
 }
 
@@ -145,7 +145,14 @@ func (repo *TaskRepo) CreateTask(newTask *models.ChecklistTask) (*models.Checkli
 		if err != nil {
 			return err
 		}
-		return insertTaskAssigneesInTx(tx, id, newTask.Assignees)
+		if err := insertTaskAssigneesInTx(tx, id, newTask.Assignees); err != nil {
+			return err
+		}
+		projectID, err := checklistProjectID(tx, newTask.Checklist)
+		if err != nil {
+			return err
+		}
+		return addTasksToProjectOrderInTx(tx, projectID, []int{int(id)})
 	})
 	if err != nil {
 		return nil, err
@@ -179,16 +186,39 @@ func execUpdateTask(tx *sql.Tx, task *models.ChecklistTask) (bool, error) {
 	return true, nil
 }
 
+func updateTaskAndOrderInTx(tx *sql.Tx, task *models.ChecklistTask, newBody *string) (bool, error) {
+	oldProjects, err := taskProjectsByID(tx, []int{task.ID})
+	if err != nil {
+		return false, err
+	}
+	ok, err := execUpdateTask(tx, task)
+	if err != nil || !ok {
+		return false, err
+	}
+	if newBody != nil {
+		if _, err := tx.Exec(`UPDATE task SET body = ? WHERE id = ?;`, *newBody, task.ID); err != nil {
+			return false, err
+		}
+	}
+	if _, existed := oldProjects[task.ID]; existed {
+		destProjectID, err := checklistProjectID(tx, task.Checklist)
+		if err != nil {
+			return false, err
+		}
+		if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, []int{task.ID}); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
 	// body is written only through UpdateTaskBody so property edits never clobber it.
 	updated := false
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
-		ok, err := execUpdateTask(tx, task)
-		if err != nil {
-			return err
-		}
-		updated = ok
-		return nil
+		var err error
+		updated, err = updateTaskAndOrderInTx(tx, task, nil)
+		return err
 	})
 	return updated, err
 }
@@ -202,17 +232,9 @@ func (repo *TaskRepo) UpdateTaskBody(taskId int, body string) (bool, error) {
 func (repo *TaskRepo) UpdateTaskWithBody(task *models.ChecklistTask, newBody *string) (bool, error) {
 	updated := false
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
-		ok, err := execUpdateTask(tx, task)
-		if err != nil || !ok {
-			return err
-		}
-		if newBody != nil {
-			if _, err := tx.Exec(`UPDATE task SET body = ? WHERE id = ?;`, *newBody, task.ID); err != nil {
-				return err
-			}
-		}
-		updated = true
-		return nil
+		var err error
+		updated, err = updateTaskAndOrderInTx(tx, task, newBody)
+		return err
 	})
 	return updated, err
 }
@@ -226,11 +248,32 @@ func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 }
 
 func (repo *TaskRepo) DeleteTask(taskId int) (bool, error) {
-	return execModified(repo.DB, "DELETE FROM task WHERE id = ?;", taskId)
+	affected, err := repo.DeleteMany([]int{taskId})
+	return affected > 0, err
 }
 
 func (repo *TaskRepo) UpdateManyFields(ids []int, fields map[string]any) (int, error) {
-	return updateManyFields(repo.DB, "task", ids, fields)
+	newChecklistID, hasChecklist := fields["checklist"].(int)
+	if !hasChecklist {
+		return updateManyFields(repo.DB, "task", ids, fields)
+	}
+	affected := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		oldProjects, err := taskProjectsByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		destProjectID, err := checklistProjectID(tx, newChecklistID)
+		if err != nil {
+			return err
+		}
+		affected, err = updateManyFields(tx, "task", ids, fields)
+		if err != nil {
+			return err
+		}
+		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
+	})
+	return affected, err
 }
 
 // BulkUpdateTasks atomically applies column patches and/or replaces assignees
@@ -250,8 +293,26 @@ func (repo *TaskRepo) BulkUpdateTasks(ids []int, fields map[string]any, setAssig
 		if len(existingIDs) == 0 {
 			return nil
 		}
+		newChecklistID, hasChecklist := fields["checklist"].(int)
+		var oldProjects map[int]int
+		var destProjectID int
+		if hasChecklist {
+			oldProjects, err = taskProjectsByID(tx, existingIDs)
+			if err != nil {
+				return err
+			}
+			destProjectID, err = checklistProjectID(tx, newChecklistID)
+			if err != nil {
+				return err
+			}
+		}
 		if len(fields) > 0 {
 			if _, err := updateManyFields(tx, "task", existingIDs, fields); err != nil {
+				return err
+			}
+		}
+		if hasChecklist {
+			if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, existingIDs); err != nil {
 				return err
 			}
 		}
@@ -279,7 +340,31 @@ func (repo *TaskRepo) BulkUpdateTasks(ids []int, fields map[string]any, setAssig
 }
 
 func (repo *TaskRepo) DeleteMany(ids []int) (int, error) {
-	return deleteManyByID(repo.DB, "task", ids)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	affected := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		oldProjects, err := taskProjectsByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		affected, err = deleteManyByID(tx, "task", ids)
+		if err != nil || affected == 0 {
+			return err
+		}
+		byProject := map[int][]int{}
+		for taskID, projectID := range oldProjects {
+			byProject[projectID] = append(byProject[projectID], taskID)
+		}
+		for projectID, taskIDs := range byProject {
+			if err := removeTasksFromProjectOrderInTx(tx, projectID, taskIDs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return affected, err
 }
 
 func (repo *TaskRepo) FindOneWithProject(taskId int) (*models.TaskWithProject, error) {
