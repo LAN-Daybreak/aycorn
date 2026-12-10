@@ -11,6 +11,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { AuthGate } from "@/features/auth/auth-gate";
+import { RouteErrorFallback } from "@/components/route-error-fallback";
 import {
   handleUnauthorized,
   installAuthBroadcastListener,
@@ -22,6 +23,7 @@ export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
   scrollRestoration: true,
+  defaultErrorComponent: RouteErrorFallback,
 });
 
 declare module "@tanstack/react-router" {

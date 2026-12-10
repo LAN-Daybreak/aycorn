@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -28,25 +28,29 @@ import {
 } from "@/features/projects/queries/useProjects";
 import { PinnedProjectItem } from "@/components/sidebar/nav-pinned-projects/pinned-project-item";
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
+import { useOptimisticOrder } from "@/hooks/useOptimisticOrder";
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 import type { Project } from "@/types/types";
 
 export function NavPinnedProjects() {
-  const { data: pinnedProjects = [], isFetching } = usePinnedProjectsQuery();
+  const { data: pinnedProjects = EMPTY_ARRAY, isFetching } =
+    usePinnedProjectsQuery();
   const { reorderPinnedProjects } = useAllProjectsMutation();
 
   const [isReordering, setIsReordering] = useState(false);
-  const [items, setItems] = useState<Project[]>([]);
+  const {
+    items,
+    setOrder: setItems,
+    resetOrder: resetItems,
+  } = useOptimisticOrder(pinnedProjects);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
-
-  useEffect(() => {
-    setItems(pinnedProjects);
-  }, [pinnedProjects]);
 
   // Reorder mode is meaningless with fewer than two pins, and leaving it on
   // after an unpin would strand the user in a mode with nothing to drag.
-  useEffect(() => {
-    if (items.length < 2) setIsReordering(false);
-  }, [items.length]);
+  // Adjusted during render (not in an effect) so the stale mode never commits.
+  if (isReordering && items.length < 2) {
+    setIsReordering(false);
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -71,7 +75,7 @@ export function NavPinnedProjects() {
       reordered.map((p) => p.ID),
       {
         onError: () => {
-          setItems(pinnedProjects);
+          resetItems();
           toast.error("Failed to reorder pinned projects.");
         },
       },

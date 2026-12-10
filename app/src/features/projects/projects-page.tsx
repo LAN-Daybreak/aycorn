@@ -24,6 +24,7 @@ import { ProjectsBulkActionsToolbar } from "@/features/projects/projects-bulk-ac
 import { NewProjectButton } from "@/features/projects/new-project-button";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 import type { Project } from "@/types/types";
 
 type ArchiveFilter = "open" | "archived";
@@ -37,9 +38,9 @@ export function ProjectsPage() {
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("open");
   const archivedView = archiveFilter === "archived";
 
-  const { data: projects = [], isFetching: projectsFetching } =
+  const { data: projects = EMPTY_ARRAY, isFetching: projectsFetching } =
     useAllProjectsQuery(archivedView);
-  const { data: folders = [], isFetching: foldersFetching } =
+  const { data: folders = EMPTY_ARRAY, isFetching: foldersFetching } =
     useProjectFoldersQuery();
   const { bulkSetFolder } = useAllProjectsMutation();
   const { createFolder, reorderFolders } = useProjectFolderMutation();
@@ -96,11 +97,15 @@ export function ProjectsPage() {
 
   // Archived tab only ever shows folders that actually hold an archived
   // project — an empty folder there is never reachable.
-  const visibleFolders = board.orderedGroups.filter((f) => {
-    if (search) return board.filteredByGroup.has(f.ID);
-    if (archivedView) return (board.itemsByGroup.get(f.ID)?.length ?? 0) > 0;
-    return true;
-  });
+  const visibleFolders = useMemo(
+    () =>
+      board.orderedGroups.filter((f) => {
+        if (search) return board.filteredByGroup.has(f.ID);
+        if (archivedView) return (board.itemsByGroup.get(f.ID)?.length ?? 0) > 0;
+        return true;
+      }),
+    [board.orderedGroups, board.filteredByGroup, board.itemsByGroup, search, archivedView],
+  );
 
   const visibleFolderIds = useMemo(
     () => visibleFolders.map((f) => f.ID),
@@ -197,7 +202,7 @@ export function ProjectsPage() {
                     key={folder.ID}
                     folder={folder}
                     allFolders={board.orderedGroups}
-                    projects={board.filteredByGroup.get(folder.ID) ?? []}
+                    projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_ARRAY}
                     isDropTarget={board.isGroupDropTarget(folder.ID)}
                     collapsed={isCollapsed(folder.ID)}
                     onToggleCollapsed={() => toggleFolderCollapsed(folder.ID)}

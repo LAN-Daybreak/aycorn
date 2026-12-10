@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -27,6 +26,7 @@ import { StageRow } from "@/features/workflows/details/stage-row";
 import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
 import { useStageMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { useSharedSelection } from "@/hooks/useSelection";
+import { useOptimisticOrder } from "@/hooks/useOptimisticOrder";
 
 const ADDABLE_STAGE_TYPES: Exclude<StageType, "open">[] = ["todo", "doing", "done"];
 
@@ -40,11 +40,11 @@ export function StageList({
   const { createStage, reorderStages, bulkMoveStages } =
     useStageMutation(workflowId);
   const { wrapDragEnd } = useSharedSelection();
-  const [items, setItems] = useState(stages);
-
-  useEffect(() => {
-    setItems(stages);
-  }, [stages]);
+  const {
+    items,
+    setOrder: setItems,
+    resetOrder: resetItems,
+  } = useOptimisticOrder(stages);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -68,7 +68,7 @@ export function StageList({
         reordered.map((s) => s.ID),
         {
           onError: (err) => {
-            setItems(stages);
+            resetItems();
             toast(err.message || "Failed to reorder stages.");
           },
         },
@@ -117,7 +117,7 @@ export function StageList({
         { ids: block.map((s) => s.ID), beforeId },
         {
           onError: (err) => {
-            setItems(stages);
+            resetItems();
             toast(err.message || "Failed to move stages.");
           },
         },
