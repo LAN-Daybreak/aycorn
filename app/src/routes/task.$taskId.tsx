@@ -1,9 +1,7 @@
 import { useContext } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { AlertCircle, FileQuestion } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
 import { Page, PageContent, PageHeader } from "@/components/page/Page";
-import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { PageLoadError } from "@/components/page/page-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext, ProjectProvider } from "@/contexts/project-context";
 import { TaskContext, TaskProvider } from "@/contexts/task-context";
@@ -41,39 +39,19 @@ function RouteComponent() {
   const {
     data: task,
     isPending,
-    isError,
     error,
     failureReason,
     refetch,
   } = useTaskQuery(isValidTaskId ? parsedTaskId : 0);
 
-  const activeError = error ?? failureReason;
-  const isNotFound =
+  // failureReason surfaces a 404 on the first attempt instead of after the
+  // default retries; a missing task never comes back on retry.
+  const loadError = error ?? failureReason;
+  if (
     !isValidTaskId ||
-    (activeError instanceof HttpError && activeError.status === 404);
-
-  if (isNotFound) {
-    return (
-      <Page>
-        <PageHeader
-          breadcrumb={[{ label: "Projects", to: "/" }, "Not Found"]}
-        />
-        <PageContent>
-          <Empty className="border">
-            <div className="flex flex-col items-center gap-2">
-              <FileQuestion className="size-10 text-muted-foreground" />
-              <h1 className="text-lg font-semibold">Task not found</h1>
-              <EmptyDescription>
-                This task may have been deleted or does not exist.
-              </EmptyDescription>
-            </div>
-            <Button asChild variant="outline">
-              <Link to="/">Back to Projects</Link>
-            </Button>
-          </Empty>
-        </PageContent>
-      </Page>
-    );
+    (loadError instanceof HttpError && loadError.status === 404)
+  ) {
+    return <PageLoadError entity="task" notFound />;
   }
 
   if (isPending) {
@@ -91,33 +69,10 @@ function RouteComponent() {
     );
   }
 
-  if (isError || !task) {
-    return (
-      <Page>
-        <PageHeader breadcrumb={[{ label: "Projects", to: "/" }, "Error"]} />
-        <PageContent>
-          <Empty className="border">
-            <div className="flex flex-col items-center gap-2">
-              <AlertCircle className="size-10 text-muted-foreground" />
-              <h1 className="text-lg font-semibold">Failed to load task</h1>
-              <EmptyDescription>
-                {error instanceof Error && error.message
-                  ? error.message
-                  : "Something went wrong while loading this task."}
-              </EmptyDescription>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={() => void refetch()}>
-                Retry
-              </Button>
-              <Button asChild variant="ghost">
-                <Link to="/">Back to Projects</Link>
-              </Button>
-            </div>
-          </Empty>
-        </PageContent>
-      </Page>
-    );
+  // Only replace the page when there is nothing to show: a failed background
+  // refetch keeps the loaded task on screen.
+  if (!task) {
+    return <PageLoadError entity="task" error={error} onRetry={() => void refetch()} />;
   }
 
   return (

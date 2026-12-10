@@ -29,17 +29,20 @@ export function RichEditor({
   className?: string;
 }) {
   const isMobile = useIsMobile();
-  const sanitizedInitialValue = stripTransientEditorNodes(initialValue);
+  // A body saved before transient nodes were stripped on save could still
+  // hold a dangling slash/emoji combobox; never mount one.
+  const [value, setValue] = useState<Value>(() =>
+    stripTransientEditorNodes(initialValue),
+  );
 
   const editor = usePlateEditor({
     plugins: [
       ...BASE_EDITOR_PLUGINS,
       ...(isMobile ? [] : DESKTOP_EDITOR_PLUGINS),
     ],
-    value: sanitizedInitialValue,
+    value,
   });
 
-  const [value, setValue] = useState<Value>(sanitizedInitialValue);
   const hasEmitted = useRef(false);
 
   const emitEditorReady = useEffectEvent((readyEditor: PlateEditor) => {
@@ -61,7 +64,7 @@ export function RichEditor({
       hasEmitted.current = true;
       return;
     }
-    emitDebounceChange(stripTransientEditorNodes(debouncedValue));
+    emitDebounceChange(debouncedValue);
   }, [debouncedValue]);
 
   return (

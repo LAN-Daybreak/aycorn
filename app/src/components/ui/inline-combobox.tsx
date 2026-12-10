@@ -140,6 +140,9 @@ const InlineCombobox = ({
     autoFocus: isCreator,
     ref: inputRef,
     onCancelInput: (cause) => {
+      // With discardOnBlur, leaving the combobox (blur, or Escape before any
+      // query is typed — Escape also closes the task drawer) drops the trigger
+      // instead of writing a stray "/" into the document.
       const shouldDiscard =
         cause === 'backspace' ||
         (discardOnBlur &&
@@ -302,7 +305,9 @@ const InlineComboboxContent: typeof ComboboxPopover = ({
     <Portal>
       <ComboboxPopover
         className={cn(
-          'z-500 w-[300px] rounded-md bg-popover shadow-md',
+          // pointer-events-auto: portalled to <body>, which a modal drawer
+          // sets to pointer-events: none — items must stay clickable there.
+          'pointer-events-auto z-500 w-[300px] rounded-md bg-popover shadow-md',
           className
         )}
         onMouseDown={(e) => e.preventDefault()}

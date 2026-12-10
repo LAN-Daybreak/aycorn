@@ -1,10 +1,8 @@
 import { useContext } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { AlertCircle, FolderX } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Page, PageContent, PageHeader } from "@/components/page/Page";
+import { PageLoadError } from "@/components/page/page-load-error";
 import { RelativeTimeWithTooltip } from "@/components/relative-time-with-tooltip";
-import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext, ProjectProvider } from "@/contexts/project-context";
 import { HttpError } from "@/features/auth/auth-session";
@@ -56,36 +54,19 @@ function RouteComponent() {
   const parsedProjectId = Number(projectId);
   const isValidProjectId =
     Number.isInteger(parsedProjectId) && parsedProjectId > 0;
-  const { data, isPending, isError, error, failureReason, refetch } =
+  // Gates the page on the project existing and seeds the breadcrumb; with the
+  // default filters it shares ProjectDetails' cache entry.
+  const { data, isPending, error, failureReason, refetch } =
     useProjectDetailsQuery(parsedProjectId, EMPTY_FILTERS, isValidProjectId);
 
-  const activeError = error ?? failureReason;
-  const isNotFound =
+  // failureReason surfaces a 404 on the first attempt instead of after the
+  // default retries; a missing project never comes back on retry.
+  const loadError = error ?? failureReason;
+  if (
     !isValidProjectId ||
-    (activeError instanceof HttpError && activeError.status === 404);
-
-  if (isNotFound) {
-    return (
-      <Page>
-        <PageHeader
-          breadcrumb={[{ label: "Projects", to: "/" }, "Not Found"]}
-        />
-        <PageContent>
-          <Empty className="border">
-            <div className="flex flex-col items-center gap-2">
-              <FolderX className="size-10 text-muted-foreground" />
-              <h1 className="text-lg font-semibold">Project not found</h1>
-              <EmptyDescription>
-                This project may have been deleted or does not exist.
-              </EmptyDescription>
-            </div>
-            <Button asChild variant="outline">
-              <Link to="/">Back to Projects</Link>
-            </Button>
-          </Empty>
-        </PageContent>
-      </Page>
-    );
+    (loadError instanceof HttpError && loadError.status === 404)
+  ) {
+    return <PageLoadError entity="project" notFound />;
   }
 
   if (isPending) {
@@ -105,32 +86,15 @@ function RouteComponent() {
     );
   }
 
-  if (isError || !data) {
+  // Only replace the page when there is nothing to show: a failed background
+  // refetch keeps the loaded project on screen.
+  if (!data) {
     return (
-      <Page>
-        <PageHeader breadcrumb={[{ label: "Projects", to: "/" }, "Error"]} />
-        <PageContent>
-          <Empty className="border">
-            <div className="flex flex-col items-center gap-2">
-              <AlertCircle className="size-10 text-muted-foreground" />
-              <h1 className="text-lg font-semibold">Failed to load project</h1>
-              <EmptyDescription>
-                {error instanceof Error && error.message
-                  ? error.message
-                  : "Something went wrong while loading this project."}
-              </EmptyDescription>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={() => void refetch()}>
-                Retry
-              </Button>
-              <Button asChild variant="ghost">
-                <Link to="/">Back to Projects</Link>
-              </Button>
-            </div>
-          </Empty>
-        </PageContent>
-      </Page>
+      <PageLoadError
+        entity="project"
+        error={error}
+        onRetry={() => void refetch()}
+      />
     );
   }
 
