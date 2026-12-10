@@ -113,7 +113,8 @@ export function ChangePasswordForm() {
               id="profile-new-password-hint"
               className="text-xs text-muted-foreground"
             >
-              At least 10 characters. A short phrase works well.
+              At least {MIN_PASSWORD_LENGTH} characters. A short phrase works
+              well.
             </p>
           </div>
 

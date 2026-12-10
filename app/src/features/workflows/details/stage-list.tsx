@@ -42,13 +42,14 @@ export function StageList({
   const { createStage, reorderStages, bulkMoveStages } =
     useStageMutation(workflowId);
   const { wrapDragEnd } = useSharedSelection();
-  const [prevStages, setPrevStages] = useState(stages);
-  const [dragOrder, setDragOrder] = useState<Stage[] | null>(null);
-  if (prevStages !== stages) {
-    setPrevStages(stages);
-    setDragOrder(null);
-  }
-  const items = dragOrder ?? stages;
+  // Optimistic drag order, tied to the `stages` reference it was built from:
+  // once the refetch delivers a new reference, the server order wins. No
+  // effect or render-time setState, so a fresh `stages` array can't loop.
+  const [dragOrder, setDragOrder] = useState<{
+    base: Stage[];
+    items: Stage[];
+  } | null>(null);
+  const items = dragOrder?.base === stages ? dragOrder.items : stages;
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -69,7 +70,7 @@ export function StageList({
       if (oldIndex === -1 || newIndex === -1) return;
 
       const reordered = arrayMove(items, oldIndex, newIndex);
-      setDragOrder(reordered);
+      setDragOrder({ base: stages, items: reordered });
 
       reorderStages.mutate(
         reordered.map((s) => s.ID),
@@ -118,7 +119,7 @@ export function StageList({
         ...block,
         ...remaining.slice(insertIdx),
       ];
-      setDragOrder(next);
+      setDragOrder({ base: stages, items: next });
 
       bulkMoveStages.mutate(
         { ids: block.map((s) => s.ID), beforeId },

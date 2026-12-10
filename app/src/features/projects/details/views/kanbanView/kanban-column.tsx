@@ -1,4 +1,5 @@
 import { StageIcon, stageTintClass } from "@/features/stage/stage-visual";
+import { stageDisplayName } from "@/features/stage/stage-name";
 import { Badge } from "@/components/ui/badge";
 import { ItemGroup } from "@/components/ui/item";
 import { ProjectContext } from "@/contexts/project-context";
@@ -42,7 +43,8 @@ export function KanbanColumn({
   );
 
   const tint = stageTintClass(stage.Color);
-  const stageName = stage.Name.trim() !== "" ? stage.Name : "Untitled stage";
+  const stageName = stageDisplayName(stage);
+  const isUnnamed = stage.Name.trim() === "";
 
   return (
     <div className="min-w-64 w-full overflow-hidden flex flex-col gap-2 p-1 h-full min-h-full">
@@ -50,7 +52,7 @@ export function KanbanColumn({
             <div className="p-2 flex-1">
                 <span className="flex items-center gap-2 text-foreground">
                     <StageIcon stage={stage} />
-                    <span className={stage.Name.trim() === "" ? "text-muted-foreground" : undefined}>
+                    <span className={cn(isUnnamed && "text-muted-foreground")}>
                         {stageName}
                     </span>
                     <Badge variant="outline" className="size-5">

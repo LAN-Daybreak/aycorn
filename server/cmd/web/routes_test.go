@@ -43,12 +43,24 @@ func TestDashboardExactRouteAndUnknownAPI404(t *testing.T) {
 		t.Fatalf("GET /api/ returned invalid dashboard JSON: %v (body=%q)", err, dashRec.Body.String())
 	}
 
-	// Unknown /api/* paths must return 404 (not dashboard JSON and not SPA HTML).
+	// Unknown /api paths must return 404 (not dashboard JSON and not SPA HTML).
 	for _, path := range []string{"/api/does-not-exist", "/api/does-not-exist/nested"} {
-		rec := doReq(http.MethodGet, path, true)
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("GET %s status = %d, want 404 (body=%q)", path, rec.Code, rec.Body.String())
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := doReq(method, path, true)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("%s %s status = %d, want 404 (body=%q)", method, path, rec.Code, rec.Body.String())
+			}
 		}
+	}
+
+	// The mux still redirects the bare /api to the dashboard.
+	if rec := doReq(http.MethodGet, "/api", true); rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/api/" {
+		t.Errorf("GET /api = %d Location=%q, want 307 to /api/", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Real routes under /api/ are unaffected by the exact dashboard pattern.
+	if rec := doReq(http.MethodGet, "/api/project", true); rec.Code != http.StatusOK {
+		t.Errorf("GET /api/project status = %d, want 200", rec.Code)
 	}
 
 	// Unauthenticated unknown /api/* paths still fail closed with 401.
