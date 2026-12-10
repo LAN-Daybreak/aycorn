@@ -1,17 +1,10 @@
 import * as React from "react";
-import {
-  CatchBoundary,
-  Outlet,
-  createRootRoute,
-  useRouterState,
-} from "@tanstack/react-router";
-import { RouteErrorFallback } from "@/components/route-error-fallback";
+import { Outlet, createRootRoute, useRouterState } from "@tanstack/react-router";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 
 export const Route = createRootRoute({
   component: RootComponent,
-  errorComponent: RouteErrorFallback,
 });
 
 function MobileSidebarClose() {
@@ -39,7 +32,6 @@ function MobileSidebarClose() {
 
 function RootComponent() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const href = useRouterState({ select: (s) => s.location.href });
   const sidebarCookie = document.cookie
     .split("; ")
     .find((c) => c.startsWith("sidebar_state="))
@@ -63,12 +55,9 @@ function RootComponent() {
       <MobileSidebarClose />
       <AppSidebar variant="inset" />
       <SidebarInset>
-        <CatchBoundary
-          getResetKey={() => href}
-          errorComponent={RouteErrorFallback}
-        >
-          <Outlet />
-        </CatchBoundary>
+        {/* Route errors render inside the shell via the router's
+            defaultErrorComponent (main.tsx), which wraps every match. */}
+        <Outlet />
       </SidebarInset>
     </SidebarProvider>
   );

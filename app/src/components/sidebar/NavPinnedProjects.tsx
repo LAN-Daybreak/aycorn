@@ -29,11 +29,10 @@ import { PinnedProjectItem } from "@/components/sidebar/nav-pinned-projects/pinn
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
 import { useOptimisticOrder } from "@/hooks/useOptimisticOrder";
 import type { Project } from "@/types/types";
-
-const EMPTY_PINNED_PROJECTS: Project[] = [];
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 
 export function NavPinnedProjects() {
-  const { data: pinnedProjects = EMPTY_PINNED_PROJECTS, isFetching } =
+  const { data: pinnedProjects = EMPTY_ARRAY, isFetching } =
     usePinnedProjectsQuery();
   const { reorderPinnedProjects } = useAllProjectsMutation();
 

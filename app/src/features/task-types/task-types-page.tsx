@@ -25,10 +25,8 @@ import { TaskTypesBulkActionsToolbar } from "@/features/task-types/task-types-bu
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { pluralize } from "@/utils/pluralize";
-import type { TaskTypeCategory, TaskTypeGlobal } from "@/types/types";
-
-const EMPTY_TASK_TYPES: TaskTypeGlobal[] = [];
-const EMPTY_CATEGORIES: TaskTypeCategory[] = [];
+import type { TaskTypeGlobal } from "@/types/types";
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 
 const getTypeCategory = (t: TaskTypeGlobal) => t.Category;
 const matchesTypeSearch = (t: TaskTypeGlobal, q: string) =>
@@ -37,9 +35,9 @@ const matchesTypeSearch = (t: TaskTypeGlobal, q: string) =>
 export function TaskTypesPage() {
   const [search, setSearch] = useState("");
   const [usageFilter, setUsageFilter] = useState<TaskTypeUsageFilter>("all");
-  const { data: types = EMPTY_TASK_TYPES, isFetching: typesFetching } =
+  const { data: types = EMPTY_ARRAY, isFetching: typesFetching } =
     useTaskTypesQuery(usageFilter);
-  const { data: categories = EMPTY_CATEGORIES, isFetching: categoriesFetching } =
+  const { data: categories = EMPTY_ARRAY, isFetching: categoriesFetching } =
     useTaskTypeCategoriesQuery();
   const { updateTaskType, bulkUpdateTaskTypes } = useTaskTypeMutation();
   const { createCategory, reorderCategories } = useTaskTypeCategoryMutation();
@@ -167,7 +165,7 @@ export function TaskTypesPage() {
                     key={category.ID}
                     category={category}
                     allCategories={board.orderedGroups}
-                    types={board.filteredByGroup.get(category.ID) ?? EMPTY_TASK_TYPES}
+                    types={board.filteredByGroup.get(category.ID) ?? EMPTY_ARRAY}
                     isDropTarget={board.isGroupDropTarget(category.ID)}
                     collapsed={isCollapsed(category.ID)}
                     onToggleCollapsed={() => toggleCategoryCollapsed(category.ID)}

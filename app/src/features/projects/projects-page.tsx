@@ -25,12 +25,10 @@ import { NewProjectButton } from "@/features/projects/new-project-button";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
 import { pluralize } from "@/utils/pluralize";
-import type { Project, ProjectFolder } from "@/types/types";
+import type { Project } from "@/types/types";
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 
 type ArchiveFilter = "open" | "archived";
-
-const EMPTY_PROJECTS: Project[] = [];
-const EMPTY_FOLDERS: ProjectFolder[] = [];
 
 const getProjectFolder = (p: Project) => p.Folder;
 const matchesProjectSearch = (p: Project, q: string) =>
@@ -41,9 +39,9 @@ export function ProjectsPage() {
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("open");
   const archivedView = archiveFilter === "archived";
 
-  const { data: projects = EMPTY_PROJECTS, isFetching: projectsFetching } =
+  const { data: projects = EMPTY_ARRAY, isFetching: projectsFetching } =
     useAllProjectsQuery(archivedView);
-  const { data: folders = EMPTY_FOLDERS, isFetching: foldersFetching } =
+  const { data: folders = EMPTY_ARRAY, isFetching: foldersFetching } =
     useProjectFoldersQuery();
   const { bulkSetFolder } = useAllProjectsMutation();
   const { createFolder, reorderFolders } = useProjectFolderMutation();
@@ -202,7 +200,7 @@ export function ProjectsPage() {
                     key={folder.ID}
                     folder={folder}
                     allFolders={board.orderedGroups}
-                    projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_PROJECTS}
+                    projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_ARRAY}
                     isDropTarget={board.isGroupDropTarget(folder.ID)}
                     collapsed={isCollapsed(folder.ID)}
                     onToggleCollapsed={() => toggleFolderCollapsed(folder.ID)}
