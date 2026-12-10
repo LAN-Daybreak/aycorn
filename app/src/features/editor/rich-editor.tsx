@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type Value } from "platejs";
 import { Plate, usePlateEditor } from "platejs/react";
 import type { PlateEditor } from "platejs/react";
@@ -8,6 +8,7 @@ import {
   BASE_EDITOR_PLUGINS,
   DESKTOP_EDITOR_PLUGINS,
 } from "@/features/editor/editor-plugins";
+import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useIsMobile } from "@/hooks/useMobile";
 import { cn } from "@/lib/utils";
@@ -28,21 +29,30 @@ export function RichEditor({
   className?: string;
 }) {
   const isMobile = useIsMobile();
+  const sanitizedInitialValue = stripTransientEditorNodes(initialValue);
 
   const editor = usePlateEditor({
     plugins: [
       ...BASE_EDITOR_PLUGINS,
       ...(isMobile ? [] : DESKTOP_EDITOR_PLUGINS),
     ],
-    value: initialValue,
+    value: sanitizedInitialValue,
   });
 
-  const [value, setValue] = useState<Value>(initialValue);
+  const [value, setValue] = useState<Value>(sanitizedInitialValue);
   const hasEmitted = useRef(false);
 
+  const emitEditorReady = useEffectEvent((readyEditor: PlateEditor) => {
+    onEditorReady?.(readyEditor);
+  });
+
+  const emitDebounceChange = useEffectEvent((nextValue: Value) => {
+    onDebounceChange?.(nextValue);
+  });
+
   useEffect(() => {
-    onEditorReady?.(editor);
-  }, []);
+    emitEditorReady(editor);
+  }, [editor]);
 
   const debouncedValue = useDebounce(value, debounceDuration);
   useEffect(() => {
@@ -51,7 +61,7 @@ export function RichEditor({
       hasEmitted.current = true;
       return;
     }
-    onDebounceChange?.(debouncedValue);
+    emitDebounceChange(stripTransientEditorNodes(debouncedValue));
   }, [debouncedValue]);
 
   return (

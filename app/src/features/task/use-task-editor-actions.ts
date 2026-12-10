@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { copyToClipboard } from "@/utils/clipboard";
 import { TaskContext } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
+import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import { extractPlainText } from "@/features/task/task-utils";
 import type { Task } from "@/types/types";
 
@@ -26,10 +27,14 @@ export function useTaskEditorActions(projectId: number) {
   };
 
   const handleEditorValueChange = (value: Value) => {
-    setTask({ ...task, Body: value });
+    const sanitized = stripTransientEditorNodes(value);
+    setTask({ ...task, Body: sanitized });
     if (task.ID !== 0) {
-      savedBodyRef.current = value;
-      updateBody.mutate({ taskId: task.ID, body: value });
+      if (JSON.stringify(sanitized) === JSON.stringify(savedBodyRef.current)) {
+        return;
+      }
+      savedBodyRef.current = sanitized;
+      updateBody.mutate({ taskId: task.ID, body: sanitized });
     }
   };
 
@@ -58,7 +63,7 @@ export function useTaskEditorActions(projectId: number) {
 
   const handleEditorReady = (editor: PlateEditor) => {
     editorRef.current = editor;
-    savedBodyRef.current = editor.children;
+    savedBodyRef.current = stripTransientEditorNodes(editor.children);
     setEditorReady(true);
   };
 
@@ -72,8 +77,9 @@ export function useTaskEditorActions(projectId: number) {
     if (!editor || task.ID === 0) return;
     // Compare against the editor's own mount baseline so plugin normalisation
     // (e.g. adding a trailing paragraph to an empty body) doesn't trigger a write.
-    const body = editor.children;
+    const body = stripTransientEditorNodes(editor.children);
     if (JSON.stringify(body) !== JSON.stringify(savedBodyRef.current)) {
+      savedBodyRef.current = body;
       updateBody.mutate({ taskId: task.ID, body });
     }
   };

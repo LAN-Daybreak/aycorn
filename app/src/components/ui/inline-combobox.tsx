@@ -62,6 +62,7 @@ type InlineComboboxProps = {
   children: React.ReactNode;
   element: TElement;
   trigger: string;
+  discardOnBlur?: boolean;
   filter?: FilterFn | false;
   hideWhenNoValue?: boolean;
   showTrigger?: boolean;
@@ -71,6 +72,7 @@ type InlineComboboxProps = {
 
 const InlineCombobox = ({
   children,
+  discardOnBlur = false,
   element,
   filter = defaultFilter,
   hideWhenNoValue = false,
@@ -89,7 +91,7 @@ const InlineCombobox = ({
 
   // Check if current user is the creator of this element (for Yjs collaboration)
   const isCreator = React.useMemo(() => {
-    const elementUserId = (element as any).userId;
+    const elementUserId = (element as TElement & { userId?: string }).userId;
     const currentUserId = editor.meta.userId;
 
     // If no userId (backwards compatibility or non-Yjs), allow
@@ -138,7 +140,11 @@ const InlineCombobox = ({
     autoFocus: isCreator,
     ref: inputRef,
     onCancelInput: (cause) => {
-      if (cause !== 'backspace') {
+      const shouldDiscard =
+        cause === 'backspace' ||
+        (discardOnBlur &&
+          (cause === 'blur' || (cause === 'escape' && value === '')));
+      if (!shouldDiscard) {
         editor.tf.insertText(trigger + value, {
           at: insertPoint?.current ?? undefined,
         });

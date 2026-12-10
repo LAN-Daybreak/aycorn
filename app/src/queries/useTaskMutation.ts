@@ -45,6 +45,7 @@ const invalidateQueries = (queryClient: QueryClient, projectId: number | null) =
   queryClient.invalidateQueries({
     queryKey: projectId === null ? ["projectDetails"] : ["projectDetails", projectId],
   });
+  queryClient.invalidateQueries({ queryKey: ["projectTaskTypes"] });
   queryClient.invalidateQueries({ queryKey: ["upcomingTasks"] });
   queryClient.invalidateQueries({ queryKey: ASSIGNEES_QUERY_KEY });
   queryClient.invalidateQueries({ queryKey: ["taskFacets"] });
