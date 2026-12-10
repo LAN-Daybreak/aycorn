@@ -116,7 +116,7 @@ INSERT INTO task_relationship (fromTask, toTask, relationshipType) VALUES
     (1,  15, 3),  -- task 1 mentions task 15     -> task 1: mentions (cross-project)
     (6,  1,  3);  -- task 6 mentions task 1      -> task 1: mentioned by
 
--- Seed project.taskOrder JSON so dev DBs start with ranked lists matching migration 00014.
+-- Seed project.taskOrder JSON so dev DBs start with ranked lists matching migration 00016.
 UPDATE project
 SET taskOrder = COALESCE(
     (

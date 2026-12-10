@@ -212,10 +212,10 @@ func testDomain(t *testing.T, db *sql.DB) {
 	p1, cl1 := newProject(wfOrd)
 	p2, cl2 := newProject(wfOrd)
 
-	k1 := newTask(cl1, ordOpen, "First", "")
-	k2 := newTask(cl1, ordOpen, "Second", "")
-	k3 := newTask(cl1, ordOpen, "Third", "")
-	kOther := newTask(cl2, ordOpen, "Other", "")
+	k1 := newTask(cl1, ordOpen, "First")
+	k2 := newTask(cl1, ordOpen, "Second")
+	k3 := newTask(cl1, ordOpen, "Third")
+	kOther := newTask(cl2, ordOpen, "Other")
 
 	taskIDsOf := func(pid int) ([]int, map[int]int) {
 		t.Helper()
@@ -291,6 +291,32 @@ func testDomain(t *testing.T, db *sql.DB) {
 	_, ordP1 = taskIDsOf(p1)
 	if _, stillPresent := ordP1[cpID]; stillPresent {
 		t.Fatalf("deleted task %d still present in p1 taskOrder: %v", cpID, ordP1)
+	}
+
+	// Cross-project checklist changes through BulkUpdate (UpdateManyFields path,
+	// then BulkUpdateTasks path with assignees) and single UpdateTask each move
+	// the task out of p1's taskOrder and onto the top of p2's.
+	kA := newTask(cl1, ordOpen, "Bulk fields")
+	kB := newTask(cl1, ordOpen, "Bulk with assignees", "Zed")
+	kC := newTask(cl1, ordOpen, "Single update")
+	wantBulk(1, 0)(taskSvc.BulkUpdate([]int{kA.ID}, map[string]any{"Checklist": cl2}))
+	wantBulk(1, 0)(taskSvc.BulkUpdate([]int{kB.ID}, map[string]any{"Checklist": cl2, "Assignees": []any{"Zed", "Yara"}}))
+	kC.Checklist = cl2
+	if ok, err := taskSvc.UpdateTask(kC); err != nil || !ok {
+		t.Fatalf("UpdateTask cross-project = (%v, %v)", ok, err)
+	}
+	_, ordP1 = taskIDsOf(p1)
+	idsP2, ordP2 = taskIDsOf(p2)
+	for _, id := range []int{kA.ID, kB.ID, kC.ID} {
+		if _, stillInP1 := ordP1[id]; stillInP1 {
+			t.Fatalf("moved task %d still present in p1 taskOrder: %v", id, ordP1)
+		}
+	}
+	if want := []int{kC.ID, kB.ID, kA.ID, k3.ID, kOther.ID}; !slices.Equal(idsP2, want) || len(ordP2) != len(want) {
+		t.Fatalf("p2 after bulk/single moves: ids=%v ord=%v, want ids %v", idsP2, ordP2, want)
+	}
+	if got := getTask(kB.ID).Assignees; !slices.Equal(got, []string{"Zed", "Yara"}) {
+		t.Fatalf("kB assignees after bulk move = %v, want [Zed Yara]", got)
 	}
 }
 

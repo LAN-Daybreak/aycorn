@@ -76,7 +76,7 @@ CREATE TABLE project (
     -- Added in migration 00010.
     icon TEXT NOT NULL DEFAULT 'folder',
     color TEXT NOT NULL DEFAULT 'gray',
-    -- Added in migration 00014: JSON map of task ID -> reverse priority rank (0 = bottom, higher = top).
+    -- Added in migration 00016: JSON map of task ID -> reverse priority rank (0 = bottom, higher = top).
     taskOrder TEXT NOT NULL DEFAULT '{}',
 
     FOREIGN KEY (workflow) REFERENCES workflow(id)
