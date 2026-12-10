@@ -89,6 +89,8 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/task/bulk/move", app.bulkMoveTasks)
 	mux.HandleFunc("POST /api/task/bulk/copy", app.bulkCopyTasks)
 	mux.HandleFunc("DELETE /api/task/{taskId}", app.deleteTask)
+	mux.HandleFunc("POST /api/task/{taskId}/attachment", app.postTaskAttachment)
+	mux.HandleFunc("GET /api/attachment/{id}", app.getAttachment)
 	mux.HandleFunc("GET /api/task/relationships/{taskId}", app.getTaskRelationships)
 
 	mux.HandleFunc("GET /api/task-relationship-type", app.getAllTaskRelationshipTypes)

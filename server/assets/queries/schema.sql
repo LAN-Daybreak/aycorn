@@ -430,3 +430,15 @@ CREATE TABLE oauth_token (
 CREATE INDEX idx_oauth_token_user_id ON oauth_token(user_id);
 CREATE INDEX idx_oauth_token_client_id ON oauth_token(client_id);
 CREATE INDEX idx_oauth_token_family_id ON oauth_token(family_id);
+
+-- Added in migration 00015: task description image attachments.
+CREATE TABLE attachment (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task        INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+    mime        TEXT    NOT NULL,
+    size        INTEGER NOT NULL,
+    data        BLOB    NOT NULL,
+    timeCreated TEXT    NOT NULL
+);
+
+CREATE INDEX idx_attachment_task ON attachment(task);

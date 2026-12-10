@@ -178,3 +178,12 @@ type ChecklistFacet struct {
 	Name      string `json:"name"`
 	ProjectID int    `json:"projectId"`
 }
+
+type Attachment struct {
+	ID          int
+	TaskID      int
+	Mime        string
+	Size        int
+	Data        []byte
+	TimeCreated string
+}

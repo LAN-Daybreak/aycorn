@@ -129,6 +129,7 @@ type app struct {
 	taskTypeService         *services.TaskTypeService
 	taskTypeCategoryService *services.OrderedGroupService
 	taskRelationshipService *services.TaskRelationshipService
+	attachmentService       *services.AttachmentService
 }
 
 func newApp(db *sql.DB) *app {
@@ -144,6 +145,7 @@ func newApp(db *sql.DB) *app {
 	taskTypeCategoryRepo := repos.NewTaskTypeCategoryRepo(db)
 	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
+	attachmentRepo := &repos.AttachmentRepo{DB: db}
 
 	return &app{
 		db:              db,
@@ -189,6 +191,10 @@ func newApp(db *sql.DB) *app {
 			ErrInvalidTransfer: services.ErrInvalidTransferCategory,
 		},
 		taskRelationshipService: &services.TaskRelationshipService{TaskRelationshipRepo: taskRelationshipRepo},
+		attachmentService: &services.AttachmentService{
+			AttachmentRepo: attachmentRepo,
+			TaskRepo:       taskRepo,
+		},
 	}
 }
 
