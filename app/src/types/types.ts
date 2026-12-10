@@ -122,7 +122,7 @@ export type Task = {
   HasTimePlannedStart: boolean;
   HasTimePlannedEnd: boolean;
   TimeCompleted: string | null;
-  Assignee: string;
+  Assignees: string[];
   Priority: Priority;
   Type: TaskType;
 };

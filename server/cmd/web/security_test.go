@@ -625,7 +625,12 @@ func TestBulkUpdateTaskPriorityValidationAndCoalesceDefense(t *testing.T) {
 		{"Stage": 0},
 		{"Stage": 1.5},
 		{"Type": "abc"},
+		{"Assignee": "Alice"},
 		{"Assignee": 42},
+		{"Assignees": nil},
+		{"Assignees": "Alice"},
+		{"Assignees": 42},
+		{"Assignees": []any{42}},
 		{"HasTimePlannedStart": "yes"},
 		{"TimePlannedStart": "not-a-date"},
 	}
@@ -640,10 +645,10 @@ func TestBulkUpdateTaskPriorityValidationAndCoalesceDefense(t *testing.T) {
 		}
 	}
 
-	// Valid bulk update with Priority="High" and Assignee=nil (clears to "").
+	// Valid bulk update with Priority="High" and Assignees=[] (clears assignees).
 	raw, _ := json.Marshal(map[string]any{
 		"ids":     []int{taskID},
-		"changes": map[string]any{"Priority": "High", "Assignee": nil},
+		"changes": map[string]any{"Priority": "High", "Assignees": []string{}},
 	})
 	req := httptest.NewRequest(http.MethodPut, "http://localhost:8000/api/task/bulk", bytes.NewReader(raw))
 	req.AddCookie(cookie)

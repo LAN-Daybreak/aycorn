@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { formatDate } from "date-fns";
 import {
   CalendarDaysIcon,
   CalendarIcon,
@@ -68,8 +69,9 @@ export function ProjectDetails({
         <NewTaskEditorDrawer date={date} setTaskDrawerOpen={setNewTaskOpen}>
           <Button
             variant="ghost"
-            className="border h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity duration-200 rounded-lg"
+            className="border h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 rounded-lg"
             size="icon-sm"
+            aria-label={`Add task on ${formatDate(date, "MMMM d, yyyy")}`}
           >
             <Plus className="size-4" />
           </Button>

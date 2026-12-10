@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -11,7 +11,6 @@ import {
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
-  arrayMove,
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
@@ -28,25 +27,29 @@ import {
 } from "@/features/projects/queries/useProjects";
 import { PinnedProjectItem } from "@/components/sidebar/nav-pinned-projects/pinned-project-item";
 import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
+import { useOptimisticOrder } from "@/hooks/useOptimisticOrder";
 import type { Project } from "@/types/types";
 
+const EMPTY_PINNED_PROJECTS: Project[] = [];
+
 export function NavPinnedProjects() {
-  const { data: pinnedProjects = [], isFetching } = usePinnedProjectsQuery();
+  const { data: pinnedProjects = EMPTY_PINNED_PROJECTS, isFetching } =
+    usePinnedProjectsQuery();
   const { reorderPinnedProjects } = useAllProjectsMutation();
 
   const [isReordering, setIsReordering] = useState(false);
-  const [items, setItems] = useState<Project[]>([]);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
-
-  useEffect(() => {
-    setItems(pinnedProjects);
-  }, [pinnedProjects]);
+  const {
+    ordered: items,
+    move: movePinned,
+    reset: resetPinnedOrder,
+  } = useOptimisticOrder(pinnedProjects);
 
   // Reorder mode is meaningless with fewer than two pins, and leaving it on
   // after an unpin would strand the user in a mode with nothing to drag.
-  useEffect(() => {
-    if (items.length < 2) setIsReordering(false);
-  }, [items.length]);
+  if (isReordering && items.length < 2) {
+    setIsReordering(false);
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -55,27 +58,17 @@ export function NavPinnedProjects() {
     }),
   );
 
-  const handleDragEnd = (e: DragEndEvent) => {
-    const { active, over } = e;
-    if (!over || active.id === over.id) return;
-
-    const oldIndex = items.findIndex((p) => p.ID === active.id);
-    const newIndex = items.findIndex((p) => p.ID === over.id);
-    if (oldIndex === -1 || newIndex === -1) return;
-
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over) return;
     // Optimistic per the dnd drag-reorder carve-out; revert on error.
-    const reordered = arrayMove(items, oldIndex, newIndex);
-    setItems(reordered);
-
-    reorderPinnedProjects.mutate(
-      reordered.map((p) => p.ID),
-      {
-        onError: () => {
-          setItems(pinnedProjects);
-          toast.error("Failed to reorder pinned projects.");
-        },
+    const reorderedIds = movePinned(Number(active.id), Number(over.id));
+    if (!reorderedIds) return;
+    reorderPinnedProjects.mutate(reorderedIds, {
+      onError: () => {
+        resetPinnedOrder();
+        toast.error("Failed to reorder pinned projects.");
       },
-    );
+    });
   };
 
   if (isFetching && items.length === 0) return null;

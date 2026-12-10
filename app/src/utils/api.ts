@@ -31,7 +31,9 @@ const apiRequest = async (url: string, options?: ApiOptions): Promise<Response> 
   const init: RequestInit = { credentials: "same-origin" };
   if (options?.method) init.method = options.method;
   if (options?.signal) init.signal = options.signal;
-  if (options?.body !== undefined) {
+  if (options?.body instanceof FormData) {
+    init.body = options.body;
+  } else if (options?.body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(options.body);
   }

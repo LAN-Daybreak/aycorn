@@ -51,13 +51,18 @@ func parseTaskFilters(q url.Values) (*repos.TaskFilters, error) {
 		presence[key] = value
 	}
 
+	assigneeQuery := getQuerySlice(q, "assignee")
+	if vals, ok := q["assignee"]; ok && len(vals) == 1 && vals[0] == "" {
+		assigneeQuery = []string{""}
+	}
+
 	return &repos.TaskFilters{
 		SearchQuery:       q.Get("search"),
 		ChecklistQuery:    getQuerySlice(q, "checklist"),
 		TypeIDQuery:       getQuerySliceInt(q, "typeId"),
 		StageQuery:        getQuerySlice(q, "stage"),
 		PriorityQuery:     getQuerySlice(q, "priority"),
-		AssigneeQuery:     getQuerySlice(q, "assignee"),
+		AssigneeQuery:     assigneeQuery,
 		ProjectIDQuery:    getQuerySliceInt(q, "project"),
 		PlannedFrom:       dates["plannedFrom"],
 		PlannedTo:         dates["plannedTo"],
