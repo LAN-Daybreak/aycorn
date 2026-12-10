@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import {
   ProjectProvider,
   defaultProjectContextValue,
@@ -60,20 +60,26 @@ export function UpcomingTaskScope({
   const { projectIdByTaskId, projectById } = useContext(TaskScopeLookupContext);
   const projectId = projectIdByTaskId.get(task.ID);
 
-  // Nothing to scope to — the task isn't in the current result set.
-  if (projectId === undefined) return <>{children}</>;
-
   // The project list may not have loaded yet. Seed with the ID alone so the
   // drawer's mutations target the right project from the first render; the
-  // loader fills in the rest.
-  const project = projectById[projectId] ?? {
-    ...defaultProjectContextValue.Project,
-    ID: projectId,
-  };
+  // loader fills in the rest. Memoized so ProjectProvider doesn't see a fresh
+  // defaultState (and re-seed its state) on every parent render.
+  const idOnlyProject = useMemo(
+    () =>
+      projectId === undefined
+        ? undefined
+        : { ...defaultProjectContextValue.Project, ID: projectId },
+    [projectId],
+  );
+
+  // Nothing to scope to — the task isn't in the current result set.
+  if (idOnlyProject === undefined) return <>{children}</>;
+
+  const project = projectById[idOnlyProject.ID] ?? idOnlyProject;
 
   return (
     <ProjectProvider defaultState={project}>
-      <UpcomingProjectDetailsLoader projectId={projectId} open={open} />
+      <UpcomingProjectDetailsLoader projectId={idOnlyProject.ID} open={open} />
       {children}
     </ProjectProvider>
   );

@@ -57,20 +57,20 @@ function UpcomingTaskRowInner({ task, stageById, project }: Props) {
               }
             }}
           >
-            {/* Checkbox */}
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
+            {/* Checkbox — stop the click so it doesn't open the drawer. */}
+            <Checkbox
+              checked={isSelected(id)}
+              onClick={(e) => e.stopPropagation()}
+              onCheckedChange={(checked) => {
                 setSelectedIds((prev) => {
                   const next = new Set(prev);
-                  if (next.has(id)) next.delete(id);
-                  else next.add(id);
+                  if (checked === true) next.add(id);
+                  else next.delete(id);
                   return next;
                 });
               }}
-            >
-              <Checkbox checked={isSelected(id)} />
-            </div>
+              aria-label={`Select ${task.Name || "Untitled"}`}
+            />
 
             {/* Priority */}
             <TaskPriorityIcon variant={task.Priority} className="shrink-0" />
