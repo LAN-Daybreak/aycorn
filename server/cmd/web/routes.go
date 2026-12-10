@@ -50,6 +50,7 @@ func (app *app) routes() http.Handler {
 	mux.Handle("OPTIONS /mcp", mcpHandler)
 
 	mux.HandleFunc("GET /api/", app.getDashboard)
+	mux.HandleFunc("GET /api/backup", app.getBackup)
 
 	mux.HandleFunc("GET /api/project", app.getAllProjects)
 	mux.HandleFunc("GET /api/project/pinned", app.getPinnedProjects)

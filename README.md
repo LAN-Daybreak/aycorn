@@ -207,19 +207,26 @@ AYCORN_DB=/path/to/my.db aycorn
 
 Because all your data lives in one SQLite file, backing up and moving Aycorn is just a matter of snapshotting that file safely. Aycorn does this for you with `VACUUM INTO`, which produces a clean, consistent copy even while the app is running.
 
-### Automatic backups on upgrade
+### Automatic backups
 
-Every time Aycorn starts and finds that a new version needs to update the database schema, it **automatically snapshots your database first** — before applying any change. So an upgrade can never silently lose data; the previous state is always saved.
+Aycorn writes automatic snapshots into a `backups/` folder next to your database in two situations:
 
-Snapshots live in a `backups/` folder next to your database, named by timestamp (e.g. `app-20260611-091500-pre-v5.db`). Aycorn keeps the **10 most recent** by default; set `AYCORN_BACKUP_KEEP` to change that (`0` keeps all):
+- **Scheduled snapshots:** while Aycorn is running, it takes a snapshot every **24 hours** by default (named `app-20260611-091500-auto.db`). Set `AYCORN_BACKUP_INTERVAL` to any Go duration (such as `12h` or `30m`), or `0` to disable scheduled backups.
+- **Pre-migration snapshots:** every time Aycorn starts and finds pending schema migrations, it snapshots your database first (`app-20260611-091500-pre-v5.db`) before applying any change.
+
+Aycorn keeps the **10 most recent** snapshots by default (scheduled `-auto.db` snapshots rotate independently so they never evict pre-migration, pre-restore, or manual snapshots). Set `AYCORN_BACKUP_KEEP` to change the retention count (`0` keeps all):
 
 ```bash
-AYCORN_BACKUP_KEEP=20 aycorn
+AYCORN_BACKUP_INTERVAL=12h AYCORN_BACKUP_KEEP=20 aycorn
 ```
 
-### Manual backup
+### Download from Settings
 
-Make an on-demand snapshot at any time:
+Open **Settings → Preferences → Backup** and click **Download backup** (or request `GET /api/backup` while signed in) to download a fresh SQLite snapshot directly from your browser. Active sessions and API/OAuth tokens are scrubbed from the downloaded copy while keeping your projects, tasks, and user accounts intact so it can be restored directly with `aycorn restore`.
+
+### Manual backup (CLI)
+
+Make an on-demand snapshot at any time from the terminal:
 
 ```bash
 aycorn backup                      # writes a timestamped file into the backups/ folder
