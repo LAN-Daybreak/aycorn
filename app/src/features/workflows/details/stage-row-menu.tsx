@@ -35,7 +35,7 @@ export function StageRowMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm">
+        <Button variant="ghost" size="icon-sm" aria-label="Stage actions">
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>

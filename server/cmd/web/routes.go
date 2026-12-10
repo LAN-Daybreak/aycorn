@@ -49,7 +49,7 @@ func (app *app) routes() http.Handler {
 	mux.Handle("DELETE /mcp", mcpHandler)
 	mux.Handle("OPTIONS /mcp", mcpHandler)
 
-	mux.HandleFunc("GET /api/", app.getDashboard)
+	mux.HandleFunc("GET /api/{$}", app.getDashboard)
 	mux.HandleFunc("GET /api/backup", app.getBackup)
 
 	mux.HandleFunc("GET /api/project", app.getAllProjects)
@@ -138,7 +138,13 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/stage/{stageId}", app.deleteStage)
 
 	if spa := spaHandler(); spa != nil {
-		mux.Handle("GET /", spa)
+		mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isAPIPath(r.URL.Path) {
+				http.NotFound(w, r)
+				return
+			}
+			spa.ServeHTTP(w, r)
+		}))
 	}
 
 	return app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux))))

@@ -18,7 +18,12 @@ export function Settings() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className="h-6 w-6">
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-6 w-6"
+          aria-label="Calendar settings"
+        >
           <CalendarCogIcon className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
