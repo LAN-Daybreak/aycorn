@@ -180,75 +180,87 @@ export type GroupingData = {
   stageById: Record<number, { Name: string; Icon: string; Color: string }>;
 };
 
-function categoryBucket(
+function categoryBuckets(
   task: TaskWithProject,
   dim: GroupByKey,
   data: GroupingData,
-): Omit<TaskGroup, "tasks"> {
+): Omit<TaskGroup, "tasks">[] {
   switch (dim) {
     case "project": {
       const project = data.projectById[task.ProjectID];
-      return {
-        key: "p" + task.ProjectID,
-        label: project?.Name ?? `Project ${task.ProjectID}`,
-        icon: project?.Icon || "folder",
-        color: project?.Color,
-        order: task.ProjectID,
-      };
+      return [
+        {
+          key: "p" + task.ProjectID,
+          label: project?.Name ?? `Project ${task.ProjectID}`,
+          icon: project?.Icon || "folder",
+          color: project?.Color,
+          order: task.ProjectID,
+        },
+      ];
     }
     case "stage": {
       const s = data.stageById[task.Stage];
-      return {
-        key: "s" + task.Stage,
-        label: s?.Name ?? `Stage ${task.Stage}`,
-        icon: s?.Icon ?? "land-plot",
-        color: s?.Color,
-        order: task.Stage,
-      };
+      return [
+        {
+          key: "s" + task.Stage,
+          label: s?.Name ?? `Stage ${task.Stage}`,
+          icon: s?.Icon ?? "land-plot",
+          color: s?.Color,
+          order: task.Stage,
+        },
+      ];
     }
     case "priority":
-      return {
-        key: "pri-" + task.Priority,
-        label: task.Priority,
-        priority: task.Priority,
-        order: priRank(task.Priority),
-      };
+      return [
+        {
+          key: "pri-" + task.Priority,
+          label: task.Priority,
+          priority: task.Priority,
+          order: priRank(task.Priority),
+        },
+      ];
     case "type":
-      return {
-        key: "ty-" + task.Type.ID,
-        label: task.Type.Name || "Unknown type",
-        icon: task.Type.Icon,
-        color: task.Type.Color,
-        order: task.Type.ID,
-      };
+      return [
+        {
+          key: "ty-" + task.Type.ID,
+          label: task.Type.Name || "Unknown type",
+          icon: task.Type.Icon,
+          color: task.Type.Color,
+          order: task.Type.ID,
+        },
+      ];
     case "assignee":
-      return task.Assignee
-        ? {
-            key: "a-" + task.Assignee,
-            label: task.Assignee,
+      return task.Assignees.length > 0
+        ? task.Assignees.map((assignee) => ({
+            key: "a-" + assignee.toLowerCase(),
+            label: assignee,
             icon: "user",
-            order: task.Assignee.charCodeAt(0),
-          }
-        : {
-            key: "a-none",
-            label: "Not assigned",
-            icon: "user",
-            tone: "muted",
-            order: 1e6,
-          };
+            order: 0,
+          }))
+        : [
+            {
+              key: "a-none",
+              label: "Unassigned",
+              icon: "user",
+              tone: "muted",
+              order: 1e6,
+            },
+          ];
     case "checklist": {
       const projName =
         data.projectById[task.ProjectID]?.Name ?? `Project ${task.ProjectID}`;
-      return {
-        key: "cl-" + task.ProjectID + "-" + task.Checklist,
-        label: task.ChecklistName,
-        sublabel: projName,
-        icon: "land-plot",
-        order: task.ProjectID * 1000 + task.Checklist,
-      };
+      return [
+        {
+          key: "cl-" + task.ProjectID + "-" + task.Checklist,
+          label: task.ChecklistName,
+          sublabel: projName,
+          icon: "land-plot",
+          order: task.ProjectID * 1000 + task.Checklist,
+        },
+      ];
     }
     default:
-      return { key: "other", label: "Other", order: 0 };
+      return [{ key: "other", label: "Other", order: 0 }];
   }
 }
 
@@ -280,16 +292,20 @@ export function buildGroups(
 
   const map = new Map<string, TaskGroup>();
   for (const t of tasks) {
-    const b = isTimeGroup
-      ? timeBucket(
-          t,
-          groupBy as "timePlanned" | "timeCompleted",
-          granularity,
-          today,
-        )
-      : categoryBucket(t, groupBy, data);
-    if (!map.has(b.key)) map.set(b.key, { ...b, tasks: [] });
-    map.get(b.key)!.tasks.push(t);
+    const buckets = isTimeGroup
+      ? [
+          timeBucket(
+            t,
+            groupBy as "timePlanned" | "timeCompleted",
+            granularity,
+            today,
+          ),
+        ]
+      : categoryBuckets(t, groupBy, data);
+    for (const b of buckets) {
+      if (!map.has(b.key)) map.set(b.key, { ...b, tasks: [] });
+      map.get(b.key)!.tasks.push(t);
+    }
   }
 
   // Inject canonical week buckets when showEmpty is on
@@ -323,7 +339,11 @@ export function buildGroups(
     }
   }
 
-  const groups = [...map.values()].sort((a, b) => a.order - b.order);
+  const groups = [...map.values()].sort(
+    (a, b) =>
+      a.order - b.order ||
+      a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+  );
   for (const g of groups) g.tasks = sortTasks(g.tasks);
   return groups;
 }
@@ -336,6 +356,7 @@ export function applyClientFilters(
   const q = search.trim().toLowerCase();
   return tasks.filter(
     (t) =>
-      t.Name.toLowerCase().includes(q) || t.Assignee.toLowerCase().includes(q),
+      t.Name.toLowerCase().includes(q) ||
+      t.Assignees.some((a) => a.toLowerCase().includes(q)),
   );
 }

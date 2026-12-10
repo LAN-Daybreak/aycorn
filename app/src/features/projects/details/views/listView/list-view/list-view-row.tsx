@@ -5,7 +5,7 @@ import type {
 } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRightIcon, GripVertical, LandPlot, User } from "lucide-react";
+import { ChevronRightIcon, GripVertical, LandPlot } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
   Item,
@@ -16,6 +16,7 @@ import {
   ItemMedia,
 } from "@/components/ui/item";
 import { ListViewTaskName } from "@/features/projects/details/views/listView/list-view/list-view-task-name";
+import { AssigneePills } from "@/features/task/assignee-pills";
 import TaskEditorDrawer from "@/features/task/task-editor-drawer";
 import { StageIcon } from "@/features/stage/stage-visual";
 import TaskTypeBadge from "@/features/task/properties/task-type-badge";
@@ -122,17 +123,7 @@ export function ListViewRow({
                 <span className="w-full h-fit flex flex-wrap gap-2">
                   <TaskTypeBadge className="flex sm:hidden" type={task.Type} />
 
-                  <Badge
-                    variant={task.Assignee !== "" ? "secondary" : "outline"}
-                    className={
-                      task.Assignee !== ""
-                        ? ""
-                        : "bg-background text-muted-foreground"
-                    }
-                  >
-                    <User className="size-2" />
-                    {task.Assignee === "" ? "Not Assigned" : task.Assignee}
-                  </Badge>
+                  <AssigneePills assignees={task.Assignees} />
 
                   <TaskPlannedDates
                     className="hidden sm:flex"

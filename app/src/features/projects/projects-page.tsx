@@ -24,7 +24,9 @@ import { ProjectsBulkActionsToolbar } from "@/features/projects/projects-bulk-ac
 import { NewProjectButton } from "@/features/projects/new-project-button";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
+import { pluralize } from "@/utils/pluralize";
 import type { Project } from "@/types/types";
+import { EMPTY_ARRAY } from "@/utils/empty-array";
 
 type ArchiveFilter = "open" | "archived";
 
@@ -37,9 +39,9 @@ export function ProjectsPage() {
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("open");
   const archivedView = archiveFilter === "archived";
 
-  const { data: projects = [], isFetching: projectsFetching } =
+  const { data: projects = EMPTY_ARRAY, isFetching: projectsFetching } =
     useAllProjectsQuery(archivedView);
-  const { data: folders = [], isFetching: foldersFetching } =
+  const { data: folders = EMPTY_ARRAY, isFetching: foldersFetching } =
     useProjectFoldersQuery();
   const { bulkSetFolder } = useAllProjectsMutation();
   const { createFolder, reorderFolders } = useProjectFolderMutation();
@@ -134,9 +136,10 @@ export function ProjectsPage() {
             <Search />
           </InputGroupAddon>
           <InputGroupAddon align="inline-end">
-            {search
-              ? `${board.totalFilteredCount} projects`
-              : `${projects.length} projects`}
+            {pluralize(
+              search ? board.totalFilteredCount : projects.length,
+              "project",
+            )}
           </InputGroupAddon>
         </InputGroup>
 
@@ -197,7 +200,7 @@ export function ProjectsPage() {
                     key={folder.ID}
                     folder={folder}
                     allFolders={board.orderedGroups}
-                    projects={board.filteredByGroup.get(folder.ID) ?? []}
+                    projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_ARRAY}
                     isDropTarget={board.isGroupDropTarget(folder.ID)}
                     collapsed={isCollapsed(folder.ID)}
                     onToggleCollapsed={() => toggleFolderCollapsed(folder.ID)}

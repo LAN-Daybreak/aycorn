@@ -91,6 +91,7 @@ export default function TaskEditorDrawer({
             <div data-vaul-no-drag>
               <RichEditor
                 key={`${task.ID}-${open}`}
+                taskId={task.ID}
                 onDebounceChange={handleEditorValueChange}
                 onEditorReady={handleEditorReady}
                 debounceDuration={250}

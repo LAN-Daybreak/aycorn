@@ -1,11 +1,13 @@
 import { useContext } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Page, PageContent, PageHeader } from "@/components/page/Page";
+import { PageLoadError } from "@/components/page/page-load-error";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext, ProjectProvider } from "@/contexts/project-context";
 import { TaskContext, TaskProvider } from "@/contexts/task-context";
+import { HttpError } from "@/features/auth/auth-session";
 import { TaskPage } from "@/features/task/task-page/task-page";
 import { useTaskQuery } from "@/queries/useTaskQuery";
-import { Skeleton } from "@/components/ui/skeleton";
 
 export const Route = createFileRoute("/task/$taskId")({
   component: RouteComponent,
@@ -32,9 +34,27 @@ function TaskPageHeader({ projectId }: { projectId: number }) {
 
 function RouteComponent() {
   const { taskId } = Route.useParams();
-  const { data: task, isPending } = useTaskQuery(Number(taskId));
+  const parsedTaskId = Number(taskId);
+  const isValidTaskId = Number.isInteger(parsedTaskId) && parsedTaskId > 0;
+  const {
+    data: task,
+    isPending,
+    error,
+    failureReason,
+    refetch,
+  } = useTaskQuery(isValidTaskId ? parsedTaskId : 0);
 
-  if (isPending || !task) {
+  // failureReason surfaces a 404 on the first attempt instead of after the
+  // default retries; a missing task never comes back on retry.
+  const loadError = error ?? failureReason;
+  if (
+    !isValidTaskId ||
+    (loadError instanceof HttpError && loadError.status === 404)
+  ) {
+    return <PageLoadError entity="task" notFound />;
+  }
+
+  if (isPending) {
     return (
       <Page>
         <PageHeader breadcrumb={[{ label: "Projects", to: "/" }, "Loading..."]} />
@@ -47,6 +67,12 @@ function RouteComponent() {
         </PageContent>
       </Page>
     );
+  }
+
+  // Only replace the page when there is nothing to show: a failed background
+  // refetch keeps the loaded task on screen.
+  if (!task) {
+    return <PageLoadError entity="task" error={error} onRetry={() => void refetch()} />;
   }
 
   return (

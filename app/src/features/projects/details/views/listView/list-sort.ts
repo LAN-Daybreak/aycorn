@@ -146,7 +146,11 @@ const compareTasksByField = (
     case "name":
       return compareNullableText(a.Name, b.Name, sort.direction);
     case "assignee":
-      return compareNullableText(a.Assignee, b.Assignee, sort.direction);
+      return compareNullableText(
+        a.Assignees.join(", "),
+        b.Assignees.join(", "),
+        sort.direction,
+      );
     case "planned": {
       const startCmp = compareNullableTimestamp(
         a.TimePlannedStart,

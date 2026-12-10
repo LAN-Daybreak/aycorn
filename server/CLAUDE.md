@@ -82,7 +82,7 @@ Middleware chain: `app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux)))
 - Login failures are deliberately indistinguishable (same message, timing, and scrypt cost for unknown emails). Preserve that.
 - Password change revokes all of the user's sessions, Personal Access Tokens, and OAuth grants, and issues a fresh session in one transaction.
 - **MCP & OAuth 2.1**: Embedded stateless Streamable HTTP MCP server at `/mcp` (`internal/mcpserver/`, `cmd/web/mcpHandler.go`, `oauthHandler.go`, `tokenHandler.go`, `tokenCLI.go`) accepting PATs (`ayc_...`, `/api/tokens`, `aycorn token`) and OAuth 2.1 PKCE `S256` tokens (`ayc_oat_...`, `/.well-known/*`, `/oauth/register|token|revoke`, `/api/oauth/authorize`). Only SHA-256 credential digests are stored; auth-code replay revokes the token family. Env vars: `AYCORN_PUBLIC_URL`, `AYCORN_TRUSTED_PROXIES`, `AYCORN_TZ`, `AYCORN_MCP_ALLOWED_ORIGINS`.
-- `GET /api/assignees` merges user names with distinct task assignees (`TaskService.ListAssignees`); `GET /api/tasks/facets` stays task-only. `task.assignee` is free text, no FK.
+- `GET /api/assignees` merges user names with distinct task assignees (`TaskService.ListAssignees`); `GET /api/tasks/facets` stays task-only. Assignee names (`task_assignee.name`) are free text, no FK to `user`.
 
 ## Do not copy
 
