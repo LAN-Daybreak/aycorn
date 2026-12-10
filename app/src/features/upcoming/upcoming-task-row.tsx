@@ -59,17 +59,22 @@ function UpcomingTaskRowInner({ task, stageById, project }: Props) {
           >
             {/* Checkbox */}
             <div
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedIds((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(id)) next.delete(id);
-                  else next.add(id);
-                  return next;
-                });
-              }}
+              data-selection-ignore=""
+              className="flex items-center"
+              onClick={(e) => e.stopPropagation()}
             >
-              <Checkbox checked={isSelected(id)} />
+              <Checkbox
+                checked={isSelected(id)}
+                onCheckedChange={(checked) => {
+                  setSelectedIds((prev) => {
+                    const next = new Set(prev);
+                    if (checked === true) next.add(id);
+                    else next.delete(id);
+                    return next;
+                  });
+                }}
+                aria-label={`Select ${task.Name || "Untitled"}`}
+              />
             </div>
 
             {/* Priority */}

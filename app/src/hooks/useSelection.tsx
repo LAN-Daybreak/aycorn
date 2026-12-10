@@ -105,26 +105,33 @@ export const useSelection = ({
 
   const handleBeforeStart = useCallback((e: SelectionEvent): boolean | void => {
     const target = e.event?.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest("[data-selection-ignore], [role='checkbox']")) {
+      return false;
+    }
     const native = e.event;
     const modifierHeld =
       !!native && hasModifier(native as unknown as PointerEvent);
     if (
       !modifierHeld &&
-      target instanceof Element &&
       target.closest("[data-task-card], [data-drag-handle], [data-slate-editor]")
     ) {
       return false;
     }
   }, []);
 
-  const handleStart = useCallback((e: SelectionEvent) => {
-    const native = e.event;
-    const isAppend =
-      !!native && "ctrlKey" in native && (native.ctrlKey || native.metaKey);
-    if (!isAppend) {
-      e.selection.clearSelection();
-    }
-  }, []);
+  const handleStart = useCallback(
+    (e: SelectionEvent) => {
+      const native = e.event;
+      const isAppend =
+        !!native && "ctrlKey" in native && (native.ctrlKey || native.metaKey);
+      if (!isAppend) {
+        e.selection.clearSelection();
+        setSelectedIds(new Set());
+      }
+    },
+    [setSelectedIds],
+  );
 
   useEffect(() => {
     const handler = (e: PointerEvent) => {

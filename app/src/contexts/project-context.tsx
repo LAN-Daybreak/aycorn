@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useState } from "react";
+import { createContext, useMemo, useState } from "react";
 import type {
   ChecklistDetails,
   ChecklistTask,
@@ -69,7 +69,7 @@ export function ProjectProvider({
   const [Project, SetProject] = useState<Project>(defaultState);
   if (defaultState !== prevDefault) {
     setPrevDefault(defaultState);
-    if (defaultState.ID !== 0) {
+    if (defaultState.ID !== 0 && defaultState !== Project) {
       SetProject(defaultState);
     }
   }
@@ -80,22 +80,23 @@ export function ProjectProvider({
   const [Checklists, SetChecklists] = useState<ChecklistDetails[]>([]);
   const [Tasks, SetTasks] = useState<ChecklistTask[]>([]);
 
+  const value = useMemo(
+    () => ({
+      Project,
+      SetProject,
+      Workflow,
+      SetWorkflow,
+      Stages,
+      SetStages,
+      Tasks,
+      SetTasks,
+      Checklists,
+      SetChecklists,
+    }),
+    [Project, Workflow, Stages, Tasks, Checklists],
+  );
+
   return (
-    <ProjectContext.Provider
-      value={{
-        Project,
-        SetProject,
-        Workflow,
-        SetWorkflow,
-        Stages,
-        SetStages,
-        Tasks,
-        SetTasks,
-        Checklists,
-        SetChecklists,
-      }}
-    >
-      {children}
-    </ProjectContext.Provider>
+    <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>
   );
 }
