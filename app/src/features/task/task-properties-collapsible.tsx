@@ -7,8 +7,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { ChevronDown, LandPlotIcon, User } from "lucide-react";
+import { ChevronDown, LandPlotIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { AssigneePills } from "@/features/task/assignee-pills";
 import {
   EditableTaskName,
   type EditableTaskNameHandle,
@@ -76,13 +77,7 @@ export function TaskPropertiesCollapsible({
             <LandPlotIcon className="size-2" />
             {task.ChecklistName}
           </Badge>
-          <Badge
-            variant={task.Assignee !== "" ? "secondary" : "outline"}
-            className={task.Assignee !== "" ? "" : "text-muted-foreground"}
-          >
-            <User className="size-2" />
-            {task.Assignee !== "" ? task.Assignee : "—"}
-          </Badge>
+          <AssigneePills assignees={task.Assignees} />
           <RelativePlannedDateBadge
             start={task.TimePlannedStart}
             end={task.TimePlannedEnd}
@@ -116,7 +111,7 @@ export function TaskPropertiesCollapsible({
           <TaskProperty label="Checklist" htmlFor="checklist">
             <SelectChecklist onChange={onTaskChange} />
           </TaskProperty>
-          <TaskProperty label="Assignee" htmlFor="assignee">
+          <TaskProperty label="Assignees" htmlFor="assignee">
             <TaskAssignee onChange={onTaskChange} />
           </TaskProperty>
           <TaskProperty label="Date" htmlFor="date">
