@@ -1,34 +1,49 @@
-import { useCallback, useState } from "react";
+import { useMemo, useState } from "react";
+import { arrayMove } from "@dnd-kit/sortable";
 
-type OrderOverride<T> = {
-  base: readonly T[];
-  items: T[];
-};
+type OrderOverride = { baseKey: string; ids: number[] };
 
 /**
- * Holds a transient client-side ordering (a dnd-kit drag or an in-flight
- * reorder mutation) on top of a server-owned list. The override is tied to the
- * `serverItems` reference it was made from and is ignored once that reference
- * changes (e.g. after a refetch), so no `useEffect` mirroring or render-time
- * `setState` is needed. Call `resetOrder` to revert, e.g. when a mutation fails.
+ * Optimistic drag-reorder over server-ordered items (the dnd reorder
+ * carve-out). The override is tied to the server order it was made against:
+ * once the server list's ID order changes (refetch, add, delete) it is dropped,
+ * so the server always wins. Renames keep the override and show fresh data.
  */
-export const useOptimisticOrder = <T>(serverItems: T[]) => {
-  const [override, setOverride] = useState<OrderOverride<T> | null>(null);
+export const useOptimisticOrder = <T extends { ID: number }>(items: T[]) => {
+  const baseKey = items.map((i) => i.ID).join(",");
+  const [override, setOverride] = useState<OrderOverride | null>(null);
+  if (override !== null && override.baseKey !== baseKey) {
+    setOverride(null);
+  }
 
-  const items = override?.base === serverItems ? override.items : serverItems;
+  const ordered = useMemo(() => {
+    if (override === null || override.baseKey !== baseKey) return items;
+    const byId = new Map(items.map((i) => [i.ID, i]));
+    const result: T[] = [];
+    for (const id of override.ids) {
+      const item = byId.get(id);
+      if (item) result.push(item);
+    }
+    return result;
+  }, [override, items, baseKey]);
 
-  const setOrder = useCallback(
-    (updater: T[] | ((current: T[]) => T[])) => {
-      setOverride((prev) => {
-        const current = prev?.base === serverItems ? prev.items : serverItems;
-        const next = typeof updater === "function" ? updater(current) : updater;
-        return next === current ? prev : { base: serverItems, items: next };
-      });
-    },
-    [serverItems],
-  );
+  /** Moves `activeId` to `overId`'s position; returns the new ID order, or null if nothing moved. */
+  const move = (activeId: number, overId: number) => {
+    const ids = ordered.map((i) => i.ID);
+    const from = ids.indexOf(activeId);
+    const to = ids.indexOf(overId);
+    if (from === -1 || to === -1 || from === to) return null;
+    const next = arrayMove(ids, from, to);
+    setOverride({ baseKey, ids: next });
+    return next;
+  };
 
-  const resetOrder = useCallback(() => setOverride(null), []);
+  const reset = () => setOverride(null);
 
-  return { items, setOrder, resetOrder };
+  return {
+    ordered,
+    isReordered: ordered.map((i) => i.ID).join(",") !== baseKey,
+    move,
+    reset,
+  };
 };

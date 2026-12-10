@@ -47,6 +47,7 @@ export function DateNavigator({ view }: IProps) {
           variant="outline"
           size="icon"
           className="h-6 w-6"
+          aria-label={view === "week" ? "Previous week" : "Previous month"}
           onClick={handlePrevious}
           variants={buttonHover}
           whileHover="hover"
@@ -73,6 +74,7 @@ export function DateNavigator({ view }: IProps) {
           variant="outline"
           size="icon"
           className="h-6 w-6"
+          aria-label={view === "week" ? "Next week" : "Next month"}
           onClick={handleNext}
           variants={buttonHover}
           whileHover="hover"

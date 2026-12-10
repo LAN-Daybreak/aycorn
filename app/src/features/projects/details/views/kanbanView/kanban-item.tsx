@@ -11,7 +11,8 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { TaskProvider } from "@/contexts/task-context";
-import { GripVertical, LandPlot, User } from "lucide-react";
+import { GripVertical, LandPlot } from "lucide-react";
+import { AssigneePills } from "@/features/task/assignee-pills";
 import { UnresolvedBlockersBadge } from "@/features/task/relationships/unresolved-blockers-badge";
 import type { ChecklistTask } from "@/types/types";
 import { useDraggableItem } from "@/hooks/useDraggableItem";
@@ -107,15 +108,7 @@ export function KanbanItem({
                     {task.ChecklistName}
                   </Badge>
                 )}
-                <Badge
-                  variant={task.Assignee !== "" ? "secondary" : "outline"}
-                  className={
-                    task.Assignee !== "" ? "" : "text-muted-foreground"
-                  }
-                >
-                  <User className="size-2" />
-                  {task.Assignee === "" ? "Not Assigned" : task.Assignee}
-                </Badge>
+                <AssigneePills assignees={task.Assignees} />
                 <TaskPlannedDates
                   start={task.TimePlannedStart}
                   end={task.TimePlannedStart}

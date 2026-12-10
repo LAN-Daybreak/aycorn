@@ -9,12 +9,21 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyPanel } from "@/features/settings/empty-panel";
 import { useProjectWorkflowSettingsQuery } from "@/features/settings/project-workflow/queries/useProjectWorkflow";
 import { ProjectWorkflowTab } from "@/features/settings/project-workflow/project-workflow-tab";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { LandPlotIcon, WorkflowIcon } from "lucide-react";
 
+const PROJECT_SETTINGS_TABS = ["workflow", "checklists"] as const;
+type ProjectSettingsTab = (typeof PROJECT_SETTINGS_TABS)[number];
+
+const parseTab = (value: unknown): ProjectSettingsTab =>
+  typeof value === "string" &&
+  (PROJECT_SETTINGS_TABS as readonly string[]).includes(value)
+    ? (value as ProjectSettingsTab)
+    : "workflow";
+
 export const Route = createFileRoute("/project/settings/$projectId")({
-  validateSearch: (search: Record<string, unknown>) => ({
-    tab: (search.tab as string | undefined) ?? "workflow",
+  validateSearch: (search: Record<string, unknown>): { tab: string } => ({
+    tab: parseTab(search.tab),
   }),
   component: RouteComponent,
 });
@@ -22,6 +31,7 @@ export const Route = createFileRoute("/project/settings/$projectId")({
 function RouteComponent() {
   const { projectId } = Route.useParams();
   const { tab } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const id = Number.parseInt(projectId, 10);
   const { data } = useProjectWorkflowSettingsQuery(id);
   const projectName = data?.Project?.Name ?? "";
@@ -45,7 +55,16 @@ function RouteComponent() {
           description="Manage your project's behavior and settings."
         />
 
-        <Tabs defaultValue={tab} className="flex-1 min-h-0">
+        <Tabs
+          value={tab}
+          onValueChange={(nextTab) =>
+            navigate({
+              search: (prev) => ({ ...prev, tab: parseTab(nextTab) }),
+              replace: true,
+            })
+          }
+          className="flex-1 min-h-0"
+        >
           <TabsList>
             <TabsTrigger value="workflow">
               <WorkflowIcon />

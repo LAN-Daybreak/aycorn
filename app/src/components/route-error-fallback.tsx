@@ -1,13 +1,25 @@
-import { Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import {
+  Link,
+  useRouter,
+  type ErrorComponentProps,
+} from "@tanstack/react-router";
+import { Home, RotateCcw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
   const message =
-    error instanceof Error && error.message
+    error instanceof Error && error.message.trim().length > 0
       ? error.message
-      : "An unexpected error occurred while rendering this page.";
+      : null;
 
   const handleRetry = () => {
     reset();
@@ -17,24 +29,39 @@ export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
   return (
     <div
       role="alert"
-      className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center"
+      className="flex min-h-[60svh] w-full flex-1 items-center justify-center bg-background p-6 text-foreground"
     >
-      <div className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-        <TriangleAlert className="size-6" />
-      </div>
-      <div className="max-w-md space-y-1">
-        <h1 className="text-lg font-semibold">Something went wrong</h1>
-        <p className="text-sm text-muted-foreground break-words">{message}</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button variant="outline" onClick={handleRetry}>
-          <RefreshCw />
-          Try again
-        </Button>
-        <Button asChild>
-          <Link to="/">Go to Projects</Link>
-        </Button>
-      </div>
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <div className="mb-1 flex size-10 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+            <TriangleAlert className="size-5" aria-hidden="true" />
+          </div>
+          <CardTitle className="text-lg">Something went wrong</CardTitle>
+          <CardDescription>
+            This page ran into an unexpected error. You can try loading it again
+            or return home.
+          </CardDescription>
+        </CardHeader>
+        {message && (
+          <CardContent>
+            <p className="rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs text-muted-foreground break-words">
+              {message}
+            </p>
+          </CardContent>
+        )}
+        <CardFooter className="flex-wrap gap-2">
+          <Button type="button" onClick={handleRetry}>
+            <RotateCcw className="size-4" aria-hidden="true" />
+            Try again
+          </Button>
+          <Button variant="outline" asChild>
+            <Link to="/" onClick={reset}>
+              <Home className="size-4" aria-hidden="true" />
+              Go home
+            </Link>
+          </Button>
+        </CardFooter>
+      </Card>
     </div>
   );
 }

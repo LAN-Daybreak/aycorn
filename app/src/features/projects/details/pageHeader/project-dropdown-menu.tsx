@@ -49,6 +49,7 @@ export function ProjectDropdownMenu({
           variant="ghost"
           className="data-[state=open]:bg-muted text-muted-foreground size-8"
           size="icon-sm"
+          aria-label="Project actions"
         >
           {children}
         </Button>

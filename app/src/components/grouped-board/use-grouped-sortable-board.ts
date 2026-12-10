@@ -12,9 +12,9 @@ import {
   type Over,
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
-import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { useSharedSelection } from "@/hooks/useSelection";
+import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useOptimisticOrder } from "@/hooks/useOptimisticOrder";
+import { useSharedSelection } from "@/hooks/useSelection";
 
 const successDropAnimation: DropAnimation = {
   duration: 200,
@@ -60,9 +60,10 @@ export function useGroupedSortableBoard<
   const { wrapDragStart, wrapDragEnd } = useSharedSelection();
 
   const {
-    items: orderedGroups,
-    setOrder: setDragOrder,
-    resetOrder: resetDragOrder,
+    ordered: orderedGroups,
+    isReordered: groupsReordered,
+    move: moveGroup,
+    reset: resetGroupOrder,
   } = useOptimisticOrder(groups);
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
@@ -124,12 +125,10 @@ export function useGroupedSortableBoard<
       overId?.startsWith(groupPrefix) &&
       activeId !== overId
     ) {
-      setDragOrder((current) => {
-        const oldIndex = current.findIndex((g) => `${groupPrefix}${g.ID}` === activeId);
-        const newIndex = current.findIndex((g) => `${groupPrefix}${g.ID}` === overId);
-        if (oldIndex === -1 || newIndex === -1) return current;
-        return arrayMove(current, oldIndex, newIndex);
-      });
+      moveGroup(
+        parseInt(activeId.slice(groupPrefix.length)),
+        parseInt(overId.slice(groupPrefix.length)),
+      );
     }
 
     if (overId?.startsWith(groupPrefix) && activeId.startsWith(itemPrefix)) {
@@ -146,24 +145,18 @@ export function useGroupedSortableBoard<
     setDragOverGroupId(null);
 
     if (!over) {
-      if (activeId.startsWith(groupPrefix)) resetDragOrder();
       if (activeId.startsWith(itemPrefix)) setDropResult("cancel");
+      if (activeId.startsWith(groupPrefix)) resetGroupOrder();
       return;
     }
 
     const overId = String(over.id);
 
-    if (activeId.startsWith(groupPrefix)) {
-      const orderChanged =
-        overId.startsWith(groupPrefix) &&
-        orderedGroups.some((g, i) => g.ID !== groups[i]?.ID);
-      if (orderChanged) {
-        onReorderGroups(
-          orderedGroups.map((g) => g.ID),
-          resetDragOrder,
-        );
+    if (activeId.startsWith(groupPrefix) && overId.startsWith(groupPrefix)) {
+      if (groupsReordered) {
+        onReorderGroups(orderedGroups.map((g) => g.ID), resetGroupOrder);
       } else {
-        resetDragOrder();
+        resetGroupOrder();
       }
     } else if (activeId.startsWith(itemPrefix) && overId.startsWith(groupPrefix)) {
       const itemId = parseInt(activeId.slice(itemPrefix.length));
@@ -219,7 +212,7 @@ export function useGroupedSortableBoard<
   const handleDragCancel = () => {
     setActiveDragId(null);
     setDragOverGroupId(null);
-    resetDragOrder();
+    resetGroupOrder();
     setDropResult("cancel");
   };
 

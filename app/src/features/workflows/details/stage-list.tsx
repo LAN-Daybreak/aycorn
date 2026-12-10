@@ -1,5 +1,7 @@
+import { useState } from "react";
 import {
   DndContext,
+  KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
@@ -10,6 +12,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
   arrayMove,
+  sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { Plus } from "lucide-react";
@@ -26,7 +29,6 @@ import { StageRow } from "@/features/workflows/details/stage-row";
 import { StageTypeBadge } from "@/features/workflows/details/stage-type-badge";
 import { useStageMutation } from "@/features/workflows/shared/queries/useWorkflows";
 import { useSharedSelection } from "@/hooks/useSelection";
-import { useOptimisticOrder } from "@/hooks/useOptimisticOrder";
 
 const ADDABLE_STAGE_TYPES: Exclude<StageType, "open">[] = ["todo", "doing", "done"];
 
@@ -40,15 +42,21 @@ export function StageList({
   const { createStage, reorderStages, bulkMoveStages } =
     useStageMutation(workflowId);
   const { wrapDragEnd } = useSharedSelection();
-  const {
-    items,
-    setOrder: setItems,
-    resetOrder: resetItems,
-  } = useOptimisticOrder(stages);
+  // Optimistic drag order, tied to the `stages` reference it was built from:
+  // once the refetch delivers a new reference, the server order wins. No
+  // effect or render-time setState, so a fresh `stages` array can't loop.
+  const [dragOrder, setDragOrder] = useState<{
+    base: Stage[];
+    items: Stage[];
+  } | null>(null);
+  const items = dragOrder?.base === stages ? dragOrder.items : stages;
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: { distance: 4 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
 
@@ -62,13 +70,13 @@ export function StageList({
       if (oldIndex === -1 || newIndex === -1) return;
 
       const reordered = arrayMove(items, oldIndex, newIndex);
-      setItems(reordered);
+      setDragOrder({ base: stages, items: reordered });
 
       reorderStages.mutate(
         reordered.map((s) => s.ID),
         {
           onError: (err) => {
-            resetItems();
+            setDragOrder(null);
             toast(err.message || "Failed to reorder stages.");
           },
         },
@@ -111,13 +119,13 @@ export function StageList({
         ...block,
         ...remaining.slice(insertIdx),
       ];
-      setItems(next);
+      setDragOrder({ base: stages, items: next });
 
       bulkMoveStages.mutate(
         { ids: block.map((s) => s.ID), beforeId },
         {
           onError: (err) => {
-            resetItems();
+            setDragOrder(null);
             toast(err.message || "Failed to move stages.");
           },
         },

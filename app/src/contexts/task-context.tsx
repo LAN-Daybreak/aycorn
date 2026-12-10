@@ -22,7 +22,7 @@ export const defaultTaskContextValue: TaskContextType = {
     TimePlannedEnd: null,
     HasTimePlannedStart: false,
     HasTimePlannedEnd: false,
-    Assignee: "",
+    Assignees: [],
     Priority: "Medium",
     Type: {
       ID: 0,

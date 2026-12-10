@@ -62,6 +62,7 @@ type InlineComboboxProps = {
   children: React.ReactNode;
   element: TElement;
   trigger: string;
+  discardOnBlur?: boolean;
   filter?: FilterFn | false;
   hideWhenNoValue?: boolean;
   showTrigger?: boolean;
@@ -71,6 +72,7 @@ type InlineComboboxProps = {
 
 const InlineCombobox = ({
   children,
+  discardOnBlur = false,
   element,
   filter = defaultFilter,
   hideWhenNoValue = false,
@@ -89,7 +91,7 @@ const InlineCombobox = ({
 
   // Check if current user is the creator of this element (for Yjs collaboration)
   const isCreator = React.useMemo(() => {
-    const elementUserId = (element as any).userId;
+    const elementUserId = (element as TElement & { userId?: string }).userId;
     const currentUserId = editor.meta.userId;
 
     // If no userId (backwards compatibility or non-Yjs), allow
@@ -138,7 +140,14 @@ const InlineCombobox = ({
     autoFocus: isCreator,
     ref: inputRef,
     onCancelInput: (cause) => {
-      if (cause !== 'backspace') {
+      // With discardOnBlur, leaving the combobox (blur, or Escape before any
+      // query is typed — Escape also closes the task drawer) drops the trigger
+      // instead of writing a stray "/" into the document.
+      const shouldDiscard =
+        cause === 'backspace' ||
+        (discardOnBlur &&
+          (cause === 'blur' || (cause === 'escape' && value === '')));
+      if (!shouldDiscard) {
         editor.tf.insertText(trigger + value, {
           at: insertPoint?.current ?? undefined,
         });
@@ -296,7 +305,9 @@ const InlineComboboxContent: typeof ComboboxPopover = ({
     <Portal>
       <ComboboxPopover
         className={cn(
-          'z-500 w-[300px] rounded-md bg-popover shadow-md',
+          // pointer-events-auto: portalled to <body>, which a modal drawer
+          // sets to pointer-events: none — items must stay clickable there.
+          'pointer-events-auto z-500 w-[300px] rounded-md bg-popover shadow-md',
           className
         )}
         onMouseDown={(e) => e.preventDefault()}
