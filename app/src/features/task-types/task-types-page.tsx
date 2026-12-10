@@ -24,6 +24,7 @@ import { TaskTypeCategorySection } from "@/features/task-types/task-type-categor
 import { TaskTypesBulkActionsToolbar } from "@/features/task-types/task-types-bulk-actions-toolbar";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
+import { pluralize } from "@/utils/pluralize";
 import type { TaskTypeCategory, TaskTypeGlobal } from "@/types/types";
 
 const EMPTY_TASK_TYPES: TaskTypeGlobal[] = [];
@@ -110,7 +111,7 @@ export function TaskTypesPage() {
             <Search />
           </InputGroupAddon>
           <InputGroupAddon align="inline-end">
-            {search ? `${board.totalFilteredCount} types` : `${types.length} types`}
+            {pluralize(search ? board.totalFilteredCount : types.length, "type")}
           </InputGroupAddon>
         </InputGroup>
 

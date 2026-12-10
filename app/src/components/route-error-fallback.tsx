@@ -49,7 +49,7 @@ export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
             </p>
           </CardContent>
         )}
-        <CardFooter className="flex flex-wrap gap-2">
+        <CardFooter className="flex-wrap gap-2">
           <Button type="button" onClick={handleRetry}>
             <RotateCcw className="size-4" aria-hidden="true" />
             Try again

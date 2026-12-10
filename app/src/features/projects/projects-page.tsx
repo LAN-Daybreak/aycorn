@@ -24,6 +24,7 @@ import { ProjectsBulkActionsToolbar } from "@/features/projects/projects-bulk-ac
 import { NewProjectButton } from "@/features/projects/new-project-button";
 import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
+import { pluralize } from "@/utils/pluralize";
 import type { Project, ProjectFolder } from "@/types/types";
 
 type ArchiveFilter = "open" | "archived";
@@ -124,8 +125,6 @@ export function ProjectsPage() {
     [visibleFolders, board.itemsByGroup],
   );
 
-  const displayedCount = search ? board.totalFilteredCount : projects.length;
-
   return (
     <div className="flex flex-col gap-4 flex-1 min-h-0">
       <div className="flex gap-2 items-center flex-col md:flex-row">
@@ -139,7 +138,10 @@ export function ProjectsPage() {
             <Search />
           </InputGroupAddon>
           <InputGroupAddon align="inline-end">
-            {displayedCount === 1 ? "1 project" : `${displayedCount} projects`}
+            {pluralize(
+              search ? board.totalFilteredCount : projects.length,
+              "project",
+            )}
           </InputGroupAddon>
         </InputGroup>
 
