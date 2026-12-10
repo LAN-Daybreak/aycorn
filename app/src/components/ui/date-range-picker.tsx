@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CalendarIcon, ClockIcon, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -54,16 +54,16 @@ export function DateRangePicker({
 
   const fromDate = from ? parseLocalDate(from) : undefined;
   const toDate = to ? parseLocalDate(to) : undefined;
+  const propRange: DateRange | undefined =
+    fromDate || toDate ? { from: fromDate, to: toDate } : undefined;
 
-  const [localRange, setLocalRange] = useState<DateRange | undefined>(
-    fromDate || toDate ? { from: fromDate, to: toDate } : undefined,
-  );
+  const [prevProps, setPrevProps] = useState({ from, to });
+  const [localRange, setLocalRange] = useState<DateRange | undefined>(propRange);
 
-  useEffect(() => {
-    const newFrom = from ? parseLocalDate(from) : undefined;
-    const newTo = to ? parseLocalDate(to) : undefined;
-    setLocalRange(newFrom || newTo ? { from: newFrom, to: newTo } : undefined);
-  }, [from, to]);
+  if (prevProps.from !== from || prevProps.to !== to) {
+    setPrevProps({ from, to });
+    setLocalRange(propRange);
+  }
 
   const emit = (
     newFrom: string | null,
@@ -166,6 +166,7 @@ export function DateRangePicker({
           mode="range"
           className="p-0"
           selected={localRange}
+          defaultMonth={localRange?.from ?? localRange?.to}
           captionLayout="dropdown"
           onSelect={handleSelect}
         />

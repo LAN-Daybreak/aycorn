@@ -36,6 +36,7 @@ export function useTaskTransferMutation() {
 
   const invalidate = (ids: number[]) => {
     queryClient.invalidateQueries({ queryKey: ["projectDetails"] });
+    queryClient.invalidateQueries({ queryKey: ["projectTaskTypes"] });
     queryClient.invalidateQueries({ queryKey: ["upcomingTasks"] });
     queryClient.invalidateQueries({ queryKey: ["taskFacets"] });
     queryClient.invalidateQueries({ queryKey: ["projectChecklists"] });

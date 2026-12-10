@@ -95,5 +95,5 @@ Frontend-only rules. Cross-layer contracts, commands, and UX invariants live in 
 
 - The two `DeleteProjectDialog`s (`features/projects/delete-project-dialog.tsx` vs `features/projects/details/pageHeader/confirm-delete-project-dialog.tsx`), kanban vs list assignee pills, `features/projects/details/views/listView/list-view/list-view-task-name.tsx` (use `EditableHeader`) — consolidate instead of adding another.
 - Broad optimistic cache rewrites in `queries/useTaskMutation.ts`; direct `queryClient` import from `main.tsx` in `queries/useChecklistMutation.ts`.
-- Mutable entity mirrors in `contexts/`; the unvalidated search cast in `routes/project.$projectId.tsx`.
+- Mutable entity mirrors in `contexts/`.
 - `features/calendar/helpers.ts` (monolith), local color maps (`features/calendar/views/weekView/event-block.tsx`), `components/ui/responsive-modal.tsx`.

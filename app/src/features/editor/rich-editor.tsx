@@ -4,6 +4,7 @@ import {
   type DragEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,7 @@ import {
   DESKTOP_EDITOR_PLUGINS,
 } from "@/features/editor/editor-plugins";
 import { EditorImageUploadContext } from "@/features/editor/image-upload-context";
+import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import {
   ACCEPTED_IMAGE_ACCEPT,
   ACCEPTED_IMAGE_MIME_TYPES,
@@ -171,17 +173,20 @@ export function RichEditor({
 }) {
   const isMobile = useIsMobile();
   const { upload } = useAttachmentMutation();
+  // A body saved before transient nodes were stripped on save could still
+  // hold a dangling slash/emoji combobox; never mount one.
+  const [value, setValue] = useState<Value>(() =>
+    stripTransientEditorNodes(initialValue),
+  );
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const editor = usePlateEditor({
     plugins: [
       ...BASE_EDITOR_PLUGINS,
       ...(isMobile ? [] : DESKTOP_EDITOR_PLUGINS),
     ],
-    value: initialValue,
+    value,
   });
-
-  const [value, setValue] = useState<Value>(initialValue);
-  const [isDragOver, setIsDragOver] = useState(false);
   const hasEmitted = useRef(false);
   const isMountedRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -204,10 +209,17 @@ export function RichEditor({
     };
   }, []);
 
+  const emitEditorReady = useEffectEvent((readyEditor: PlateEditor) => {
+    onEditorReady?.(readyEditor);
+  });
+
+  const emitDebounceChange = useEffectEvent((nextValue: Value) => {
+    onDebounceChange?.(nextValue);
+  });
+
   useEffect(() => {
-    onEditorReady?.(editor);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    emitEditorReady(editor);
+  }, [editor]);
 
   const debouncedValue = useDebounce(value, debounceDuration);
   useEffect(() => {
@@ -216,8 +228,7 @@ export function RichEditor({
       hasEmitted.current = true;
       return;
     }
-    onDebounceChange?.(debouncedValue);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    emitDebounceChange(debouncedValue);
   }, [debouncedValue]);
 
   const uploadImageFiles = useCallback(

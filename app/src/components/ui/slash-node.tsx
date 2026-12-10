@@ -225,7 +225,7 @@ export function SlashInputElement(
 
   return (
     <PlateElement {...props} as="span">
-      <InlineCombobox element={element} trigger="/">
+      <InlineCombobox element={element} trigger="/" discardOnBlur>
         <InlineComboboxInput />
 
         <InlineComboboxContent>
