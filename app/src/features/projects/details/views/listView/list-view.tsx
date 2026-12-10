@@ -58,13 +58,14 @@ export function ListView({
   }, [rawSort, showChecklist]);
   const isManualOrder = sort === null;
 
-  const [prevTasks, setPrevTasks] = useState(Tasks);
-  const [dragOrder, setDragOrder] = useState<ChecklistTask[] | null>(null);
-  if (prevTasks !== Tasks) {
-    setPrevTasks(Tasks);
-    setDragOrder(null);
-  }
-  const manualTasks = dragOrder ?? Tasks;
+  // Optimistic drag order, tied to the `Tasks` reference it was built from:
+  // once the refetch delivers a new reference, the server order wins. No
+  // effect or render-time setState, so a fresh `Tasks` array can't loop.
+  const [dragOrder, setDragOrder] = useState<{
+    base: ChecklistTask[];
+    items: ChecklistTask[];
+  } | null>(null);
+  const manualTasks = dragOrder?.base === Tasks ? dragOrder.items : Tasks;
 
   const stagesById = useMemo(
     () => new Map(Stages.map((s) => [s.ID, s])),
@@ -90,7 +91,7 @@ export function ListView({
   );
 
   const persistOrder = (next: ChecklistTask[]) => {
-    setDragOrder(next);
+    setDragOrder({ base: Tasks, items: next });
     reorderTasks.mutate(
       next.map((t) => t.ID),
       { onError: () => setDragOrder(null) },

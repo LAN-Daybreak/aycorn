@@ -16,14 +16,12 @@ import { AssigneePills } from "@/features/task/assignee-pills";
 import { UnresolvedBlockersBadge } from "@/features/task/relationships/unresolved-blockers-badge";
 import type { ChecklistTask } from "@/types/types";
 import { useDraggableItem } from "@/hooks/useDraggableItem";
-import { selectedItemClasses } from "@/hooks/useSelection";
+import { selectedItemClasses, type DragListeners } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
 import { useContext } from "react";
-import type { DragListeners } from "@/hooks/useSelection";
 import { ProjectContext } from "@/contexts/project-context";
 import { SubtaskProgressBar } from "@/features/task/relationships/subtask-progress-bar";
 import { useSubtaskProgress } from "@/features/task/relationships/queries/useTaskRelationships";
-
 
 export function KanbanItem({
   task,

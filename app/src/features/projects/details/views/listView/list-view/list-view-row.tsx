@@ -23,14 +23,12 @@ import TaskTypeBadge from "@/features/task/properties/task-type-badge";
 import { TaskProvider } from "@/contexts/task-context";
 import TaskPriorityIcon from "@/features/task/properties/icons/TaskPriorityIcon";
 import { TaskPlannedDates } from "@/features/task/properties/task-planned-dates";
-import { selectedItemClasses } from "@/hooks/useSelection";
+import { selectedItemClasses, type DragListeners } from "@/hooks/useSelection";
 import { UnresolvedBlockersBadge } from "@/features/task/relationships/unresolved-blockers-badge";
 import { SubtaskProgressBar } from "@/features/task/relationships/subtask-progress-bar";
 import { cn } from "@/lib/utils";
-import type { DragListeners } from "@/hooks/useSelection";
 import type { ChecklistTask, Stage } from "@/types/types";
 import { useSubtaskProgress } from "@/features/task/relationships/queries/useTaskRelationships";
-
 
 export function ListViewRow({
   task,
