@@ -1,4 +1,5 @@
 import React from "react";
+import { Link } from "@tanstack/react-router";
 import { NavPinnedProjects } from "@/components/sidebar/NavPinnedProjects";
 import { NavGroup } from "@/components/sidebar/NavGroup";
 import {
@@ -77,10 +78,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               asChild
               className="data-[slot=sidebar-menu-button]:p-1.5!"
             >
-              <a href="/">
+              <Link to="/">
                 <Squirrel className="size-5!" />
                 <span className="text-base font-semibold">Aycorn Corp.</span>
-              </a>
+              </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
