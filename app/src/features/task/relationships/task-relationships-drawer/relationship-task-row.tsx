@@ -65,6 +65,7 @@ export function RelationshipTaskRow({
         <Button
             variant="ghost"
             size="icon"
+            aria-label={`Remove link to ${task.Name || "Untitled Task"}`}
             className="shrink-0 size-6 text-muted-foreground hover:text-foreground hover:cursor-pointer"
             onClick={(e) => {
                 e.stopPropagation();

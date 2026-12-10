@@ -76,7 +76,7 @@ export function WorkflowPageHeader({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm">
+            <Button variant="ghost" size="icon-sm" aria-label="Workflow actions">
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>

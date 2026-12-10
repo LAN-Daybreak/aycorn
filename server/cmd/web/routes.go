@@ -49,7 +49,8 @@ func (app *app) routes() http.Handler {
 	mux.Handle("DELETE /mcp", mcpHandler)
 	mux.Handle("OPTIONS /mcp", mcpHandler)
 
-	mux.HandleFunc("GET /api/", app.getDashboard)
+	mux.HandleFunc("GET /api/{$}", app.getDashboard)
+	mux.HandleFunc("GET /api/backup", app.getBackup)
 
 	mux.HandleFunc("GET /api/project", app.getAllProjects)
 	mux.HandleFunc("GET /api/project/pinned", app.getPinnedProjects)
@@ -64,6 +65,7 @@ func (app *app) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/project/{projectId}/settings/workflow", app.getProjectWorkflowSettings)
 	mux.HandleFunc("PUT /api/project/{projectId}/settings/workflow", app.switchProjectWorkflow)
+	mux.HandleFunc("PUT /api/project/{projectId}/tasks/order", app.putProjectTasksOrder)
 	// Not "/{projectId}/task-types" — that collides with the literal
 	// "GET /api/project/checklist/{projectId}" pattern above.
 	mux.HandleFunc("GET /api/project/{projectId}/task-types/in-use", app.getProjectTaskTypes)
@@ -88,6 +90,8 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/task/bulk/move", app.bulkMoveTasks)
 	mux.HandleFunc("POST /api/task/bulk/copy", app.bulkCopyTasks)
 	mux.HandleFunc("DELETE /api/task/{taskId}", app.deleteTask)
+	mux.HandleFunc("POST /api/task/{taskId}/attachment", app.postTaskAttachment)
+	mux.HandleFunc("GET /api/attachment/{id}", app.getAttachment)
 	mux.HandleFunc("GET /api/task/relationships/{taskId}", app.getTaskRelationships)
 
 	mux.HandleFunc("GET /api/task-relationship-type", app.getAllTaskRelationshipTypes)
@@ -135,7 +139,13 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/stage/{stageId}", app.deleteStage)
 
 	if spa := spaHandler(); spa != nil {
-		mux.Handle("GET /", spa)
+		mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isAPIPath(r.URL.Path) {
+				http.NotFound(w, r)
+				return
+			}
+			spa.ServeHTTP(w, r)
+		}))
 	}
 
 	return app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux))))

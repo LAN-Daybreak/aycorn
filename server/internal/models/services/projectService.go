@@ -35,6 +35,7 @@ var (
 	ErrNoOpenStage         = errors.New("target workflow has no open stage")
 	ErrInvalidStageMapping = errors.New("stage mapping must map a current-workflow stage to a stage in the new workflow")
 	ErrInvalidPinnedOrder  = errors.New("pinned order must be a permutation of the pinned projects")
+	ErrInvalidTaskOrder    = errors.New("task order must contain distinct tasks belonging to this project")
 )
 
 var bulkProjectUpdatableColumns = map[string]string{
@@ -195,6 +196,29 @@ func (s *ProjectService) BulkSetFolder(ids []int, folderId int) (models.BulkResu
 		}
 		return s.ProjectRepo.UpdateManyFolder(ids, folderId)
 	})
+}
+
+func (s *ProjectService) ReorderProjectTasks(projectId int, ids []int) (map[int]int, error) {
+	if _, err := s.ProjectRepo.FindOne(projectId); err != nil {
+		return nil, err
+	}
+	if len(dedupeInts(ids)) != len(ids) {
+		return nil, ErrInvalidTaskOrder
+	}
+	projectTaskIDs, err := s.ProjectRepo.TaskIDsInProject(projectId)
+	if err != nil {
+		return nil, err
+	}
+	valid := make(map[int]struct{}, len(projectTaskIDs))
+	for _, id := range projectTaskIDs {
+		valid[id] = struct{}{}
+	}
+	for _, id := range ids {
+		if _, ok := valid[id]; !ok {
+			return nil, ErrInvalidTaskOrder
+		}
+	}
+	return s.ProjectRepo.ReorderTasks(projectId, ids)
 }
 
 func (s *ProjectService) ReorderPinnedProjects(ids []int) (models.BulkResult, error) {

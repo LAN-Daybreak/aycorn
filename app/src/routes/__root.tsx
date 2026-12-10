@@ -13,7 +13,7 @@ function MobileSidebarClose() {
 
   React.useEffect(() => {
     if (isMobile) setOpenMobile(false);
-  }, [pathname]);
+  }, [pathname, isMobile, setOpenMobile]);
 
   React.useEffect(() => {
     if (!isMobile) return;
@@ -55,6 +55,8 @@ function RootComponent() {
       <MobileSidebarClose />
       <AppSidebar variant="inset" />
       <SidebarInset>
+        {/* Route errors render inside the shell via the router's
+            defaultErrorComponent (main.tsx), which wraps every match. */}
         <Outlet />
       </SidebarInset>
     </SidebarProvider>

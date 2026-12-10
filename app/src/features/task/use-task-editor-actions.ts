@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { copyToClipboard } from "@/utils/clipboard";
 import { TaskContext } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
+import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import { extractPlainText } from "@/features/task/task-utils";
 import type { Task } from "@/types/types";
 
@@ -25,12 +26,19 @@ export function useTaskEditorActions(projectId: number) {
     update.mutate(updatedTask);
   };
 
-  const handleEditorValueChange = (value: Value) => {
-    setTask({ ...task, Body: value });
-    if (task.ID !== 0) {
-      savedBodyRef.current = value;
-      updateBody.mutate({ taskId: task.ID, body: value });
+  // Every body write goes through here so an open slash/emoji combobox (a
+  // transient inline node) is never persisted, and unchanged bodies are skipped.
+  const persistBody = (value: Value) => {
+    const body = stripTransientEditorNodes(value);
+    if (task.ID !== 0 && JSON.stringify(body) !== JSON.stringify(savedBodyRef.current)) {
+      savedBodyRef.current = body;
+      updateBody.mutate({ taskId: task.ID, body });
     }
+    return body;
+  };
+
+  const handleEditorValueChange = (value: Value) => {
+    setTask({ ...task, Body: persistBody(value) });
   };
 
   const handleCopyAsMarkdown = async () => {
@@ -68,14 +76,9 @@ export function useTaskEditorActions(projectId: number) {
   };
 
   const commitPendingBody = () => {
-    const editor = editorRef.current;
-    if (!editor || task.ID === 0) return;
-    // Compare against the editor's own mount baseline so plugin normalisation
+    // Compared against the editor's own mount baseline so plugin normalisation
     // (e.g. adding a trailing paragraph to an empty body) doesn't trigger a write.
-    const body = editor.children;
-    if (JSON.stringify(body) !== JSON.stringify(savedBodyRef.current)) {
-      updateBody.mutate({ taskId: task.ID, body });
-    }
+    if (editorRef.current) persistBody(editorRef.current.children);
   };
 
   return {

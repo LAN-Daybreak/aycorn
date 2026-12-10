@@ -752,7 +752,7 @@ func TestMCPEndToEndToolsTimezoneLossyBodyAndValidation(t *testing.T) {
 			"project_id":    projOut.ID,
 			"name":          "Ship OAuth 2.1",
 			"priority":      "High",
-			"assignee":      "MCP User",
+			"assignees":     []string{"MCP User", "Reviewer"},
 			"planned_start": "2026-06-01",
 			"body_markdown": "# Plan\n- [ ] Write docs\n- [x] Build server",
 		},
@@ -761,13 +761,17 @@ func TestMCPEndToEndToolsTimezoneLossyBodyAndValidation(t *testing.T) {
 		t.Fatalf("create_task failed: err=%v res=%+v", err, taskRes)
 	}
 	var taskOut struct {
-		ID           int    `json:"id"`
-		PlannedStart string `json:"planned_start"`
-		HasStartTime bool   `json:"has_start_time"`
+		ID           int      `json:"id"`
+		Assignees    []string `json:"assignees"`
+		PlannedStart string   `json:"planned_start"`
+		HasStartTime bool     `json:"has_start_time"`
 	}
 	_ = json.Unmarshal([]byte(taskRes.Content[0].(*mcp.TextContent).Text), &taskOut)
 	if taskOut.PlannedStart != "2026-06-01" || taskOut.HasStartTime {
 		t.Fatalf("unexpected date-only task summary: %+v", taskOut)
+	}
+	if len(taskOut.Assignees) != 2 || taskOut.Assignees[0] != "MCP User" || taskOut.Assignees[1] != "Reviewer" {
+		t.Fatalf("unexpected assignees in create_task output: %v", taskOut.Assignees)
 	}
 	stored, err := a.taskService.GetTask(taskOut.ID)
 	if err != nil || stored.TimePlannedStart == nil {
@@ -828,6 +832,25 @@ func TestMCPEndToEndToolsTimezoneLossyBodyAndValidation(t *testing.T) {
 	afterAppend, _ := a.taskService.GetTask(taskOut.ID)
 	if !strings.Contains(afterAppend.Body, `"type":"table"`) || !strings.Contains(afterAppend.Body, "Appended note") {
 		t.Fatalf("append_body_markdown failed to preserve table or append text: %s", afterAppend.Body)
+	}
+	// Updating priority/body without passing assignees preserves existing assignees.
+	if len(afterAppend.Assignees) != 2 {
+		t.Fatalf("expected assignees preserved when omitted from update_task, got %v", afterAppend.Assignees)
+	}
+	// Passing assignees=[] clears assignees and encodes as [] in JSON.
+	clearAssigneesRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_task",
+		Arguments: map[string]any{
+			"task_id":   taskOut.ID,
+			"assignees": []string{},
+		},
+	})
+	if err != nil || clearAssigneesRes.IsError {
+		t.Fatalf("update_task clear assignees failed: err=%v res=%+v", err, clearAssigneesRes)
+	}
+	clearText := clearAssigneesRes.Content[0].(*mcp.TextContent).Text
+	if !strings.Contains(clearText, `"assignees":[]`) {
+		t.Fatalf("expected empty assignees to encode as [], got: %s", clearText)
 	}
 
 	// Cross-workflow stage rejected cleanly.

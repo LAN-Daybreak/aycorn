@@ -34,7 +34,6 @@ var bulkTaskUpdatableColumns = map[string]string{
 	"Stage":               "stage",
 	"Priority":            "priority",
 	"Type":                "type",
-	"Assignee":            "assignee",
 	"Checklist":           "checklist",
 	"TimePlannedStart":    "timePlannedStart",
 	"TimePlannedEnd":      "timePlannedEnd",
@@ -51,7 +50,7 @@ func (s *TaskService) GetTaskFacets(projectID *int) (*models.TaskFacets, error) 
 }
 
 // ListAssignees returns the case-insensitively deduplicated, sorted union of
-// non-empty user account names and distinct non-empty task.assignee values,
+// non-empty user account names and distinct non-empty task_assignee values,
 // with user spelling winning on case collisions.
 func (s *TaskService) ListAssignees() ([]string, error) {
 	seen := map[string]string{}
@@ -180,6 +179,49 @@ func (s *TaskService) validateStageForChecklist(checklistID, stageID int) error 
 	return nil
 }
 
+// normalizeAssignees trims each name, drops empty entries, dedupes
+// case-insensitively while preserving first-seen order, and canonicalizes
+// spelling against known assignees from ListAssignees where a case-insensitive
+// match exists. Always returns a non-nil slice.
+func (s *TaskService) normalizeAssignees(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	cleaned := make([]string, 0, len(raw))
+	for _, name := range raw {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) == 0 {
+		return []string{}, nil
+	}
+	known, err := s.ListAssignees()
+	if err != nil {
+		return nil, err
+	}
+	if len(known) > 0 {
+		canonical := make(map[string]string, len(known))
+		for _, k := range known {
+			canonical[strings.ToLower(k)] = k
+		}
+		for i, name := range cleaned {
+			if c, ok := canonical[strings.ToLower(name)]; ok {
+				cleaned[i] = c
+			}
+		}
+	}
+	return cleaned, nil
+}
+
 func (s *TaskService) CreateChecklistTask(task *models.ChecklistTask) (*models.ChecklistTask, error) {
 	if task.Body != "" {
 		if err := validateTaskBody(task.Body); err != nil {
@@ -192,6 +234,11 @@ func (s *TaskService) CreateChecklistTask(task *models.ChecklistTask) (*models.C
 	if err := s.validateStageForChecklist(task.Checklist, task.Stage); err != nil {
 		return nil, err
 	}
+	normalizedAssignees, err := s.normalizeAssignees(task.Assignees)
+	if err != nil {
+		return nil, err
+	}
+	task.Assignees = normalizedAssignees
 	if task.Type.ID == 0 && s.TaskTypeRepo != nil {
 		defaultID, err := s.TaskTypeRepo.DefaultTypeID()
 		if err != nil {
@@ -362,6 +409,12 @@ func (s *TaskService) UpdateTaskValidated(projectID int, updated *models.Checkli
 		}
 	}
 
+	normalizedAssignees, err := s.normalizeAssignees(updated.Assignees)
+	if err != nil {
+		return false, err
+	}
+	updated.Assignees = normalizedAssignees
+
 	return s.TaskRepo.UpdateTaskWithBody(updated, newBody)
 }
 
@@ -377,6 +430,11 @@ func (s *TaskService) UpdateTask(updatedTask *models.ChecklistTask) (bool, error
 	if err := s.validateStageForChecklist(updatedTask.Checklist, updatedTask.Stage); err != nil {
 		return false, err
 	}
+	normalizedAssignees, err := s.normalizeAssignees(updatedTask.Assignees)
+	if err != nil {
+		return false, err
+	}
+	updatedTask.Assignees = normalizedAssignees
 	return s.TaskRepo.UpdateTask(updatedTask)
 }
 
@@ -429,15 +487,6 @@ func validateBulkTaskField(dbCol string, val any) (any, error) {
 			return nil, fmt.Errorf("%w: %s must be a positive integer", ErrInvalidBulkValue, dbCol)
 		}
 		return id, nil
-	case "assignee":
-		if val == nil {
-			return "", nil
-		}
-		raw, ok := val.(string)
-		if !ok {
-			return nil, fmt.Errorf("%w: assignee must be a string", ErrInvalidBulkValue)
-		}
-		return raw, nil
 	case "timePlannedStart", "timePlannedEnd":
 		return normalizeBulkTimestamp(val)
 	case "hasTimePlannedStart", "hasTimePlannedEnd":
@@ -451,10 +500,45 @@ func validateBulkTaskField(dbCol string, val any) (any, error) {
 	}
 }
 
+func parseBulkStringSlice(val any) ([]string, error) {
+	switch v := val.(type) {
+	case []string:
+		return v, nil
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			str, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("%w: assignees must be an array of strings", ErrInvalidBulkValue)
+			}
+			out = append(out, str)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("%w: assignees must be an array of strings", ErrInvalidBulkValue)
+	}
+}
+
 func (s *TaskService) BulkUpdate(ids []int, changes map[string]any) (models.BulkResult, error) {
 	return runBulk(ids, func(ids []int) (int, error) {
 		filtered := map[string]any{}
+		setAssignees := false
+		var assignees []string
+
 		for jsonKey, v := range changes {
+			if jsonKey == "Assignees" {
+				rawAssignees, err := parseBulkStringSlice(v)
+				if err != nil {
+					return 0, err
+				}
+				normalized, err := s.normalizeAssignees(rawAssignees)
+				if err != nil {
+					return 0, err
+				}
+				setAssignees = true
+				assignees = normalized
+				continue
+			}
 			dbCol, allowed := bulkTaskUpdatableColumns[jsonKey]
 			if !allowed {
 				return 0, fmt.Errorf("%w: unknown field %q", ErrInvalidBulkValue, jsonKey)
@@ -465,7 +549,7 @@ func (s *TaskService) BulkUpdate(ids []int, changes map[string]any) (models.Bulk
 			}
 			filtered[dbCol] = validated
 		}
-		if len(filtered) == 0 {
+		if len(filtered) == 0 && !setAssignees {
 			return 0, nil
 		}
 
@@ -513,6 +597,9 @@ func (s *TaskService) BulkUpdate(ids []int, changes map[string]any) (models.Bulk
 			}
 		}
 
+		if setAssignees {
+			return s.TaskRepo.BulkUpdateTasks(ids, filtered, true, assignees)
+		}
 		return s.TaskRepo.UpdateManyFields(ids, filtered)
 	})
 }

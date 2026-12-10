@@ -88,7 +88,7 @@ type Task struct {
 	HasTimePlannedStart bool
 	HasTimePlannedEnd   bool
 	TimeCompleted       *time.Time
-	Assignee            string
+	Assignees           []string
 	Priority            string
 	Type                TaskType
 }
@@ -177,4 +177,13 @@ type ChecklistFacet struct {
 	ID        int    `json:"id"`
 	Name      string `json:"name"`
 	ProjectID int    `json:"projectId"`
+}
+
+type Attachment struct {
+	ID          int
+	TaskID      int
+	Mime        string
+	Size        int
+	Data        []byte
+	TimeCreated string
 }

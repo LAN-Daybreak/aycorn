@@ -38,6 +38,7 @@ export function useTaskTypeMutation() {
   const queryClient = useQueryClient();
   const onSuccess = () => {
     queryClient.invalidateQueries({ queryKey: ["taskTypes"] });
+    queryClient.invalidateQueries({ queryKey: ["projectTaskTypes"] });
   };
 
   const createTaskType = useMutation({

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type {
   BulkResult,
   Project,
@@ -98,7 +99,22 @@ export function useProjectMutation(projectId: number) {
     onSuccess,
   });
 
-  return { updateProject, setPinned, setArchived, deleteProject };
+  const reorderTasks = useMutation({
+    mutationFn: (ids: number[]) =>
+      apiJson<Record<string, number>>(`/api/project/${projectId}/tasks/order`, {
+        method: "PUT",
+        body: { ids },
+        errorMessage: "Failed to reorder tasks",
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["projectDetails", projectId] });
+    },
+    onError: (err) => {
+      toast.error(err.message || "Failed to reorder tasks");
+    },
+  });
+
+  return { updateProject, setPinned, setArchived, deleteProject, reorderTasks };
 }
 
 export function useAllProjectsMutation() {

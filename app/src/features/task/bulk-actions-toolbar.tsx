@@ -80,7 +80,7 @@ export function BulkActionsToolbar({
   const sharedType = sharedTaskType(selectedTasks);
   const sharedPriority = sharedTaskValue(selectedTasks, "Priority");
   const sharedChecklist = sharedTaskValue(selectedTasks, "Checklist");
-  const sharedAssignee = sharedTaskValue(selectedTasks, "Assignee");
+  const sharedAssignees = sharedTaskValue(selectedTasks, "Assignees");
   const sharedStart = sharedTaskValue(selectedTasks, "TimePlannedStart");
   const sharedEnd = sharedTaskValue(selectedTasks, "TimePlannedEnd");
   const sharedHasFromTime =
@@ -167,11 +167,10 @@ export function BulkActionsToolbar({
           sideOffset={8}
         >
           <TaskAssignee
-            value={sharedAssignee ?? ""}
-            onValueChange={(v) => applyChange({ Assignee: v }, "assignee")}
-            placeholder={
-              !isProjectScoped && sharedAssignee === undefined ? "Mixed" : "Assignee"
-            }
+            value={sharedAssignees ?? []}
+            isMixed={sharedAssignees === undefined}
+            onValueChange={(v) => applyChange({ Assignees: v }, "assignees")}
+            placeholder={sharedAssignees === undefined ? "Mixed" : "Assignees"}
           />
           <SelectTaskType
             value={sharedType}

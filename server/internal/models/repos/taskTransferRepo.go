@@ -2,6 +2,7 @@ package repos
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 
 	models "github.com/waseem-polus/aycorn/server/internal/models"
@@ -59,14 +60,30 @@ func (repo *TaskRepo) MoveMany(ids []int, checklistId int, stageId *int) (int, e
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	placeholders, idArgs := intIdPlaceholders(ids)
-	query := "UPDATE task SET checklist = ?"
-	args := []any{checklistId}
-	if stageId != nil {
-		query += ", stage = ?"
-		args = append(args, *stageId)
-	}
-	return execAffected(repo.DB, query+" WHERE id IN ("+placeholders+");", append(args, idArgs...)...)
+	affected := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		oldProjects, err := taskProjectsByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		destProjectID, err := checklistProjectID(tx, checklistId)
+		if err != nil {
+			return err
+		}
+		placeholders, idArgs := intIdPlaceholders(ids)
+		query := "UPDATE task SET checklist = ?"
+		args := []any{checklistId}
+		if stageId != nil {
+			query += ", stage = ?"
+			args = append(args, *stageId)
+		}
+		affected, err = execAffected(tx, query+" WHERE id IN ("+placeholders+");", append(args, idArgs...)...)
+		if err != nil {
+			return err
+		}
+		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
+	})
+	return affected, err
 }
 
 type CopyPlan struct {
@@ -81,23 +98,32 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 	if len(plans) == 0 {
 		return []int{}, nil
 	}
+	type idPair struct {
+		oldID int
+		newID int64
+	}
 	newIDs := make([]int, 0, len(plans))
+	pairs := make([]idPair, 0, len(plans))
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
 		insert, err := tx.Prepare(`
-			INSERT INTO task (name, body, checklist, stage, type, timePlannedStart, timePlannedEnd, hasTimePlannedStart, hasTimePlannedEnd, timeCompleted, assignee, priority)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+			INSERT INTO task (name, body, checklist, stage, type, timePlannedStart, timePlannedEnd, hasTimePlannedStart, hasTimePlannedEnd, timeCompleted, priority)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 		`)
 		if err != nil {
 			return err
 		}
 		defer insert.Close()
 
+		projectByChecklist := map[int]int{}
+		addedByProject := map[int][]int{}
+		projectOrder := []int{}
+
 		for _, plan := range plans {
 			res, err := insert.Exec(
 				plan.Name, plan.Source.Body, plan.ChecklistID, plan.StageID, plan.Source.Type.ID,
 				timefmt.Format(plan.Source.TimePlannedStart), timefmt.Format(plan.Source.TimePlannedEnd),
 				plan.Source.HasTimePlannedStart, plan.Source.HasTimePlannedEnd,
-				timefmt.Format(plan.TimeCompleted), plan.Source.Assignee, plan.Source.Priority,
+				timefmt.Format(plan.TimeCompleted), plan.Source.Priority,
 			)
 			if err != nil {
 				return err
@@ -107,11 +133,56 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 				return err
 			}
 			newIDs = append(newIDs, int(id))
+			pairs = append(pairs, idPair{oldID: plan.Source.ID, newID: id})
+
+			destProj, cached := projectByChecklist[plan.ChecklistID]
+			if !cached {
+				destProj, err = checklistProjectID(tx, plan.ChecklistID)
+				if err != nil {
+					return err
+				}
+				projectByChecklist[plan.ChecklistID] = destProj
+			}
+			if _, seen := addedByProject[destProj]; !seen {
+				projectOrder = append(projectOrder, destProj)
+			}
+			addedByProject[destProj] = append(addedByProject[destProj], int(id))
 
 			if copyRelationships {
 				if err := copyTaskRelationshipsInTx(tx, plan.Source.ID, id); err != nil {
 					return err
 				}
+			}
+		}
+
+		for _, projID := range projectOrder {
+			if err := addTasksToProjectOrderInTx(tx, projID, addedByProject[projID]); err != nil {
+				return err
+			}
+		}
+
+		// Copy task_assignee rows set-based keyed on the old -> new task ID map.
+		const chunkSize = 250
+		for start := 0; start < len(pairs); start += chunkSize {
+			end := start + chunkSize
+			if end > len(pairs) {
+				end = len(pairs)
+			}
+			chunk := pairs[start:end]
+			values := strings.TrimRight(strings.Repeat("(?, ?),", len(chunk)), ",")
+			args := make([]any, 0, len(chunk)*2)
+			for _, p := range chunk {
+				args = append(args, p.oldID, p.newID)
+			}
+			if _, err := tx.Exec(
+				`WITH id_map(old_id, new_id) AS (VALUES `+values+`)
+				 INSERT INTO task_assignee (task, name, position)
+				 SELECT m.new_id, ta.name, ta.position
+				   FROM id_map m
+				  INNER JOIN task_assignee ta ON ta.task = m.old_id;`,
+				args...,
+			); err != nil {
+				return err
 			}
 		}
 		return nil

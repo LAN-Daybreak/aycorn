@@ -76,6 +76,8 @@ CREATE TABLE project (
     -- Added in migration 00010.
     icon TEXT NOT NULL DEFAULT 'folder',
     color TEXT NOT NULL DEFAULT 'gray',
+    -- Added in migration 00016: JSON map of task ID -> reverse priority rank (0 = bottom, higher = top).
+    taskOrder TEXT NOT NULL DEFAULT '{}',
 
     FOREIGN KEY (workflow) REFERENCES workflow(id)
 );
@@ -200,12 +202,37 @@ CREATE TABLE task (
     hasTimePlannedStart BOOLEAN NOT NULL DEFAULT 0,
     hasTimePlannedEnd   BOOLEAN NOT NULL DEFAULT 0,
     timeCompleted       TIMESTAMP DEFAULT NULL,
-    assignee            VARCHAR,
     priority            TEXT CHECK(priority IN ('Urgent','High','Medium','Low')),
 
     FOREIGN KEY (checklist) REFERENCES checklist(id),
     FOREIGN KEY (stage)     REFERENCES stage(id) ON DELETE RESTRICT
 );
+
+-- Added in migration 00014: multi-assignee join table.
+CREATE TABLE task_assignee (
+    task     INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+    name     TEXT    NOT NULL COLLATE NOCASE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (task, name)
+);
+
+CREATE INDEX idx_task_assignee_name ON task_assignee(name);
+
+CREATE TRIGGER touchTaskOnAssigneeInsert
+AFTER INSERT ON task_assignee
+FOR EACH ROW
+BEGIN
+    UPDATE task SET timeModified = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = NEW.task;
+END;
+
+CREATE TRIGGER touchTaskOnAssigneeDelete
+AFTER DELETE ON task_assignee
+FOR EACH ROW
+BEGIN
+    UPDATE task SET timeModified = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = OLD.task;
+END;
 
 CREATE TRIGGER setTaskTimeModified
 AFTER UPDATE ON task
@@ -405,3 +432,15 @@ CREATE TABLE oauth_token (
 CREATE INDEX idx_oauth_token_user_id ON oauth_token(user_id);
 CREATE INDEX idx_oauth_token_client_id ON oauth_token(client_id);
 CREATE INDEX idx_oauth_token_family_id ON oauth_token(family_id);
+
+-- Added in migration 00015: task description image attachments.
+CREATE TABLE attachment (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task        INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+    mime        TEXT    NOT NULL,
+    size        INTEGER NOT NULL,
+    data        BLOB    NOT NULL,
+    timeCreated TEXT    NOT NULL
+);
+
+CREATE INDEX idx_attachment_task ON attachment(task);

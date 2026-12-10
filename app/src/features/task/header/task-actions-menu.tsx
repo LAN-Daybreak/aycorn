@@ -64,6 +64,7 @@ export function TaskActionsMenu({
           <Button
             variant="ghost"
             size="icon"
+            aria-label="Task actions"
             className={cn(
               "data-[state=open]:bg-muted text-muted-foreground",
               triggerClassName,

@@ -11,18 +11,17 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { TaskProvider } from "@/contexts/task-context";
-import { GripVertical, LandPlot, User } from "lucide-react";
+import { GripVertical, LandPlot } from "lucide-react";
+import { AssigneePills } from "@/features/task/assignee-pills";
 import { UnresolvedBlockersBadge } from "@/features/task/relationships/unresolved-blockers-badge";
 import type { ChecklistTask } from "@/types/types";
 import { useDraggableItem } from "@/hooks/useDraggableItem";
-import { selectedItemClasses } from "@/hooks/useSelection";
+import { selectedItemClasses, type DragListeners } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
 import { useContext } from "react";
 import { ProjectContext } from "@/contexts/project-context";
 import { SubtaskProgressBar } from "@/features/task/relationships/subtask-progress-bar";
 import { useSubtaskProgress } from "@/features/task/relationships/queries/useTaskRelationships";
-
-type DragListeners = Record<string, (e: React.SyntheticEvent) => void>;
 
 export function KanbanItem({
   task,
@@ -107,15 +106,7 @@ export function KanbanItem({
                     {task.ChecklistName}
                   </Badge>
                 )}
-                <Badge
-                  variant={task.Assignee !== "" ? "secondary" : "outline"}
-                  className={
-                    task.Assignee !== "" ? "" : "text-muted-foreground"
-                  }
-                >
-                  <User className="size-2" />
-                  {task.Assignee === "" ? "Not Assigned" : task.Assignee}
-                </Badge>
+                <AssigneePills assignees={task.Assignees} />
                 <TaskPlannedDates
                   start={task.TimePlannedStart}
                   end={task.TimePlannedStart}

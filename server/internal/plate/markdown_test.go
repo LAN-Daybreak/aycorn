@@ -76,6 +76,16 @@ func TestToMarkdownWithMetaDetectsLossyNodesAndAppendPreservesThem(t *testing.T)
 	if !strings.Contains(appended, "Follow-up note") {
 		t.Fatalf("AppendMarkdown missing appended node: %s", appended)
 	}
+
+	imgBody := `[{"type":"p","children":[{"text":"Screenshot:"}]},{"type":"img","url":"/api/attachment/1","children":[{"text":""}]}]`
+	_, imgLossy := ToMarkdownWithMeta(imgBody)
+	if !imgLossy {
+		t.Fatal("expected lossy=true for img node")
+	}
+	imgAppended := AppendMarkdown(imgBody, "Extra context")
+	if !strings.Contains(imgAppended, `"type":"img"`) || !strings.Contains(imgAppended, `"/api/attachment/1"`) {
+		t.Fatalf("AppendMarkdown dropped img node: %s", imgAppended)
+	}
 }
 
 func TestLiteralMarkdownCharactersRoundTrip(t *testing.T) {

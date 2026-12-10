@@ -147,6 +147,21 @@ func (app *app) bulkUpdateProjects(w http.ResponseWriter, r *http.Request) {
 	respondOK(w, result, err)
 }
 
+func (app *app) putProjectTasksOrder(w http.ResponseWriter, r *http.Request) {
+	projectId, ok := pathInt(w, r, "projectId")
+	if !ok {
+		return
+	}
+	var body struct {
+		IDs []int `json:"ids"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	taskOrder, err := app.projectService.ReorderProjectTasks(projectId, body.IDs)
+	respondOK(w, taskOrder, err)
+}
+
 func (app *app) putPinnedProjectsOrder(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs []int `json:"ids"`

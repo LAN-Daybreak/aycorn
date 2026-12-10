@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useChangePasswordMutation } from "@/features/auth/queries/useAuthQuery";
 
+const MIN_PASSWORD_LENGTH = 10;
+
 export function ChangePasswordForm() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
@@ -31,6 +33,14 @@ export function ChangePasswordForm() {
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setClientError(null);
+
+    if (Array.from(nextPassword).length < MIN_PASSWORD_LENGTH) {
+      changePassword.reset();
+      setClientError(
+        `Use at least ${MIN_PASSWORD_LENGTH} characters; a short phrase works well, like "red barn on maple road".`,
+      );
+      return;
+    }
 
     if (nextPassword !== confirmPassword) {
       changePassword.reset();
@@ -103,7 +113,8 @@ export function ChangePasswordForm() {
               id="profile-new-password-hint"
               className="text-xs text-muted-foreground"
             >
-              At least 10 characters. A short phrase works well.
+              At least {MIN_PASSWORD_LENGTH} characters. A short phrase works
+              well.
             </p>
           </div>
 

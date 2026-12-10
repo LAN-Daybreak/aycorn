@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	defaultAPIBodyLimit int64 = 1 << 20  // 1 MiB
-	taskBodyLimit       int64 = 10 << 20 // 10 MiB
+	defaultAPIBodyLimit       int64 = 1 << 20  // 1 MiB
+	taskBodyLimit             int64 = 10 << 20 // 10 MiB
+	attachmentUploadBodyLimit int64 = 11 << 20 // 11 MiB (10 MiB file + multipart overhead)
 
 	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
@@ -54,6 +55,8 @@ func withBodyLimit(next http.Handler) http.Handler {
 			limit := defaultAPIBodyLimit
 			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/task/body/") {
 				limit = taskBodyLimit
+			} else if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/task/") && strings.HasSuffix(r.URL.Path, "/attachment") {
+				limit = attachmentUploadBodyLimit
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
@@ -117,7 +120,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func httpStatusForError(err error) int {
 	switch {
-	case isMaxBytesError(err):
+	case isMaxBytesError(err),
+		errors.Is(err, services.ErrAttachmentTooLarge):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, sql.ErrNoRows),
 		errors.Is(err, services.ErrTypeNotFound):
@@ -136,6 +140,7 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidTransferFolder),
 		errors.Is(err, services.ErrInvalidTransferCategory),
 		errors.Is(err, services.ErrInvalidPinnedOrder),
+		errors.Is(err, services.ErrInvalidTaskOrder),
 		errors.Is(err, services.ErrInvalidTimestamp),
 		errors.Is(err, services.ErrInvalidDestinationStage),
 		errors.Is(err, services.ErrDestinationChecklistRequired),
@@ -143,7 +148,9 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidTaskBody),
 		errors.Is(err, services.ErrInvalidTaskPriority),
 		errors.Is(err, services.ErrInvalidBulkValue),
-		errors.Is(err, services.ErrInvalidTransferChecklist):
+		errors.Is(err, services.ErrInvalidTransferChecklist),
+		errors.Is(err, services.ErrEmptyAttachment),
+		errors.Is(err, services.ErrUnsupportedAttachmentType):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):

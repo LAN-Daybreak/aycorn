@@ -2,6 +2,8 @@ package repos
 
 import (
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	models "github.com/waseem-polus/aycorn/server/internal/models"
@@ -31,7 +33,9 @@ type TaskFilters struct {
 const taskSelectBase = `
 	t.id, t.name, t.timeCreated, t.timeModified,
 	t.timePlannedStart, t.timePlannedEnd, t.hasTimePlannedStart, t.hasTimePlannedEnd,
-	t.timeCompleted, COALESCE(t.assignee, ''), COALESCE(t.priority, ''), t.stage,
+	t.timeCompleted,
+	(SELECT COALESCE(json_group_array(name ORDER BY position), '[]') FROM task_assignee WHERE task = t.id),
+	COALESCE(t.priority, ''), t.stage,
 	t.checklist, c.name,
 	tt.id, tt.name, COALESCE(tt.description, ''), tt.icon, tt.color, tt.isDefault`
 
@@ -40,11 +44,39 @@ const taskFromJoin = `
 	INNER JOIN checklist c ON c.id = t.checklist
 	INNER JOIN task_type tt ON tt.id = t.type`
 
+type jsonStringSlice struct {
+	dst *[]string
+}
+
+func (j jsonStringSlice) Scan(src any) error {
+	var raw []byte
+	switch v := src.(type) {
+	case nil:
+		*j.dst = []string{}
+		return nil
+	case string:
+		raw = []byte(v)
+	case []byte:
+		raw = v
+	default:
+		return fmt.Errorf("repos: cannot scan %T into []string", src)
+	}
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return err
+	}
+	if out == nil {
+		out = []string{}
+	}
+	*j.dst = out
+	return nil
+}
+
 func taskCoreDests(ct *models.ChecklistTask) []any {
 	return []any{
 		&ct.ID, &ct.Name, &ct.TimeCreated, &ct.TimeModified,
 		&ct.TimePlannedStart, &ct.TimePlannedEnd, &ct.HasTimePlannedStart, &ct.HasTimePlannedEnd,
-		&ct.TimeCompleted, &ct.Assignee, &ct.Priority, &ct.Stage,
+		&ct.TimeCompleted, jsonStringSlice{dst: &ct.Assignees}, &ct.Priority, &ct.Stage,
 		&ct.Checklist, &ct.ChecklistName,
 		&ct.Type.ID, &ct.Type.Name, &ct.Type.Description, &ct.Type.Icon, &ct.Type.Color, &ct.Type.IsDefault,
 	}
@@ -67,50 +99,128 @@ func scanTaskWithProjectAndBody(s rowScanner, t *models.TaskWithProject) error {
 }
 
 func (repo *TaskRepo) InProject(projectId int, taskFilters *TaskFilters) ([]models.ChecklistTask, error) {
-	query := "SELECT " + taskSelectBase + " " + taskFromJoin + " WHERE c.project = ?"
+	query := "SELECT " + taskSelectBase + " " + taskFromJoin + " INNER JOIN project p ON p.id = c.project WHERE c.project = ?"
 	query, args := appendTaskFilterClauses(query, []any{projectId}, taskFilters)
-	query += " ORDER BY t.timePlannedStart, t.timePlannedEnd, t.timeCreated DESC"
+	query += projectTaskOrderBy
 	return queryRows(repo.DB, scanChecklistTask, query, args...)
 }
 
+func insertTaskAssigneesInTx(tx *sql.Tx, taskID int64, assignees []string) error {
+	if len(assignees) == 0 {
+		return nil
+	}
+	stmt, err := tx.Prepare(`INSERT INTO task_assignee (task, name, position) VALUES (?, ?, ?);`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for i, name := range assignees {
+		if _, err := stmt.Exec(taskID, name, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func replaceTaskAssigneesInTx(tx *sql.Tx, taskID int64, assignees []string) error {
+	if _, err := tx.Exec(`DELETE FROM task_assignee WHERE task = ?;`, taskID); err != nil {
+		return err
+	}
+	return insertTaskAssigneesInTx(tx, taskID, assignees)
+}
+
 func (repo *TaskRepo) CreateTask(newTask *models.ChecklistTask) (*models.ChecklistTask, error) {
-	id, err := execInsertID(
-		repo.DB,
-		`INSERT INTO task (name, body, checklist, timePlannedStart, timePlannedEnd, hasTimePlannedStart, hasTimePlannedEnd, assignee, priority, type, stage)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id;`,
-		newTask.Name, newTask.Body, newTask.Checklist,
-		timefmt.Format(newTask.TimePlannedStart), timefmt.Format(newTask.TimePlannedEnd),
-		newTask.HasTimePlannedStart, newTask.HasTimePlannedEnd,
-		newTask.Assignee, newTask.Priority, newTask.Type.ID, newTask.Stage,
-	)
+	var id int64
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		var err error
+		id, err = execInsertID(
+			tx,
+			`INSERT INTO task (name, body, checklist, timePlannedStart, timePlannedEnd, hasTimePlannedStart, hasTimePlannedEnd, priority, type, stage)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id;`,
+			newTask.Name, newTask.Body, newTask.Checklist,
+			timefmt.Format(newTask.TimePlannedStart), timefmt.Format(newTask.TimePlannedEnd),
+			newTask.HasTimePlannedStart, newTask.HasTimePlannedEnd,
+			newTask.Priority, newTask.Type.ID, newTask.Stage,
+		)
+		if err != nil {
+			return err
+		}
+		if err := insertTaskAssigneesInTx(tx, id, newTask.Assignees); err != nil {
+			return err
+		}
+		projectID, err := checklistProjectID(tx, newTask.Checklist)
+		if err != nil {
+			return err
+		}
+		return addTasksToProjectOrderInTx(tx, projectID, []int{int(id)})
+	})
 	if err != nil {
 		return nil, err
 	}
 	return repo.FindOne(id)
 }
 
-// execUpdateTask updates mutable task fields. body and timeCompleted are
-// deliberately excluded: body is owned by UpdateTaskBody / UpdateTaskWithBody
-// (preventing property edits from clobbering rich text), and timeCompleted is
-// managed by the stage-transition SQLite triggers.
-func execUpdateTask(e sqlExecer, task *models.ChecklistTask) (bool, error) {
-	return execModified(
-		e,
+// execUpdateTask updates mutable task fields and replaces its assignees inside
+// tx. body and timeCompleted are deliberately excluded: body is owned by
+// UpdateTaskBody / UpdateTaskWithBody (preventing property edits from clobbering
+// rich text), and timeCompleted is managed by the stage-transition SQLite triggers.
+func execUpdateTask(tx *sql.Tx, task *models.ChecklistTask) (bool, error) {
+	ok, err := execModified(
+		tx,
 		`UPDATE task SET
 			name = ?, checklist = ?, timePlannedStart = ?, timePlannedEnd = ?,
 			hasTimePlannedStart = ?, hasTimePlannedEnd = ?,
-			assignee = ?, priority = ?, type = ?, stage = ?
+			priority = ?, type = ?, stage = ?
 		 WHERE id = ?;`,
 		task.Name, task.Checklist,
 		timefmt.Format(task.TimePlannedStart), timefmt.Format(task.TimePlannedEnd),
 		task.HasTimePlannedStart, task.HasTimePlannedEnd,
-		task.Assignee, task.Priority, task.Type.ID, task.Stage, task.ID,
+		task.Priority, task.Type.ID, task.Stage, task.ID,
 	)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if err := replaceTaskAssigneesInTx(tx, int64(task.ID), task.Assignees); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func updateTaskAndOrderInTx(tx *sql.Tx, task *models.ChecklistTask, newBody *string) (bool, error) {
+	oldProjects, err := taskProjectsByID(tx, []int{task.ID})
+	if err != nil {
+		return false, err
+	}
+	ok, err := execUpdateTask(tx, task)
+	if err != nil || !ok {
+		return false, err
+	}
+	if newBody != nil {
+		if _, err := tx.Exec(`UPDATE task SET body = ? WHERE id = ?;`, *newBody, task.ID); err != nil {
+			return false, err
+		}
+	}
+	if _, existed := oldProjects[task.ID]; existed {
+		destProjectID, err := checklistProjectID(tx, task.Checklist)
+		if err != nil {
+			return false, err
+		}
+		if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, []int{task.ID}); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (repo *TaskRepo) UpdateTask(task *models.ChecklistTask) (bool, error) {
 	// body is written only through UpdateTaskBody so property edits never clobber it.
-	return execUpdateTask(repo.DB, task)
+	updated := false
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		var err error
+		updated, err = updateTaskAndOrderInTx(tx, task, nil)
+		return err
+	})
+	return updated, err
 }
 
 func (repo *TaskRepo) UpdateTaskBody(taskId int, body string) (bool, error) {
@@ -122,17 +232,9 @@ func (repo *TaskRepo) UpdateTaskBody(taskId int, body string) (bool, error) {
 func (repo *TaskRepo) UpdateTaskWithBody(task *models.ChecklistTask, newBody *string) (bool, error) {
 	updated := false
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
-		ok, err := execUpdateTask(tx, task)
-		if err != nil || !ok {
-			return err
-		}
-		if newBody != nil {
-			if _, err := tx.Exec(`UPDATE task SET body = ? WHERE id = ?;`, *newBody, task.ID); err != nil {
-				return err
-			}
-		}
-		updated = true
-		return nil
+		var err error
+		updated, err = updateTaskAndOrderInTx(tx, task, newBody)
+		return err
 	})
 	return updated, err
 }
@@ -146,15 +248,123 @@ func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 }
 
 func (repo *TaskRepo) DeleteTask(taskId int) (bool, error) {
-	return execModified(repo.DB, "DELETE FROM task WHERE id = ?;", taskId)
+	affected, err := repo.DeleteMany([]int{taskId})
+	return affected > 0, err
 }
 
 func (repo *TaskRepo) UpdateManyFields(ids []int, fields map[string]any) (int, error) {
-	return updateManyFields(repo.DB, "task", ids, fields)
+	newChecklistID, hasChecklist := fields["checklist"].(int)
+	if !hasChecklist {
+		return updateManyFields(repo.DB, "task", ids, fields)
+	}
+	affected := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		oldProjects, err := taskProjectsByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		destProjectID, err := checklistProjectID(tx, newChecklistID)
+		if err != nil {
+			return err
+		}
+		affected, err = updateManyFields(tx, "task", ids, fields)
+		if err != nil {
+			return err
+		}
+		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
+	})
+	return affected, err
+}
+
+// BulkUpdateTasks atomically applies column patches and/or replaces assignees
+// across all existing tasks in ids inside one transaction, returning the number
+// of existing tasks updated.
+func (repo *TaskRepo) BulkUpdateTasks(ids []int, fields map[string]any, setAssignees bool, assignees []string) (int, error) {
+	if len(ids) == 0 || (len(fields) == 0 && !setAssignees) {
+		return 0, nil
+	}
+	updated := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		placeholders, idArgs := intIdPlaceholders(ids)
+		existingIDs, err := queryScalars[int](tx, "SELECT id FROM task WHERE id IN ("+placeholders+");", idArgs...)
+		if err != nil {
+			return err
+		}
+		if len(existingIDs) == 0 {
+			return nil
+		}
+		newChecklistID, hasChecklist := fields["checklist"].(int)
+		var oldProjects map[int]int
+		var destProjectID int
+		if hasChecklist {
+			oldProjects, err = taskProjectsByID(tx, existingIDs)
+			if err != nil {
+				return err
+			}
+			destProjectID, err = checklistProjectID(tx, newChecklistID)
+			if err != nil {
+				return err
+			}
+		}
+		if len(fields) > 0 {
+			if _, err := updateManyFields(tx, "task", existingIDs, fields); err != nil {
+				return err
+			}
+		}
+		if hasChecklist {
+			if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, existingIDs); err != nil {
+				return err
+			}
+		}
+		if setAssignees {
+			exPlaceholders, exArgs := intIdPlaceholders(existingIDs)
+			if _, err := tx.Exec("DELETE FROM task_assignee WHERE task IN ("+exPlaceholders+");", exArgs...); err != nil {
+				return err
+			}
+			for pos, name := range assignees {
+				insertArgs := make([]any, 0, 2+len(exArgs))
+				insertArgs = append(insertArgs, name, pos)
+				insertArgs = append(insertArgs, exArgs...)
+				if _, err := tx.Exec(
+					"INSERT INTO task_assignee (task, name, position) SELECT id, ?, ? FROM task WHERE id IN ("+exPlaceholders+");",
+					insertArgs...,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		updated = len(existingIDs)
+		return nil
+	})
+	return updated, err
 }
 
 func (repo *TaskRepo) DeleteMany(ids []int) (int, error) {
-	return deleteManyByID(repo.DB, "task", ids)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	affected := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		oldProjects, err := taskProjectsByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		affected, err = deleteManyByID(tx, "task", ids)
+		if err != nil || affected == 0 {
+			return err
+		}
+		byProject := map[int][]int{}
+		for taskID, projectID := range oldProjects {
+			byProject[projectID] = append(byProject[projectID], taskID)
+		}
+		for projectID, taskIDs := range byProject {
+			if err := removeTasksFromProjectOrderInTx(tx, projectID, taskIDs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return affected, err
 }
 
 func (repo *TaskRepo) FindOneWithProject(taskId int) (*models.TaskWithProject, error) {
@@ -173,17 +383,17 @@ func (repo *TaskRepo) AllTasks(taskFilters *TaskFilters) ([]models.TaskWithProje
 }
 
 func (repo *TaskRepo) TaskFacets(projectID *int) (*models.TaskFacets, error) {
-	assigneeQuery := "SELECT DISTINCT t.assignee FROM task t WHERE t.assignee IS NOT NULL AND t.assignee <> ''"
+	assigneeQuery := "SELECT DISTINCT ta.name FROM task_assignee ta INNER JOIN task t ON t.id = ta.task"
 	checklistQuery := "SELECT c.id, c.name, c.project FROM checklist c WHERE EXISTS (SELECT 1 FROM task t WHERE t.checklist = c.id)"
 	var assigneeArgs, checklistArgs []any
 	if projectID != nil {
-		assigneeQuery += " AND t.checklist IN (SELECT c.id FROM checklist c WHERE c.project = ?)"
+		assigneeQuery += " INNER JOIN checklist c ON c.id = t.checklist WHERE c.project = ?"
 		assigneeArgs = append(assigneeArgs, *projectID)
 		checklistQuery += " AND c.project = ?"
 		checklistArgs = append(checklistArgs, *projectID)
 	}
 
-	assignees, err := queryScalars[string](repo.DB, assigneeQuery+" ORDER BY t.assignee", assigneeArgs...)
+	assignees, err := queryScalars[string](repo.DB, assigneeQuery+" ORDER BY ta.name", assigneeArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +407,7 @@ func (repo *TaskRepo) TaskFacets(projectID *int) (*models.TaskFacets, error) {
 }
 
 func (repo *TaskRepo) DistinctAssignees() ([]string, error) {
-	return queryScalars[string](repo.DB, "SELECT DISTINCT COALESCE(assignee, '') FROM task WHERE assignee IS NOT NULL AND assignee <> '' ORDER BY assignee;")
+	return queryScalars[string](repo.DB, "SELECT DISTINCT name FROM task_assignee ORDER BY name;")
 }
 
 func (repo *TaskRepo) GetTaskBody(taskId int) (string, error) {
@@ -225,7 +435,31 @@ func appendTaskFilterClauses(query string, args []any, f *TaskFilters) (string, 
 	query, args = appendInClause(query, args, "t.type", f.TypeIDQuery)
 	query, args = appendInClause(query, args, "t.stage", f.StageQuery)
 	query, args = appendInClause(query, args, "t.priority", f.PriorityQuery)
-	query, args = appendInClause(query, args, "t.assignee", f.AssigneeQuery)
+	if len(f.AssigneeQuery) > 0 {
+		var names []string
+		includeUnassigned := false
+		for _, a := range f.AssigneeQuery {
+			if a == "" {
+				includeUnassigned = true
+			} else {
+				names = append(names, a)
+			}
+		}
+		var parts []string
+		if len(names) > 0 {
+			ph := strings.TrimRight(strings.Repeat("?,", len(names)), ",")
+			parts = append(parts, "EXISTS (SELECT 1 FROM task_assignee ta WHERE ta.task = t.id AND ta.name IN ("+ph+"))")
+			for _, n := range names {
+				args = append(args, n)
+			}
+		}
+		if includeUnassigned {
+			parts = append(parts, "NOT EXISTS (SELECT 1 FROM task_assignee ta WHERE ta.task = t.id)")
+		}
+		if len(parts) > 0 {
+			query += " AND (" + strings.Join(parts, " OR ") + ")"
+		}
+	}
 
 	switch f.PlannedPresence {
 	case "none":
