@@ -104,3 +104,32 @@ INSERT INTO task_relationship (fromTask, toTask, relationshipType) VALUES
     (1,  5,  3),  -- task 1 mentions task 5      -> task 1: mentions (cross-project)
     (1,  15, 3),  -- task 1 mentions task 15     -> task 1: mentions (cross-project)
     (6,  1,  3);  -- task 6 mentions task 1      -> task 1: mentioned by
+
+-- Seed project.taskOrder JSON so dev DBs start with ranked lists matching migration 00014.
+UPDATE project
+SET taskOrder = COALESCE(
+    (
+        SELECT json_group_object(CAST(ranked.id AS TEXT), ranked.rank)
+        FROM (
+            SELECT
+                t.id,
+                ROW_NUMBER() OVER (
+                    ORDER BY
+                        CASE WHEN s.type = 'done' THEN 0 ELSE 1 END ASC,
+                        t.timeCreated ASC,
+                        t.id ASC
+                ) - 1 AS rank
+            FROM task t
+            INNER JOIN checklist c ON c.id = t.checklist
+            INNER JOIN stage s ON s.id = t.stage
+            WHERE c.project = project.id
+        ) ranked
+    ),
+    '{}'
+)
+WHERE EXISTS (
+    SELECT 1
+    FROM task t
+    INNER JOIN checklist c ON c.id = t.checklist
+    WHERE c.project = project.id
+);

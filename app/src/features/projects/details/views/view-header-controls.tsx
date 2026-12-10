@@ -8,9 +8,11 @@ import { TaskSearch } from "@/features/projects/details/filters/task-search";
 
 export function ViewHeaderControls({
   setTaskDrawerOpen,
+  leadingControls,
   children,
 }: {
   setTaskDrawerOpen: (open: boolean) => void;
+  leadingControls?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
@@ -18,6 +20,7 @@ export function ViewHeaderControls({
       <div className="flex gap-2 flex-1">
         <TaskSearch />
         <ProjectFiltersDrawer />
+        {leadingControls}
       </div>
       <div className="flex gap-2 justify-between sm:justify-start">
         <ChecklistsSideDrawer>

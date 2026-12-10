@@ -18,11 +18,11 @@ import { useDraggableItem } from "@/hooks/useDraggableItem";
 import { selectedItemClasses } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
 import { useContext } from "react";
+import type { DragListeners } from "@/hooks/useSelection";
 import { ProjectContext } from "@/contexts/project-context";
 import { SubtaskProgressBar } from "@/features/task/relationships/subtask-progress-bar";
 import { useSubtaskProgress } from "@/features/task/relationships/queries/useTaskRelationships";
 
-type DragListeners = Record<string, (e: React.SyntheticEvent) => void>;
 
 export function KanbanItem({
   task,
