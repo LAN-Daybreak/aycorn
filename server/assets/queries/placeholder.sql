@@ -152,7 +152,7 @@ INSERT INTO document_tag (id, project, name, color) VALUES
 (3, 1, 'Legacy',       'amber');
 
 INSERT INTO document (id, project, title, kind, body, markdown, fileName, mime, fileSize, isOutdated, timeCreated, timeModified) VALUES
-(1, 1, 'Redesign Architecture', 'markdown', '[]', '# Redesign Architecture' || char(10) || char(10) || 'Overview of the new frontend and API architecture.', 'redesign-architecture.md', 'text/markdown', 75, 0, '2025-01-06T10:00:00Z', '2025-01-06T10:00:00Z'),
+(1, 1, 'Redesign Architecture', 'markdown', '[]', '# Redesign Architecture' || char(10) || char(10) || '## Overview' || char(10) || char(10) || 'Overview of the new frontend and API architecture.' || char(10) || char(10) || '## API Contracts' || char(10) || char(10) || 'REST endpoints and MCP tool conventions.', 'redesign-architecture.md', 'text/markdown', 148, 0, '2025-01-06T10:00:00Z', '2025-01-06T10:00:00Z'),
 (2, 1, 'Old Wireframe Notes',   'markdown', '[]', '# Old Wireframe Notes' || char(10) || char(10) || 'Superseded by v2 redesign.', 'old-wireframe-notes.md', 'text/markdown', 49, 1, '2025-01-04T08:00:00Z', '2025-01-04T08:00:00Z');
 
 INSERT INTO document_tag_assignment (document, tag) VALUES
@@ -161,6 +161,7 @@ INSERT INTO document_tag_assignment (document, tag) VALUES
 (2, 3);
 
 -- Seed sample task-document links (migration 00018).
+-- Note: document_fts (migration 00019) is populated automatically by document_fts_ai on insert.
 INSERT INTO task_document (task, document, timeCreated) VALUES
 (1, 1, '2025-01-06T10:15:00Z'),
 (2, 1, '2025-01-06T10:35:00Z'),

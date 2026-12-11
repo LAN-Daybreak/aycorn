@@ -511,3 +511,30 @@ CREATE TABLE task_document (
 
 CREATE INDEX idx_task_document_task ON task_document(task);
 CREATE INDEX idx_task_document_document ON task_document(document);
+
+-- Added in migration 00019: full-text search index over project documents.
+CREATE VIRTUAL TABLE document_fts USING fts5(
+    title,
+    fileName,
+    markdown,
+    content='document',
+    content_rowid='id',
+    tokenize='porter unicode61'
+);
+
+CREATE TRIGGER document_fts_ai AFTER INSERT ON document BEGIN
+    INSERT INTO document_fts(rowid, title, fileName, markdown)
+    VALUES (new.id, new.title, new.fileName, new.markdown);
+END;
+
+CREATE TRIGGER document_fts_ad AFTER DELETE ON document BEGIN
+    INSERT INTO document_fts(document_fts, rowid, title, fileName, markdown)
+    VALUES ('delete', old.id, old.title, old.fileName, old.markdown);
+END;
+
+CREATE TRIGGER document_fts_au AFTER UPDATE OF title, fileName, markdown ON document BEGIN
+    INSERT INTO document_fts(document_fts, rowid, title, fileName, markdown)
+    VALUES ('delete', old.id, old.title, old.fileName, old.markdown);
+    INSERT INTO document_fts(rowid, title, fileName, markdown)
+    VALUES (new.id, new.title, new.fileName, new.markdown);
+END;

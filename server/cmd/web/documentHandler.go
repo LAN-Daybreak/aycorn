@@ -64,6 +64,17 @@ func parseTagIDsForm(raw string) ([]int, error) {
 	return ids, nil
 }
 
+func parseIncludeOutdatedQuery(raw string) (bool, error) {
+	switch strings.TrimSpace(raw) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("includeOutdated must be 'true' or 'false'")
+	}
+}
+
 func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := pathInt(w, r, "projectId")
 	if !ok {
@@ -76,17 +87,10 @@ func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	includeOutdated := false
-	if raw := strings.TrimSpace(q.Get("includeOutdated")); raw != "" {
-		switch raw {
-		case "true":
-			includeOutdated = true
-		case "false":
-			includeOutdated = false
-		default:
-			http.Error(w, "includeOutdated must be 'true' or 'false'", http.StatusBadRequest)
-			return
-		}
+	includeOutdated, err := parseIncludeOutdatedQuery(q.Get("includeOutdated"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	var taskID int
@@ -110,6 +114,47 @@ func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
 
 	docs, err := app.documentService.ListByProject(projectID, filters)
 	respondOK(w, docs, err)
+}
+
+func (app *app) getProjectDocumentsSearch(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := pathInt(w, r, "projectId")
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	tagIDs, err := parseTagIDList(q["tagIds"])
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	includeOutdated, err := parseIncludeOutdatedQuery(q.Get("includeOutdated"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	var limit int
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			http.Error(w, "limit must be a positive integer", http.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+
+	opts := models.DocumentSearchOptions{
+		Query:           q.Get("q"),
+		ProjectID:       projectID,
+		TagIDs:          tagIDs,
+		Kind:            strings.TrimSpace(q.Get("kind")),
+		IncludeOutdated: includeOutdated,
+		Limit:           limit,
+	}
+
+	results, err := app.documentService.Search(opts)
+	respondOK(w, results, err)
 }
 
 func (app *app) postProjectDocument(w http.ResponseWriter, r *http.Request) {

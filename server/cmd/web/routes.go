@@ -75,6 +75,7 @@ func (app *app) routes() http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/project/{projectId}/documents/search", app.getProjectDocumentsSearch)
 	mux.HandleFunc("POST /api/project/{projectId}/documents", app.postProjectDocument)
 	mux.HandleFunc("POST /api/project/{projectId}/documents/import", app.postProjectDocumentImport)
 	mux.HandleFunc("POST /api/project/{projectId}/document-tags", app.postProjectDocumentTag)
