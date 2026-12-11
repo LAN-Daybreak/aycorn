@@ -61,11 +61,8 @@ export function DocumentsListRow({
   const selection = useSharedSelection();
   const idStr = String(doc.id);
   const isSelected = selection.selectedIds.has(idStr);
-  const itemProps = selection.getItemProps(idStr);
-  const itemClassName = (itemProps.className as string | undefined) ?? "";
-  const originalOnClick = itemProps.onClick as
-    | ((e: React.MouseEvent) => void)
-    | undefined;
+  const { className: itemClassName, ...itemProps } =
+    selection.getItemProps(idStr);
 
   const toggleCheckbox = () => {
     selection.setSelectedIds((prev) => {
@@ -80,9 +77,6 @@ export function DocumentsListRow({
     <>
       <Item
         {...itemProps}
-        onClick={(e) => {
-          originalOnClick?.(e);
-        }}
         className={cn(
           "px-2 py-2.5 gap-3 transition-colors hover:bg-accent/40",
           doc.isOutdated && "opacity-80",
@@ -177,7 +171,12 @@ export function DocumentsListRow({
                 <EllipsisIcon className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            {/* Portalled, but React still bubbles its clicks to the row's
+                selection handler, which would clear a multi-selection. */}
+            <DropdownMenuContent
+              align="end"
+              onClick={(e) => e.stopPropagation()}
+            >
               {doc.kind === "markdown" && (
                 <DropdownMenuItem asChild>
                   <Link

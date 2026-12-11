@@ -166,8 +166,11 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrDocumentNotMarkdown),
 		errors.Is(err, services.ErrUnsupportedDocumentFile),
 		errors.Is(err, services.ErrEmptyDocumentFile),
+		errors.Is(err, services.ErrInvalidMarkdownEncoding),
 		errors.Is(err, services.ErrInvalidTagName),
-		errors.Is(err, services.ErrInvalidTagIDs):
+		errors.Is(err, services.ErrInvalidTagColor),
+		errors.Is(err, services.ErrInvalidTagIDs),
+		errors.Is(err, services.ErrEmptyTagChanges):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):

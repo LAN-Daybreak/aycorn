@@ -10,11 +10,9 @@ import { cn } from "@/lib/utils";
 export function DocumentTagBadge({
   tag,
   onRemove,
-  className,
 }: {
   tag: DocumentTag;
   onRemove?: () => void;
-  className?: string;
 }) {
   return (
     <Badge
@@ -23,7 +21,6 @@ export function DocumentTagBadge({
         "gap-1.5 border border-transparent font-medium",
         stageBadgeClass(tag.color),
         onRemove && "pr-1",
-        className,
       )}
     >
       <span

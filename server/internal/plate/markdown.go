@@ -123,7 +123,7 @@ func renderBlock(node map[string]any, depth int) (string, bool) {
 		return "###### " + s, l
 	case "blockquote":
 		s, l := renderInlineChildren(node)
-		return "> " + s, l
+		return "> " + strings.ReplaceAll(s, "\n", "\n> "), l
 	case "hr":
 		return "---", false
 	case "code_block":
@@ -688,13 +688,25 @@ func FromMarkdown(md string) string {
 			continue
 		}
 
-		// Blockquote.
-		if strings.HasPrefix(trimmed, "> ") || trimmed == ">" {
-			text := strings.TrimPrefix(trimmed, ">")
-			text = strings.TrimPrefix(text, " ")
+		// Blockquote: consecutive "> " lines form one blockquote whose lines
+		// are joined by soft line breaks.
+		if isBlockquoteLine(trimmed) {
+			var children []map[string]any
+			for ; i < len(lines); i++ {
+				quoteLine := strings.TrimSpace(lines[i])
+				if !isBlockquoteLine(quoteLine) {
+					break
+				}
+				if children != nil {
+					children = append(children, map[string]any{"text": "\n"})
+				}
+				text := strings.TrimPrefix(strings.TrimPrefix(quoteLine, ">"), " ")
+				children = append(children, parseInline(text)...)
+			}
+			i--
 			nodes = append(nodes, map[string]any{
 				"type":     "blockquote",
-				"children": parseInline(text),
+				"children": children,
 			})
 			continue
 		}
@@ -752,6 +764,10 @@ func FromMarkdown(md string) string {
 		return "[]"
 	}
 	return string(encoded)
+}
+
+func isBlockquoteLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "> ") || trimmed == ">"
 }
 
 func isEscapedAt(s string, idx int) bool {

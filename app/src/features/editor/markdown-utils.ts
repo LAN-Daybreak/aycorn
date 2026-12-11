@@ -2,6 +2,7 @@ import { deserializeMd, MarkdownPlugin, serializeMd } from "@platejs/markdown";
 import {
   createSlateEditor,
   KEYS,
+  NodeApi,
   type Descendant,
   type TElement,
   type Value,
@@ -9,19 +10,23 @@ import {
 import type { PlateEditor } from "platejs/react";
 import {
   BASE_EDITOR_PLUGINS,
-  normalizeLocalAttachmentUrl,
+  normalizeImageUrl,
 } from "@/features/editor/editor-plugins";
 import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 
-const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
+const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+const URL_SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
+// URL parsers drop ASCII whitespace and control characters, so a scheme is
+// checked on the compacted form ("java\tscript:" is still javascript:).
+// eslint-disable-next-line no-control-regex
+const URL_IGNORED_CHARS_RE = /[\u0000-\u0020\u007f]/g;
 
+/** Relative, root-relative, and #anchor links have no scheme and are safe. */
 const isSafeLinkUrl = (raw: string): boolean => {
-  try {
-    const parsed = new URL(raw.trim());
-    return SAFE_LINK_PROTOCOLS.has(parsed.protocol);
-  } catch {
-    return false;
-  }
+  const compact = raw.replace(URL_IGNORED_CHARS_RE, "");
+  if (!compact) return false;
+  const scheme = URL_SCHEME_RE.exec(compact)?.[1];
+  return scheme === undefined || SAFE_LINK_SCHEMES.has(scheme.toLowerCase());
 };
 
 const isElementNode = (node: Descendant): node is TElement =>
@@ -37,7 +42,7 @@ const sanitizeDeserializedNodes = (nodes: Descendant[]): Descendant[] => {
 
     if (node.type === KEYS.img) {
       const rawUrl = typeof node.url === "string" ? node.url : null;
-      const safeUrl = normalizeLocalAttachmentUrl(rawUrl);
+      const safeUrl = normalizeImageUrl(rawUrl);
       if (!safeUrl) {
         continue;
       }
@@ -73,6 +78,81 @@ const sanitizeDeserializedNodes = (nodes: Descendant[]): Descendant[] => {
   return out;
 };
 
+const FENCE_OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+/**
+ * Plate rewrites inline HTML across the whole markdown source before parsing
+ * (e.g. `<br/>` becomes `<br />`), including inside fenced code. Swap each
+ * fenced block's content for a placeholder token so it reaches Plate
+ * untouched; restoreFencedCode puts the original lines back.
+ */
+const protectFencedCode = (markdown: string) => {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const nonce = Math.random().toString(36).slice(2);
+  const blocks = new Map<string, string[]>();
+  const out: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const open = FENCE_OPEN_RE.exec(lines[i]);
+    const isFence = open && !(open[2][0] === "`" && open[3].includes("`"));
+    out.push(lines[i]);
+    if (!open || !isFence) continue;
+
+    const [, indent, fence] = open;
+    const content: string[] = [];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const close = FENCE_CLOSE_RE.exec(lines[j]);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
+        break;
+      }
+      // Content lines lose up to the opening fence's indentation, as in CommonMark.
+      content.push(lines[j].replace(new RegExp(`^ {0,${indent.length}}`), ""));
+    }
+    if (content.length > 0) {
+      const token = `aycorncode${blocks.size}x${nonce}`;
+      blocks.set(token, content);
+      out.push(token);
+    }
+    if (j < lines.length) out.push(lines[j]);
+    i = j;
+  }
+  return { source: out.join("\n"), blocks };
+};
+
+/**
+ * Replaces placeholder code blocks with their original lines. Returns null
+ * unless every placeholder came back as a code block, so the caller can fall
+ * back to an unprotected parse.
+ */
+const restoreFencedCode = (
+  nodes: Descendant[],
+  blocks: Map<string, string[]>,
+): Descendant[] | null => {
+  let restored = 0;
+  const visit = (list: Descendant[]): Descendant[] =>
+    list.map((node) => {
+      if (!isElementNode(node)) return node;
+      if (node.type === KEYS.codeBlock && node.children.length === 1) {
+        const lines = blocks.get(NodeApi.string(node.children[0]));
+        if (lines) {
+          restored += 1;
+          return {
+            ...node,
+            children: lines.map((text) => ({
+              type: KEYS.codeLine,
+              children: [{ text }],
+            })),
+          };
+        }
+      }
+      return { ...node, children: visit(node.children) };
+    });
+  const result = visit(nodes);
+  return restored === blocks.size ? result : null;
+};
+
 const createMarkdownSlateEditor = () =>
   createSlateEditor({
     plugins: BASE_EDITOR_PLUGINS,
@@ -82,7 +162,10 @@ export const deserializeMarkdownToPlate = (markdown: string): Value => {
   if (!markdown || !markdown.trim()) return [];
   try {
     const editor = createMarkdownSlateEditor();
-    const raw = deserializeMd(editor, markdown) as Descendant[];
+    const { source, blocks } = protectFencedCode(markdown);
+    const raw =
+      restoreFencedCode(deserializeMd(editor, source) as Descendant[], blocks) ??
+      (deserializeMd(editor, markdown) as Descendant[]);
     const sanitized = sanitizeDeserializedNodes(raw).filter(isElementNode);
     return stripTransientEditorNodes(sanitized as Value);
   } catch {

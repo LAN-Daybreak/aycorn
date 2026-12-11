@@ -6,14 +6,10 @@ import {
   CopyIcon,
   DownloadIcon,
   EllipsisIcon,
-  FileIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
-import { EditableHeader } from "@/components/EditableHeader";
-import { RelativeTimeWithTooltip } from "@/components/relative-time-with-tooltip";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -23,9 +19,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
-import { DocumentTagPicker } from "@/features/documents/document-tag-picker";
+import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
+import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
 import {
-  formatFileSize,
   triggerDocumentDownload,
   type DocumentDetail,
 } from "@/features/documents/document-types";
@@ -47,24 +43,15 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
     deleteDocument,
     handleEditorValueChange,
     handleEditorReady,
+    commitTitle,
     handleCopyAsMarkdown,
     handleUploadImage,
-  } = useDocumentEditorActions(doc);
+  } = useDocumentEditorActions(doc, doc.project);
 
   const initialBody = useMemo(
     () => (doc.kind === "markdown" ? resolveDocumentInitialBody(doc) : []),
     [doc],
   );
-
-  const commitTitleIfChanged = () => {
-    if (!titleRef.current) return;
-    const nextTitle = (titleRef.current.textContent ?? "").trim();
-    if (nextTitle !== "" && nextTitle !== doc.title) {
-      updateMetadata.mutate({ documentId: doc.id, title: nextTitle });
-    } else if (nextTitle === "") {
-      titleRef.current.textContent = doc.title;
-    }
-  };
 
   const handleToggleOutdated = () => {
     updateMetadata.mutate({
@@ -93,40 +80,15 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-2.5">
-            <EditableHeader
-              ref={titleRef}
-              value={doc.title}
-              placeholder="Untitled Document"
-              onBlur={commitTitleIfChanged}
+            <DocumentDetailsHeader
+              doc={doc}
+              titleRef={titleRef}
+              onTitleBlur={() => commitTitle(titleRef.current)}
+              tagsBusy={updateMetadata.isPending}
+              onChangeTagIds={(tagIds) =>
+                updateMetadata.mutate({ documentId: doc.id, tagIds })
+              }
             />
-
-            <div className="flex flex-wrap items-center gap-2">
-              {doc.isOutdated && (
-                <Badge variant="secondary" className={stageBadgeClass("amber")}>
-                  Outdated
-                </Badge>
-              )}
-
-              <DocumentTagPicker
-                projectId={doc.project}
-                selectedTags={doc.tags}
-                onChangeTagIds={(tagIds) =>
-                  updateMetadata.mutate({ documentId: doc.id, tagIds })
-                }
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-              <span>{doc.fileName}</span>
-              <span>•</span>
-              <span>{formatFileSize(doc.fileSize)}</span>
-              <span>•</span>
-              <RelativeTimeWithTooltip
-                className="text-xs"
-                date={doc.timeModified}
-                label="Updated"
-              />
-            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -194,27 +156,10 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
         <Separator />
 
         {doc.kind === "pdf" ? (
-          <div className="flex flex-col items-center justify-center gap-4 rounded-lg border bg-muted/20 px-6 py-14 text-center">
-            <div className="flex size-12 items-center justify-center rounded-full border bg-muted/50 text-muted-foreground">
-              <FileIcon className="size-6" />
-            </div>
-            <div className="space-y-1">
-              <p className="font-medium text-foreground">
-                {doc.fileName || `${doc.title}.pdf`}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                PDF files cannot be previewed in-app. Download the file to view
-                it locally.
-              </p>
-            </div>
-            <Button
-              type="button"
-              onClick={() => triggerDocumentDownload(doc.id)}
-            >
-              <DownloadIcon className="size-4" />
-              Download PDF ({formatFileSize(doc.fileSize)})
-            </Button>
-          </div>
+          <DocumentPdfPlaceholder
+            doc={doc}
+            className="rounded-lg border bg-muted/20 py-14"
+          />
         ) : (
           <RichEditor
             key={doc.id}

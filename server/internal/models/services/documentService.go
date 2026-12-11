@@ -19,19 +19,23 @@ import (
 const (
 	MaxDocumentImportBytes = 24 << 20 // 24 MiB file inside 25 MiB multipart limit
 	maxDocumentTagNameLen  = 64
+	maxDocumentTitleLen    = 255
 	defaultDocumentTitle   = "Untitled Document"
 )
 
 var (
 	ErrInvalidDocumentKind     = errors.New("document kind must be 'markdown' or 'pdf'")
-	ErrInvalidDocumentTitle    = errors.New("document title cannot be empty")
+	ErrInvalidDocumentTitle    = errors.New("document title must be between 1 and 255 characters")
 	ErrInvalidDocumentBody     = errors.New("document body must be a valid JSON array")
 	ErrDocumentNotMarkdown     = errors.New("operation is only supported for markdown documents")
 	ErrUnsupportedDocumentFile = errors.New("unsupported file type; allowed types are .md, .markdown, and .pdf")
 	ErrEmptyDocumentFile       = errors.New("uploaded document file is empty")
+	ErrInvalidMarkdownEncoding = errors.New("markdown file must be valid UTF-8 text")
 	ErrDocumentFileTooLarge    = errors.New("document exceeds maximum size of 24 MiB")
 	ErrInvalidTagName          = errors.New("tag name must be between 1 and 64 characters")
+	ErrInvalidTagColor         = errors.New("tag color is not in the allowed palette")
 	ErrInvalidTagIDs           = errors.New("one or more tag IDs do not belong to this project")
+	ErrEmptyTagChanges         = errors.New("addTagIds or removeTagIds must not be empty")
 	ErrDuplicateDocumentTag    = repos.ErrDuplicateDocumentTag
 )
 
@@ -88,12 +92,33 @@ func sanitizeDownloadFilename(name, fallbackTitle, ext string) string {
 	return clean
 }
 
+// normalizeDocumentTitle trims raw and falls back to fallback when it is empty.
+// An empty fallback makes an empty title invalid.
+func normalizeDocumentTitle(raw, fallback string) (string, error) {
+	title := strings.TrimSpace(raw)
+	if title == "" {
+		title = fallback
+	}
+	if title == "" || utf8.RuneCountInString(title) > maxDocumentTitleLen {
+		return "", ErrInvalidDocumentTitle
+	}
+	return title, nil
+}
+
+// markdownFileName keeps a markdown document's download name in step with its title.
+func markdownFileName(title string) string {
+	return slugifyDocumentFilename(title, ".md")
+}
+
 func titleFromFilename(fileName string) string {
 	base := filepath.Base(strings.TrimSpace(fileName))
 	ext := filepath.Ext(base)
 	title := strings.TrimSpace(strings.TrimSuffix(base, ext))
 	if title == "" {
 		return defaultDocumentTitle
+	}
+	if runes := []rune(title); len(runes) > maxDocumentTitleLen {
+		title = strings.TrimSpace(string(runes[:maxDocumentTitleLen]))
 	}
 	return title
 }
@@ -136,29 +161,36 @@ func (s *DocumentService) GetByID(id int) (*models.Document, error) {
 	return s.DocumentRepo.GetByID(id)
 }
 
+// normalizeDocumentContent fills whichever of body (Plate JSON) and markdown
+// the caller left empty from the other one.
+func normalizeDocumentContent(body, markdown string) (string, string, error) {
+	cleanBody := strings.TrimSpace(body)
+	if cleanBody == "" {
+		if strings.TrimSpace(markdown) == "" {
+			return "[]", markdown, nil
+		}
+		return plate.FromMarkdown(markdown), markdown, nil
+	}
+	if err := validateDocumentBodyJSON(cleanBody); err != nil {
+		return "", "", err
+	}
+	if markdown == "" && cleanBody != "[]" {
+		markdown = plate.ToMarkdown(cleanBody)
+	}
+	return cleanBody, markdown, nil
+}
+
 func (s *DocumentService) Create(projectID int, title, body, markdown string, tagIDs []int) (*models.Document, error) {
 	if err := s.verifyProjectExists(projectID); err != nil {
 		return nil, err
 	}
-	cleanTitle := strings.TrimSpace(title)
-	if cleanTitle == "" {
-		cleanTitle = defaultDocumentTitle
+	cleanTitle, err := normalizeDocumentTitle(title, defaultDocumentTitle)
+	if err != nil {
+		return nil, err
 	}
-
-	cleanBody := strings.TrimSpace(body)
-	if cleanBody == "" {
-		if strings.TrimSpace(markdown) != "" {
-			cleanBody = plate.FromMarkdown(markdown)
-		} else {
-			cleanBody = "[]"
-		}
-	} else {
-		if err := validateDocumentBodyJSON(cleanBody); err != nil {
-			return nil, err
-		}
-		if markdown == "" && cleanBody != "[]" {
-			markdown = plate.ToMarkdown(cleanBody)
-		}
+	cleanBody, markdown, err := normalizeDocumentContent(body, markdown)
+	if err != nil {
+		return nil, err
 	}
 
 	validTags, err := s.validateProjectTagIDs(projectID, tagIDs)
@@ -173,9 +205,9 @@ func (s *DocumentService) Create(projectID int, title, body, markdown string, ta
 			Project:      projectID,
 			Title:        cleanTitle,
 			Kind:         "markdown",
-			FileName:     slugifyDocumentFilename(cleanTitle, ".md"),
+			FileName:     markdownFileName(cleanTitle),
 			Mime:         "text/markdown",
-			FileSize:     len([]byte(markdown)),
+			FileSize:     len(markdown),
 			IsOutdated:   false,
 			TimeCreated:  now,
 			TimeModified: now,
@@ -209,9 +241,9 @@ func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte
 
 	baseName := filepath.Base(strings.TrimSpace(fileName))
 	ext := strings.ToLower(filepath.Ext(baseName))
-	title := strings.TrimSpace(titleOverride)
-	if title == "" {
-		title = titleFromFilename(baseName)
+	title, err := normalizeDocumentTitle(titleOverride, titleFromFilename(baseName))
+	if err != nil {
+		return nil, err
 	}
 
 	nowTime := time.Now().UTC()
@@ -223,7 +255,7 @@ func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte
 	switch ext {
 	case ".md", ".markdown":
 		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-			return nil, ErrUnsupportedDocumentFile
+			return nil, ErrInvalidMarkdownEncoding
 		}
 		// Strip UTF-8 BOM if present.
 		rawText := strings.TrimPrefix(string(data), "\xef\xbb\xbf")
@@ -242,7 +274,7 @@ func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte
 				Kind:         "markdown",
 				FileName:     sanitizeDownloadFilename(baseName, title, ".md"),
 				Mime:         "text/markdown",
-				FileSize:     len(data),
+				FileSize:     len(rawText),
 				IsOutdated:   false,
 				TimeCreated:  now,
 				TimeModified: now,
@@ -287,13 +319,17 @@ func (s *DocumentService) UpdateMetadata(id int, title *string, isOutdated *bool
 		return nil, err
 	}
 
-	var cleanTitle *string
+	var cleanTitle, fileName *string
 	if title != nil {
-		t := strings.TrimSpace(*title)
-		if t == "" {
-			return nil, ErrInvalidDocumentTitle
+		t, err := normalizeDocumentTitle(*title, "")
+		if err != nil {
+			return nil, err
 		}
 		cleanTitle = &t
+		if meta.Kind == "markdown" {
+			name := markdownFileName(t)
+			fileName = &name
+		}
 	}
 
 	var validTags *[]int
@@ -308,7 +344,7 @@ func (s *DocumentService) UpdateMetadata(id int, title *string, isOutdated *bool
 		validTags = &checked
 	}
 
-	if err := s.DocumentRepo.UpdateMetadata(id, meta.Project, cleanTitle, isOutdated, validTags); err != nil {
+	if err := s.DocumentRepo.UpdateMetadata(id, meta.Project, cleanTitle, fileName, isOutdated, validTags); err != nil {
 		return nil, err
 	}
 	return s.DocumentRepo.GetByID(id)
@@ -323,42 +359,28 @@ func (s *DocumentService) UpdateBody(id int, body, markdown string) (*models.Doc
 		return nil, ErrDocumentNotMarkdown
 	}
 
-	cleanBody := strings.TrimSpace(body)
-	if cleanBody == "" {
-		if strings.TrimSpace(markdown) != "" {
-			cleanBody = plate.FromMarkdown(markdown)
-		} else {
-			cleanBody = "[]"
-		}
-	} else {
-		if err := validateDocumentBodyJSON(cleanBody); err != nil {
-			return nil, err
-		}
-		if markdown == "" && cleanBody != "[]" {
-			markdown = plate.ToMarkdown(cleanBody)
-		}
+	cleanBody, markdown, err := normalizeDocumentContent(body, markdown)
+	if err != nil {
+		return nil, err
 	}
-
-	if err := s.DocumentRepo.UpdateBody(id, cleanBody, markdown, len([]byte(markdown))); err != nil {
+	if err := s.DocumentRepo.UpdateBody(id, cleanBody, markdown); err != nil {
 		return nil, err
 	}
 	return s.DocumentRepo.GetByID(id)
 }
 
 func (s *DocumentService) GetDownload(id int) (*models.DocumentDownload, error) {
-	meta, err := s.DocumentRepo.GetMetaByID(id)
-	if err != nil {
-		return nil, err
-	}
 	dl, err := s.DocumentRepo.GetDownloadByID(id)
 	if err != nil {
 		return nil, err
 	}
-	ext := ".md"
-	if meta.Kind == "pdf" {
-		ext = ".pdf"
+	if dl.Kind == "pdf" {
+		dl.Mime = "application/pdf"
+		dl.FileName = sanitizeDownloadFilename(dl.FileName, dl.Title, ".pdf")
+	} else {
+		dl.Mime = "text/markdown; charset=utf-8"
+		dl.FileName = sanitizeDownloadFilename(dl.FileName, dl.Title, ".md")
 	}
-	dl.FileName = sanitizeDownloadFilename(dl.FileName, meta.Title, ext)
 	return dl, nil
 }
 
@@ -385,9 +407,36 @@ func (s *DocumentService) BulkUpdateTags(ids, addTagIDs, removeTagIDs []int) (mo
 	}
 	cleanAdd := dedupeInts(addTagIDs)
 	cleanRemove := dedupeInts(removeTagIDs)
+	if len(cleanAdd) == 0 && len(cleanRemove) == 0 {
+		return models.BulkResult{}, ErrEmptyTagChanges
+	}
 	return runBulk(ids, func(deduped []int) (int, error) {
+		if len(cleanAdd) > 0 {
+			if err := s.validateBulkAddTags(deduped, cleanAdd); err != nil {
+				return 0, err
+			}
+		}
 		return s.DocumentRepo.BulkUpdateTags(deduped, cleanAdd, cleanRemove)
 	})
+}
+
+// validateBulkAddTags requires every added tag to belong to the project of
+// every existing target document. Tags are project-scoped, so documents
+// spanning several projects can never share an added tag.
+func (s *DocumentService) validateBulkAddTags(docIDs, tagIDs []int) error {
+	projects, err := s.DocumentRepo.ProjectsForDocuments(docIDs)
+	if err != nil {
+		return err
+	}
+	switch len(projects) {
+	case 0:
+		return nil
+	case 1:
+		_, err := s.validateProjectTagIDs(projects[0], tagIDs)
+		return err
+	default:
+		return ErrInvalidTagIDs
+	}
 }
 
 func (s *DocumentService) ListTagsByProject(projectID int) ([]models.DocumentTag, error) {
@@ -397,38 +446,57 @@ func (s *DocumentService) ListTagsByProject(projectID int) ([]models.DocumentTag
 	return s.DocumentRepo.ListTagsByProject(projectID)
 }
 
-func normalizeTagNameAndColor(name, color string) (string, string, error) {
+func normalizeTagName(name string) (string, error) {
 	cleanName := strings.TrimSpace(name)
 	if cleanName == "" || utf8.RuneCountInString(cleanName) > maxDocumentTagNameLen {
-		return "", "", ErrInvalidTagName
+		return "", ErrInvalidTagName
 	}
+	return cleanName, nil
+}
+
+func normalizeTagColor(color string) (string, error) {
 	cleanColor := strings.TrimSpace(color)
 	if cleanColor == "" {
 		cleanColor = "gray"
 	}
 	if !models.IsValidStageColor(cleanColor) {
-		return "", "", ErrInvalidStageColor
+		return "", ErrInvalidTagColor
 	}
-	return cleanName, cleanColor, nil
+	return cleanColor, nil
 }
 
 func (s *DocumentService) CreateTag(projectID int, name, color string) (*models.DocumentTag, error) {
 	if err := s.verifyProjectExists(projectID); err != nil {
 		return nil, err
 	}
-	cleanName, cleanColor, err := normalizeTagNameAndColor(name, color)
+	cleanName, err := normalizeTagName(name)
+	if err != nil {
+		return nil, err
+	}
+	cleanColor, err := normalizeTagColor(color)
 	if err != nil {
 		return nil, err
 	}
 	return s.DocumentRepo.CreateTag(projectID, cleanName, cleanColor)
 }
 
-func (s *DocumentService) UpdateTag(tagID int, name, color string) (*models.DocumentTag, error) {
-	cleanName, cleanColor, err := normalizeTagNameAndColor(name, color)
-	if err != nil {
-		return nil, err
+// UpdateTag changes whichever of name and color is non-nil.
+func (s *DocumentService) UpdateTag(tagID int, name, color *string) (*models.DocumentTag, error) {
+	if name != nil {
+		cleanName, err := normalizeTagName(*name)
+		if err != nil {
+			return nil, err
+		}
+		name = &cleanName
 	}
-	return s.DocumentRepo.UpdateTag(tagID, cleanName, cleanColor)
+	if color != nil {
+		cleanColor, err := normalizeTagColor(*color)
+		if err != nil {
+			return nil, err
+		}
+		color = &cleanColor
+	}
+	return s.DocumentRepo.UpdateTag(tagID, name, color)
 }
 
 func (s *DocumentService) DeleteTag(tagID int) error {

@@ -5,8 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { HttpError } from "@/features/auth/auth-session";
 import { DocumentPage } from "@/features/documents/document-page";
 import { useDocumentQuery } from "@/features/documents/queries/useDocumentsQuery";
-import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
-import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
+import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";
 
 export const Route = createFileRoute("/document/$documentId")({
   component: RouteComponent,
@@ -26,12 +25,8 @@ function RouteComponent() {
     refetch,
   } = useDocumentQuery(isValidDocumentId ? parsedDocumentId : 0);
 
-  const projectId = doc?.project ?? 0;
-  const { data: projectDetails } = useProjectDetailsQuery(
-    projectId,
-    EMPTY_FILTERS,
-    projectId > 0,
-  );
+  const { data: projects } = useAllProjectsQuery();
+  const projectName = projects?.find((p) => p.ID === doc?.project)?.Name;
 
   const loadError = error ?? failureReason;
   if (
@@ -74,7 +69,7 @@ function RouteComponent() {
         breadcrumb={[
           { label: "Projects", to: "/" },
           {
-            label: projectDetails?.Project.Name || "Project",
+            label: projectName || "Project",
             to: "/project/$projectId",
             params: { projectId: String(doc.project) },
           },

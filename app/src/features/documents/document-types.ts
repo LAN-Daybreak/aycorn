@@ -30,7 +30,6 @@ export type WireDocument = DocumentSummary & {
 
 export type DocumentDetail = DocumentSummary & {
   body: Value;
-  rawBody: string;
   markdown: string;
 };
 
@@ -51,7 +50,7 @@ export const EMPTY_DOCUMENT_FILTERS: DocumentFilters = {
 export const ACCEPTED_DOCUMENT_IMPORT_ACCEPT = ".md,.markdown,.pdf";
 export const MAX_DOCUMENT_IMPORT_BYTES = 24 * 1024 * 1024; // 24 MiB
 
-export const parseDocumentBody = (raw: string): Value => {
+const parseDocumentBody = (raw: string): Value => {
   if (!raw || raw.trim() === "" || raw.trim() === "[]") return [];
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -74,7 +73,6 @@ export const normalizeWireDocument = (wire: WireDocument): DocumentDetail => ({
   timeCreated: wire.timeCreated,
   timeModified: wire.timeModified,
   body: parseDocumentBody(wire.body),
-  rawBody: wire.body,
   markdown: wire.markdown ?? "",
 });
 
@@ -90,12 +88,9 @@ export const formatFileSize = (bytes: number): string => {
   return idx === 0 ? `${size} B` : `${size.toFixed(size >= 10 ? 0 : 1)} ${units[idx]}`;
 };
 
-export const getDocumentDownloadUrl = (documentId: number): string =>
-  `/api/document/${documentId}/download`;
-
 export const triggerDocumentDownload = (documentId: number) => {
   const link = document.createElement("a");
-  link.href = getDocumentDownloadUrl(documentId);
+  link.href = `/api/document/${documentId}/download`;
   link.download = "";
   document.body.appendChild(link);
   link.click();

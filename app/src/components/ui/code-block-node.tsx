@@ -16,7 +16,13 @@ import {
   PlateElement,
   PlateLeaf,
 } from "platejs/react";
-import { useEditorRef, useElement, useReadOnly } from "platejs/react";
+import {
+  useEditorRef,
+  useElement,
+  useFocused,
+  useReadOnly,
+  useSelected,
+} from "platejs/react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -42,7 +48,12 @@ export function CodeBlockElement(props: PlateElementProps<TCodeBlockElement>) {
   const [mermaidMode, setMermaidMode] = React.useState<"diagram" | "code">(
     "diagram",
   );
-  const showDiagram = isMermaid && mermaidMode === "diagram";
+  // While the caret is inside the block, show its code so arrow keys never
+  // edit text hidden behind the diagram.
+  const selected = useSelected();
+  const focused = useFocused();
+  const caretInside = selected && focused;
+  const showDiagram = isMermaid && mermaidMode === "diagram" && !caretInside;
   const codeText = isMermaid ? NodeApi.string(element) : "";
 
   return (
@@ -79,9 +90,9 @@ export function CodeBlockElement(props: PlateElementProps<TCodeBlockElement>) {
               <Button
                 type="button"
                 size="sm"
-                variant={mermaidMode === "diagram" ? "secondary" : "ghost"}
+                variant={showDiagram ? "secondary" : "ghost"}
                 className="h-5 gap-1 px-1.5 text-xs"
-                aria-pressed={mermaidMode === "diagram"}
+                aria-pressed={showDiagram}
                 onClick={() => setMermaidMode("diagram")}
               >
                 <EyeIcon className="!size-3" />
@@ -90,9 +101,9 @@ export function CodeBlockElement(props: PlateElementProps<TCodeBlockElement>) {
               <Button
                 type="button"
                 size="sm"
-                variant={mermaidMode === "code" ? "secondary" : "ghost"}
+                variant={showDiagram ? "ghost" : "secondary"}
                 className="h-5 gap-1 px-1.5 text-xs"
-                aria-pressed={mermaidMode === "code"}
+                aria-pressed={!showDiagram}
                 onClick={() => setMermaidMode("code")}
               >
                 <Code2Icon className="!size-3" />

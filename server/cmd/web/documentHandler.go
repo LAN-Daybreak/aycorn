@@ -7,7 +7,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -33,13 +32,10 @@ func parseDocumentBodyRaw(raw json.RawMessage) (string, error) {
 	return "", services.ErrInvalidDocumentBody
 }
 
-func parseTagIDsQuery(q url.Values) ([]int, error) {
-	rawVals, ok := q["tagIds"]
-	if !ok || len(rawVals) == 0 {
-		return nil, nil
-	}
+// parseTagIDList parses comma-separated positive tag IDs from one or more values.
+func parseTagIDList(values []string) ([]int, error) {
 	var out []int
-	for _, raw := range rawVals {
+	for _, raw := range values {
 		for _, part := range strings.Split(raw, ",") {
 			p := strings.TrimSpace(part)
 			if p == "" {
@@ -55,29 +51,15 @@ func parseTagIDsQuery(q url.Values) ([]int, error) {
 	return out, nil
 }
 
+// parseTagIDsForm accepts a JSON array or a comma-separated list.
 func parseTagIDsForm(raw string) ([]int, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return nil, nil
-	}
-	if strings.HasPrefix(trimmed, "[") {
-		var ids []int
-		if err := json.Unmarshal([]byte(trimmed), &ids); err != nil {
-			return nil, fmt.Errorf("invalid tagIds JSON")
-		}
-		return ids, nil
+	if !strings.HasPrefix(trimmed, "[") {
+		return parseTagIDList([]string{trimmed})
 	}
 	var ids []int
-	for _, part := range strings.Split(trimmed, ",") {
-		p := strings.TrimSpace(part)
-		if p == "" {
-			continue
-		}
-		id, err := strconv.Atoi(p)
-		if err != nil || id <= 0 {
-			return nil, fmt.Errorf("invalid tagIds value: %q", p)
-		}
-		ids = append(ids, id)
+	if err := json.Unmarshal([]byte(trimmed), &ids); err != nil {
+		return nil, fmt.Errorf("invalid tagIds JSON")
 	}
 	return ids, nil
 }
@@ -88,7 +70,7 @@ func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	tagIDs, err := parseTagIDsQuery(q)
+	tagIDs, err := parseTagIDList(q["tagIds"])
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -280,48 +262,29 @@ func (app *app) deleteDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *app) bulkDeleteDocuments(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		respondDecodeErr(w, err)
+	var body struct {
+		IDs []int `json:"ids"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	var ids []int
-	if trimmed[0] == '[' {
-		if err := json.Unmarshal(trimmed, &ids); err != nil {
-			respondDecodeErr(w, err)
-			return
-		}
-	} else {
-		var body struct {
-			IDs []int `json:"ids"`
-		}
-		if err := json.Unmarshal(trimmed, &body); err != nil {
-			respondDecodeErr(w, err)
-			return
-		}
-		ids = body.IDs
-	}
-
-	res, err := app.documentService.BulkDelete(ids)
+	res, err := app.documentService.BulkDelete(body.IDs)
 	respondOK(w, res, err)
 }
 
 func (app *app) bulkSetDocumentsOutdated(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs        []int `json:"ids"`
-		IsOutdated bool  `json:"isOutdated"`
+		IsOutdated *bool `json:"isOutdated"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	res, err := app.documentService.BulkSetOutdated(body.IDs, body.IsOutdated)
+	if body.IsOutdated == nil {
+		http.Error(w, "isOutdated is required", http.StatusBadRequest)
+		return
+	}
+	res, err := app.documentService.BulkSetOutdated(body.IDs, *body.IsOutdated)
 	respondOK(w, res, err)
 }
 
@@ -373,8 +336,8 @@ func (app *app) putDocumentTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Name  string `json:"name"`
-		Color string `json:"color"`
+		Name  *string `json:"name"`
+		Color *string `json:"color"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return

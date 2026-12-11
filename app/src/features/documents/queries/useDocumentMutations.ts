@@ -23,51 +23,53 @@ const showErrorToast = (err: unknown, fallback: string) => {
   toast.error(message);
 };
 
+/**
+ * Document mutations. Single-document writes invalidate the list of the
+ * project the server returns, not `projectId`: TanStack Query swaps a pending
+ * mutation's options when the hook re-renders (e.g. the drawer closing), so a
+ * closure over `projectId` could point at the wrong project by then.
+ */
 export function useDocumentMutations(projectId: number) {
   const queryClient = useQueryClient();
 
-  const invalidateProjectDocs = (authEpoch: number | undefined, docId?: number) => {
-    if (
-      authEpoch === undefined ||
-      !isAuthSessionCurrent(queryClient, authEpoch)
-    ) {
-      return;
-    }
+  const isCurrent = (context: { authEpoch: number } | undefined) =>
+    context !== undefined && isAuthSessionCurrent(queryClient, context.authEpoch);
+
+  const invalidateProjectDocs = (docProjectId: number) =>
     void queryClient.invalidateQueries({
-      queryKey: documentKeys.allForProject(projectId),
+      queryKey: documentKeys.allForProject(docProjectId),
     });
-    if (docId && docId > 0) {
-      void queryClient.invalidateQueries({
-        queryKey: documentKeys.detail(docId),
-      });
+
+  const storeSavedDocument = (
+    doc: DocumentDetail,
+    context: { authEpoch: number } | undefined,
+  ) => {
+    if (!isCurrent(context)) return;
+    queryClient.setQueryData(documentKeys.detail(doc.id), doc);
+    invalidateProjectDocs(doc.project);
+  };
+
+  const invalidateDocuments = (ids: number[]) => {
+    for (const id of ids) {
+      void queryClient.invalidateQueries({ queryKey: documentKeys.detail(id) });
     }
+    invalidateProjectDocs(projectId);
   };
 
   const create = useMutation({
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
-    mutationFn: async (input?: {
-      title?: string;
-      body?: Value;
-      markdown?: string;
-      tagIds?: number[];
-    }): Promise<DocumentDetail> => {
+    mutationFn: async (): Promise<DocumentDetail> => {
       const wire = await apiJson<WireDocument>(
         `/api/project/${projectId}/documents`,
         {
           method: "POST",
-          body: input ?? {},
+          body: {},
           errorMessage: "Failed to create document",
         },
       );
       return normalizeWireDocument(wire);
     },
-    onSuccess: (doc, _, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
-      queryClient.setQueryData(documentKeys.detail(doc.id), doc);
-      invalidateProjectDocs(context.authEpoch, doc.id);
-    },
+    onSuccess: (doc, _, context) => storeSavedDocument(doc, context),
     onError: (err) => showErrorToast(err, "Failed to create document"),
   });
 
@@ -76,24 +78,14 @@ export function useDocumentMutations(projectId: number) {
     mutationFn: async ({
       file,
       body,
-      title,
-      tagIds,
     }: {
       file: File;
       body?: Value;
-      title?: string;
-      tagIds?: number[];
     }): Promise<DocumentDetail> => {
       const formData = new FormData();
       formData.append("file", file);
       if (body && body.length > 0) {
         formData.append("body", JSON.stringify(body));
-      }
-      if (title) {
-        formData.append("title", title);
-      }
-      if (tagIds && tagIds.length > 0) {
-        formData.append("tagIds", JSON.stringify(tagIds));
       }
       const wire = await apiJson<WireDocument>(
         `/api/project/${projectId}/documents/import`,
@@ -105,13 +97,7 @@ export function useDocumentMutations(projectId: number) {
       );
       return normalizeWireDocument(wire);
     },
-    onSuccess: (doc, _, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
-      queryClient.setQueryData(documentKeys.detail(doc.id), doc);
-      invalidateProjectDocs(context.authEpoch, doc.id);
-    },
+    onSuccess: (doc, _, context) => storeSavedDocument(doc, context),
     onError: (err) => showErrorToast(err, "Failed to import document"),
   });
 
@@ -139,13 +125,7 @@ export function useDocumentMutations(projectId: number) {
       });
       return normalizeWireDocument(wire);
     },
-    onSuccess: (doc, _, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
-      queryClient.setQueryData(documentKeys.detail(doc.id), doc);
-      invalidateProjectDocs(context.authEpoch, doc.id);
-    },
+    onSuccess: (doc, _, context) => storeSavedDocument(doc, context),
     onError: (err) => showErrorToast(err, "Failed to update document"),
   });
 
@@ -170,15 +150,7 @@ export function useDocumentMutations(projectId: number) {
       );
       return normalizeWireDocument(wire);
     },
-    onSuccess: (doc, _, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
-      queryClient.setQueryData(documentKeys.detail(doc.id), doc);
-      void queryClient.invalidateQueries({
-        queryKey: documentKeys.allForProject(projectId),
-      });
-    },
+    onSuccess: (doc, _, context) => storeSavedDocument(doc, context),
     onError: (err) => showErrorToast(err, "Failed to save document"),
   });
 
@@ -190,11 +162,9 @@ export function useDocumentMutations(projectId: number) {
         errorMessage: "Failed to delete document",
       }),
     onSuccess: (_, documentId, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
+      if (!isCurrent(context)) return;
       queryClient.removeQueries({ queryKey: documentKeys.detail(documentId) });
-      invalidateProjectDocs(context.authEpoch);
+      invalidateProjectDocs(projectId);
     },
     onError: (err) => showErrorToast(err, "Failed to delete document"),
   });
@@ -208,13 +178,11 @@ export function useDocumentMutations(projectId: number) {
         errorMessage: "Failed to delete documents",
       }),
     onSuccess: (result, ids, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
+      if (!isCurrent(context)) return;
       for (const id of ids) {
         queryClient.removeQueries({ queryKey: documentKeys.detail(id) });
       }
-      invalidateProjectDocs(context.authEpoch);
+      invalidateProjectDocs(projectId);
       bulkResultToast(
         result,
         `Deleted ${result.success} document${result.success === 1 ? "" : "s"}.`,
@@ -232,15 +200,8 @@ export function useDocumentMutations(projectId: number) {
         errorMessage: "Failed to update documents",
       }),
     onSuccess: (result, { ids, isOutdated }, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
-      for (const id of ids) {
-        void queryClient.invalidateQueries({
-          queryKey: documentKeys.detail(id),
-        });
-      }
-      invalidateProjectDocs(context.authEpoch);
+      if (!isCurrent(context)) return;
+      invalidateDocuments(ids);
       bulkResultToast(
         result,
         `Marked ${result.success} document${result.success === 1 ? "" : "s"} as ${isOutdated ? "outdated" : "current"}.`,
@@ -253,8 +214,8 @@ export function useDocumentMutations(projectId: number) {
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     mutationFn: ({
       ids,
-      addTagIds,
-      removeTagIds,
+      addTagIds = [],
+      removeTagIds = [],
     }: {
       ids: number[];
       addTagIds?: number[];
@@ -262,23 +223,12 @@ export function useDocumentMutations(projectId: number) {
     }) =>
       apiJson<BulkResult>("/api/document/bulk/tags", {
         method: "PUT",
-        body: {
-          ids,
-          addTagIds: addTagIds ?? [],
-          removeTagIds: removeTagIds ?? [],
-        },
+        body: { ids, addTagIds, removeTagIds },
         errorMessage: "Failed to update document tags",
       }),
     onSuccess: (result, { ids }, context) => {
-      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
-        return;
-      }
-      for (const id of ids) {
-        void queryClient.invalidateQueries({
-          queryKey: documentKeys.detail(id),
-        });
-      }
-      invalidateProjectDocs(context.authEpoch);
+      if (!isCurrent(context)) return;
+      invalidateDocuments(ids);
       bulkResultToast(
         result,
         `Updated tags on ${result.success} document${result.success === 1 ? "" : "s"}.`,
@@ -334,28 +284,6 @@ export function useDocumentTagMutations(projectId: number) {
     onError: (err) => showErrorToast(err, "Failed to create tag"),
   });
 
-  const updateTag = useMutation({
-    onMutate: () => ({ authEpoch: getAuthEpoch() }),
-    mutationFn: ({
-      tagId,
-      name,
-      color,
-    }: {
-      tagId: number;
-      name: string;
-      color: string;
-    }) =>
-      apiJson<DocumentTag>(`/api/document-tag/${tagId}`, {
-        method: "PUT",
-        body: { name, color },
-        errorMessage: "Failed to update tag",
-      }),
-    onSuccess: (_, __, context) => {
-      invalidateTagsAndDocs(context?.authEpoch);
-    },
-    onError: (err) => showErrorToast(err, "Failed to update tag"),
-  });
-
   const deleteTag = useMutation({
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     mutationFn: (tagId: number) =>
@@ -369,5 +297,5 @@ export function useDocumentTagMutations(projectId: number) {
     onError: (err) => showErrorToast(err, "Failed to delete tag"),
   });
 
-  return { createTag, updateTag, deleteTag };
+  return { createTag, deleteTag };
 }

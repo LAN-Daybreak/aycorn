@@ -29,13 +29,14 @@ import { cn } from "@/lib/utils";
 export function DocumentTagPicker({
   projectId,
   selectedTags,
+  busy,
   onChangeTagIds,
-  disabled = false,
 }: {
   projectId: number;
   selectedTags: DocumentTag[];
+  /** A tag change is saving; toggles wait so they build on the saved tags. */
+  busy: boolean;
   onChangeTagIds: (tagIds: number[]) => void;
-  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -57,6 +58,7 @@ export function DocumentTagPicker({
     ql !== "" && projectTags.some((t) => t.name.toLowerCase() === ql);
 
   const toggleTag = (tagId: number) => {
+    if (busy) return;
     const next = new Set(selectedIds);
     if (next.has(tagId)) {
       next.delete(tagId);
@@ -67,7 +69,9 @@ export function DocumentTagPicker({
   };
 
   const handleCreateTag = async () => {
-    if (!trimmedQuery || exactMatchExists || createTag.isPending) return;
+    if (!trimmedQuery || exactMatchExists || createTag.isPending || busy) {
+      return;
+    }
     try {
       const created = await createTag.mutateAsync({
         name: trimmedQuery,
@@ -89,7 +93,7 @@ export function DocumentTagPicker({
           <DocumentTagBadge
             key={tag.id}
             tag={tag}
-            onRemove={disabled ? undefined : () => toggleTag(tag.id)}
+            onRemove={() => toggleTag(tag.id)}
           />
         ))}
 
@@ -105,7 +109,6 @@ export function DocumentTagPicker({
               type="button"
               variant="outline"
               size="sm"
-              disabled={disabled}
               className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
             >
               <TagIcon className="size-3" />
@@ -123,7 +126,14 @@ export function DocumentTagPicker({
                 value={query}
                 onValueChange={setQuery}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && trimmedQuery && !exactMatchExists) {
+                  // Enter selects the highlighted tag; it creates one only
+                  // when nothing matches.
+                  if (
+                    e.key === "Enter" &&
+                    filteredTags.length === 0 &&
+                    trimmedQuery &&
+                    !exactMatchExists
+                  ) {
                     e.preventDefault();
                     void handleCreateTag();
                   }
@@ -145,6 +155,7 @@ export function DocumentTagPicker({
                         <CommandItem
                           key={tag.id}
                           value={String(tag.id)}
+                          disabled={busy}
                           onSelect={() => toggleTag(tag.id)}
                           className="group flex items-center gap-2"
                         >
@@ -208,7 +219,7 @@ export function DocumentTagPicker({
                         type="button"
                         size="sm"
                         className="w-full justify-start gap-1.5"
-                        disabled={createTag.isPending}
+                        disabled={createTag.isPending || busy}
                         onClick={() => void handleCreateTag()}
                       >
                         <Plus className="size-3.5" />

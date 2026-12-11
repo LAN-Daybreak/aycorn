@@ -67,8 +67,8 @@ func TestDocumentsCRUDImportTagsBulkAndAttachments(t *testing.T) {
 	rec = doJSON(http.MethodPost, fmt.Sprintf("/api/project/%d/document-tags", projA), map[string]string{
 		"name": "BadColor", "color": "neon-ultraviolet",
 	})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("invalid tag color: got %d, want 400", rec.Code)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), services.ErrInvalidTagColor.Error()) {
+		t.Fatalf("invalid tag color: got %d (%s), want 400 with tag color error", rec.Code, rec.Body.String())
 	}
 
 	rec = doJSON(http.MethodPost, fmt.Sprintf("/api/project/%d/document-tags", projA), map[string]string{
@@ -89,12 +89,26 @@ func TestDocumentsCRUDImportTagsBulkAndAttachments(t *testing.T) {
 	var tagOtherProj models.DocumentTag
 	_ = json.Unmarshal(rec.Body.Bytes(), &tagOtherProj)
 
-	// Update tag.
+	// Update tag: full, then color only (name kept), then a duplicate name.
 	rec = doJSON(http.MethodPut, fmt.Sprintf("/api/document-tag/%d", tagSpec.ID), map[string]string{
 		"name": "Specification", "color": "violet",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update tag: got %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(http.MethodPut, fmt.Sprintf("/api/document-tag/%d", tagSpec.ID), map[string]string{"color": "teal"})
+	var recolored models.DocumentTag
+	_ = json.Unmarshal(rec.Body.Bytes(), &recolored)
+	if rec.Code != http.StatusOK || recolored.Name != "Specification" || recolored.Color != "teal" {
+		t.Fatalf("recolor tag: got %d %+v, want 200 Specification/teal", rec.Code, recolored)
+	}
+	rec = doJSON(http.MethodPut, fmt.Sprintf("/api/document-tag/%d", tagSpec.ID), map[string]string{"name": "ARCHITECTURE"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rename tag to duplicate: got %d, want 409", rec.Code)
+	}
+	rec = doJSON(http.MethodPut, "/api/document-tag/999999", map[string]string{"color": "teal"})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("update missing tag: got %d, want 404", rec.Code)
 	}
 
 	// List project tags.
@@ -326,9 +340,29 @@ func TestDocumentsCRUDImportTagsBulkAndAttachments(t *testing.T) {
 		t.Fatalf("bulk outdated result = %+v, want success=2 skipped=1", bulkRes)
 	}
 
+	crossProjRec := doJSON(http.MethodPut, "/api/document/bulk/tags", map[string]any{
+		"ids":       []int{docMD.ID, docPDF.ID},
+		"addTagIds": []int{tagArch.ID, tagOtherProj.ID},
+	})
+	if crossProjRec.Code != http.StatusBadRequest {
+		t.Fatalf("bulk tags with other project's tag: got %d (%s), want 400", crossProjRec.Code, crossProjRec.Body.String())
+	}
+	noOpTagsRec := doJSON(http.MethodPut, "/api/document/bulk/tags", map[string]any{
+		"ids": []int{docMD.ID, docPDF.ID},
+	})
+	if noOpTagsRec.Code != http.StatusBadRequest {
+		t.Fatalf("bulk tags without changes: got %d (%s), want 400", noOpTagsRec.Code, noOpTagsRec.Body.String())
+	}
+	missingFlagRec := doJSON(http.MethodPut, "/api/document/bulk/outdated", map[string]any{
+		"ids": []int{docMD.ID},
+	})
+	if missingFlagRec.Code != http.StatusBadRequest {
+		t.Fatalf("bulk outdated without isOutdated: got %d, want 400", missingFlagRec.Code)
+	}
+
 	bulkTagsRec := doJSON(http.MethodPut, "/api/document/bulk/tags", map[string]any{
 		"ids":          []int{docMD.ID, docPDF.ID},
-		"addTagIds":    []int{tagArch.ID, tagOtherProj.ID}, // tagOtherProj must be ignored by project join
+		"addTagIds":    []int{tagArch.ID},
 		"removeTagIds": []int{tagSpec.ID},
 	})
 	if bulkTagsRec.Code != http.StatusOK {
@@ -486,5 +520,121 @@ func TestDocumentBodyAndImportLimits(t *testing.T) {
 	handler.ServeHTTP(impRec, impReq)
 	if impRec.Code != http.StatusCreated {
 		t.Fatalf("import 2 MiB PDF: got %d (%s), want 201", impRec.Code, impRec.Body.String())
+	}
+}
+
+func TestDocumentRenameDownloadAndImportEdgeCases(t *testing.T) {
+	a, db, handler := newTestApp(t, nil)
+	cookie := mustCreateAndLogin(t, a, handler)
+	_, _, _, _, projID, _, _ := seedWorkflowAndProject(t, db, "DocEdgeProj")
+
+	doJSON := func(method, path string, payload any) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		if payload != nil {
+			if err := json.NewEncoder(&body).Encode(payload); err != nil {
+				t.Fatalf("encode %s %s: %v", method, path, err)
+			}
+		}
+		req := httptest.NewRequest(method, "http://localhost:8000"+path, &body)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	importFile := func(name string, data []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		req := newMultipartUploadReq(t, fmt.Sprintf("http://localhost:8000/api/project/%d/documents/import", projID), "file", name, "text/markdown", data)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	decodeDoc := func(rec *httptest.ResponseRecorder) models.Document {
+		t.Helper()
+		var d models.Document
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatalf("decode document: %v (%s)", err, rec.Body.String())
+		}
+		return d
+	}
+
+	rec := doJSON(http.MethodPost, fmt.Sprintf("/api/project/%d/documents", projID), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create doc: got %d (%s)", rec.Code, rec.Body.String())
+	}
+	doc := decodeDoc(rec)
+	if doc.FileName != "untitled-document.md" {
+		t.Fatalf("new doc fileName = %q, want untitled-document.md", doc.FileName)
+	}
+
+	// Title cap: 255 runes accepted, 256 rejected (on create and rename).
+	if rec := doJSON(http.MethodPut, fmt.Sprintf("/api/document/%d", doc.ID), map[string]any{"title": strings.Repeat("é", 256)}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("rename to 256 runes: got %d, want 400", rec.Code)
+	}
+	if rec := doJSON(http.MethodPost, fmt.Sprintf("/api/project/%d/documents", projID), map[string]any{"title": strings.Repeat("a", 256)}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("create with 256-rune title: got %d, want 400", rec.Code)
+	}
+	if rec := doJSON(http.MethodPut, fmt.Sprintf("/api/document/%d", doc.ID), map[string]any{"title": strings.Repeat("é", 255)}); rec.Code != http.StatusOK {
+		t.Fatalf("rename to 255 runes: got %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+
+	// Renaming a markdown doc keeps its file name in step (detail, list, download).
+	rec = doJSON(http.MethodPut, fmt.Sprintf("/api/document/%d", doc.ID), map[string]any{"title": "Architecture Plan v2"})
+	if renamed := decodeDoc(rec); rec.Code != http.StatusOK || renamed.FileName != "architecture-plan-v2.md" {
+		t.Fatalf("rename: got %d fileName=%q, want architecture-plan-v2.md", rec.Code, renamed.FileName)
+	}
+	dl := doJSON(http.MethodGet, fmt.Sprintf("/api/document/%d/download", doc.ID), nil)
+	if dl.Code != http.StatusOK {
+		t.Fatalf("download: got %d", dl.Code)
+	}
+	if got := dl.Header().Get("Content-Disposition"); !strings.Contains(got, "architecture-plan-v2.md") {
+		t.Fatalf("download disposition = %q, want renamed file name", got)
+	}
+	if got := dl.Header().Get("Content-Type"); got != "text/markdown; charset=utf-8" {
+		t.Fatalf("markdown download Content-Type = %q, want text/markdown; charset=utf-8", got)
+	}
+
+	// Saving an unchanged body is a no-op that still returns the document.
+	bodyPayload := map[string]any{
+		"body":     []map[string]any{{"type": "p", "children": []map[string]any{{"text": "Héllo"}}}},
+		"markdown": "Héllo",
+	}
+	rec = doJSON(http.MethodPut, fmt.Sprintf("/api/document/%d/body", doc.ID), bodyPayload)
+	saved := decodeDoc(rec)
+	if rec.Code != http.StatusOK || saved.FileSize != len("Héllo") {
+		t.Fatalf("save body: got %d fileSize=%d, want 200 and %d", rec.Code, saved.FileSize, len("Héllo"))
+	}
+	const stale = "2000-01-01T00:00:00Z"
+	if _, err := db.Exec(`UPDATE document SET timeModified = ? WHERE id = ?;`, stale, doc.ID); err != nil {
+		t.Fatalf("reset timeModified: %v", err)
+	}
+	rec = doJSON(http.MethodPut, fmt.Sprintf("/api/document/%d/body", doc.ID), bodyPayload)
+	if unchanged := decodeDoc(rec); rec.Code != http.StatusOK || unchanged.TimeModified != stale {
+		t.Fatalf("unchanged body save: got %d timeModified=%q, want 200 and %q", rec.Code, unchanged.TimeModified, stale)
+	}
+	if rec := doJSON(http.MethodPut, "/api/document/999999/body", bodyPayload); rec.Code != http.StatusNotFound {
+		t.Fatalf("body save on missing doc: got %d, want 404", rec.Code)
+	}
+
+	// Import: a BOM is stripped and excluded from fileSize; non-UTF-8 gets a specific error.
+	text := "# Notes\n\nCafé"
+	rec = importFile("notes.md", append([]byte("\xef\xbb\xbf"), text...))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("import BOM markdown: got %d (%s)", rec.Code, rec.Body.String())
+	}
+	bomDoc := decodeDoc(rec)
+	if bomDoc.FileSize != len(text) || bomDoc.Markdown != text {
+		t.Fatalf("BOM import: fileSize=%d markdown=%q, want %d and %q", bomDoc.FileSize, bomDoc.Markdown, len(text), text)
+	}
+	bomDL := doJSON(http.MethodGet, fmt.Sprintf("/api/document/%d/download", bomDoc.ID), nil)
+	if bomDL.Body.Len() != bomDoc.FileSize {
+		t.Fatalf("BOM download length = %d, want fileSize %d", bomDL.Body.Len(), bomDoc.FileSize)
+	}
+
+	rec = importFile("latin1.md", []byte("caf\xe9"))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), services.ErrInvalidMarkdownEncoding.Error()) {
+		t.Fatalf("non-UTF-8 import: got %d (%s), want 400 with UTF-8 error", rec.Code, rec.Body.String())
 	}
 }

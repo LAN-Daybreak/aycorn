@@ -119,26 +119,24 @@ const isLocalAttachmentPath = (pathname: string): boolean =>
   LOCAL_ATTACHMENT_PREFIXES.some((prefix) => pathname.startsWith(prefix)) &&
   !pathname.includes("..");
 
-export const normalizeLocalAttachmentUrl = (src: string | null): string | null => {
-  if (!src) return null;
-  const trimmed = src.trim();
+/**
+ * Returns the URL an image node may load, or null. Allowed: this app's
+ * attachment endpoints and cross-origin https: images, matching the server's
+ * CSP `img-src 'self' data: blob: https:` (an http: image would be blocked).
+ */
+export const normalizeImageUrl = (src: string | null): string | null => {
+  const trimmed = src?.trim();
   if (!trimmed) return null;
   if (isLocalAttachmentPath(trimmed)) return trimmed;
   try {
     const parsed = new URL(trimmed, window.location.origin);
-    if (
-      parsed.origin === window.location.origin &&
-      isLocalAttachmentPath(parsed.pathname)
-    ) {
-      return parsed.pathname;
+    if (parsed.origin === window.location.origin) {
+      return isLocalAttachmentPath(parsed.pathname) ? parsed.pathname : null;
     }
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      return parsed.href;
-    }
+    return parsed.protocol === "https:" ? parsed.href : null;
   } catch {
     return null;
   }
-  return null;
 };
 
 const INDENT_TARGETS = [
@@ -251,7 +249,7 @@ export const BASE_EDITOR_PLUGINS = [
         deserializer: {
           rules: [{ validNodeName: "IMG" }],
           parse: ({ element, type }) => {
-            const url = normalizeLocalAttachmentUrl(
+            const url = normalizeImageUrl(
               element.getAttribute("src"),
             );
             if (!url) return;

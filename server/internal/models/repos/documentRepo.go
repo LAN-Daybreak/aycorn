@@ -192,43 +192,19 @@ func (repo *DocumentRepo) GetMetaByID(id int) (*models.DocumentSummary, error) {
 	)
 }
 
-type documentDownloadRow struct {
-	kind     string
-	title    string
-	fileName string
-	mime     string
-	markdown string
-	fileData []byte
-}
-
+// GetDownloadByID reads a document's downloadable bytes: the stored file for
+// PDFs, the markdown text otherwise.
 func (repo *DocumentRepo) GetDownloadByID(id int) (*models.DocumentDownload, error) {
-	row, err := queryOne(
+	return queryOne(
 		repo.DB,
-		func(s rowScanner, r *documentDownloadRow) error {
-			return s.Scan(&r.kind, &r.title, &r.fileName, &r.mime, &r.markdown, &r.fileData)
+		func(s rowScanner, d *models.DocumentDownload) error {
+			return s.Scan(&d.Kind, &d.Title, &d.FileName, &d.Data)
 		},
-		`SELECT kind, title, fileName, mime, markdown, fileData FROM document WHERE id = ?;`,
+		`SELECT kind, title, fileName,
+		        CASE WHEN kind = 'pdf' THEN fileData ELSE CAST(markdown AS BLOB) END
+		   FROM document WHERE id = ?;`,
 		id,
 	)
-	if err != nil {
-		return nil, err
-	}
-	out := &models.DocumentDownload{
-		FileName: row.fileName,
-		Mime:     row.mime,
-	}
-	if row.kind == "pdf" {
-		out.Data = row.fileData
-		if out.Mime == "" {
-			out.Mime = "application/pdf"
-		}
-	} else {
-		out.Data = []byte(row.markdown)
-		if out.Mime == "" {
-			out.Mime = "text/markdown; charset=utf-8"
-		}
-	}
-	return out, nil
 }
 
 func (repo *DocumentRepo) Create(doc models.Document, fileData []byte, tagIDs []int) (int, error) {
@@ -279,13 +255,17 @@ func (repo *DocumentRepo) Create(doc models.Document, fileData []byte, tagIDs []
 	return createdID, nil
 }
 
-func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title *string, isOutdated *bool, tagIDs *[]int) error {
+func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title, fileName *string, isOutdated *bool, tagIDs *[]int) error {
 	return withTx(repo.DB, func(tx *sql.Tx) error {
 		setParts := []string{}
 		args := []any{}
 		if title != nil {
 			setParts = append(setParts, "title = ?")
 			args = append(args, *title)
+		}
+		if fileName != nil {
+			setParts = append(setParts, "fileName = ?")
+			args = append(args, *fileName)
 		}
 		if isOutdated != nil {
 			setParts = append(setParts, "isOutdated = ?")
@@ -336,12 +316,16 @@ func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title *string, isOut
 	})
 }
 
-func (repo *DocumentRepo) UpdateBody(id int, body, markdown string, fileSize int) error {
-	return execMustAffect(
+// UpdateBody writes a markdown document's content. An unchanged body and
+// markdown is a no-op, so saving without edits leaves timeModified alone.
+func (repo *DocumentRepo) UpdateBody(id int, body, markdown string) error {
+	_, err := execAffected(
 		repo.DB,
-		`UPDATE document SET body = ?, markdown = ?, fileSize = ? WHERE id = ? AND kind = 'markdown';`,
-		body, markdown, fileSize, id,
+		`UPDATE document SET body = ?1, markdown = ?2, fileSize = length(CAST(?2 AS BLOB))
+		  WHERE id = ?3 AND kind = 'markdown' AND (body <> ?1 OR markdown <> ?2);`,
+		body, markdown, id,
 	)
+	return err
 }
 
 func (repo *DocumentRepo) Delete(id int) error {
@@ -421,6 +405,16 @@ func (repo *DocumentRepo) BulkUpdateTags(ids, addTagIDs, removeTagIDs []int) (in
 	return affected, nil
 }
 
+// ProjectsForDocuments returns the distinct projects of the existing documents in ids.
+func (repo *DocumentRepo) ProjectsForDocuments(ids []int) ([]int, error) {
+	placeholders, args := intIdPlaceholders(ids)
+	return queryScalars[int](
+		repo.DB,
+		`SELECT DISTINCT project FROM document WHERE id IN (`+placeholders+`);`,
+		args...,
+	)
+}
+
 func (repo *DocumentRepo) CountTagsInProject(projectID int, tagIDs []int) (int, error) {
 	if len(tagIDs) == 0 {
 		return 0, nil
@@ -473,42 +467,33 @@ func (repo *DocumentRepo) CreateTag(projectID int, name, color string) (*models.
 	}, nil
 }
 
-func (repo *DocumentRepo) UpdateTag(tagID int, name, color string) (*models.DocumentTag, error) {
+// UpdateTag sets whichever of name and color is non-nil and returns the tag.
+func (repo *DocumentRepo) UpdateTag(tagID int, name, color *string) (*models.DocumentTag, error) {
 	var updated *models.DocumentTag
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
-		existing, err := queryOne(
+		if name != nil {
+			var dup int
+			if err := tx.QueryRow(
+				`SELECT COUNT(*) FROM document_tag
+				  WHERE project = (SELECT project FROM document_tag WHERE id = ?1)
+				    AND name = ?2 COLLATE NOCASE AND id <> ?1;`,
+				tagID, *name,
+			).Scan(&dup); err != nil {
+				return err
+			}
+			if dup > 0 {
+				return ErrDuplicateDocumentTag
+			}
+		}
+		var err error
+		updated, err = queryOne(
 			tx,
 			scanDocumentTag,
-			`SELECT id, project, name, color FROM document_tag WHERE id = ?;`,
-			tagID,
-		)
-		if err != nil {
-			return err
-		}
-		var dup int
-		if err := tx.QueryRow(
-			`SELECT COUNT(*) FROM document_tag WHERE project = ? AND name = ? COLLATE NOCASE AND id <> ?;`,
-			existing.Project, name, tagID,
-		).Scan(&dup); err != nil {
-			return err
-		}
-		if dup > 0 {
-			return ErrDuplicateDocumentTag
-		}
-		if err := execMustAffect(
-			tx,
-			`UPDATE document_tag SET name = ?, color = ? WHERE id = ?;`,
+			`UPDATE document_tag SET name = COALESCE(?, name), color = COALESCE(?, color)
+			  WHERE id = ? RETURNING id, project, name, color;`,
 			name, color, tagID,
-		); err != nil {
-			return err
-		}
-		updated = &models.DocumentTag{
-			ID:      tagID,
-			Project: existing.Project,
-			Name:    name,
-			Color:   color,
-		}
-		return nil
+		)
+		return err
 	})
 	if err != nil {
 		return nil, err

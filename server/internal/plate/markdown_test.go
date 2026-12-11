@@ -226,3 +226,24 @@ func TestGFMTableImageAndMermaidRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestFromMarkdownMergesConsecutiveBlockquoteLines(t *testing.T) {
+	input := "> First quoted line\n> Second **bold** line\n\n> Separate quote"
+	plateJSON := FromMarkdown(input)
+
+	var nodes []map[string]any
+	if err := json.Unmarshal([]byte(plateJSON), &nodes); err != nil {
+		t.Fatalf("invalid Plate JSON: %v\n%s", err, plateJSON)
+	}
+	if len(nodes) != 2 || nodes[0]["type"] != "blockquote" || nodes[1]["type"] != "blockquote" {
+		t.Fatalf("expected two blockquotes, got: %s", plateJSON)
+	}
+
+	got := ToMarkdown(plateJSON)
+	if !strings.Contains(got, "> First quoted line\n> Second **bold** line") {
+		t.Fatalf("multi-line blockquote did not round-trip:\n%s", got)
+	}
+	if !strings.Contains(got, "> Separate quote") {
+		t.Fatalf("separate blockquote missing:\n%s", got)
+	}
+}

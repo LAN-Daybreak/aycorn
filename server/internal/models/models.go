@@ -223,6 +223,8 @@ type DocumentFilters struct {
 }
 
 type DocumentDownload struct {
+	Kind     string
+	Title    string
 	FileName string
 	Mime     string
 	Data     []byte
