@@ -108,6 +108,15 @@ import { TocElement } from "@/components/ui/toc-node";
 import { ToggleElement } from "@/components/ui/toggle-node";
 import { AutoformatKit } from "@/features/editor/plugins/autoformat-kit";
 
+// Disable single-$ inline math so currency prices ($0.40 ... $0.05) in
+// proposals and specs aren't mangled into KaTeX equations; $$...$$ display
+// equations continue to render normally.
+const remarkDisplayMath: Plugin = function (
+  this: ThisParameterType<typeof remarkMath>,
+) {
+  return remarkMath.call(this, { singleDollarTextMath: false });
+};
+
 const lowlight = createLowlight(common);
 
 const LOCAL_ATTACHMENT_PREFIXES = [
@@ -235,7 +244,9 @@ export const BASE_EDITOR_PLUGINS = [
     },
   })),
   MarkdownPlugin.configure({
-    options: { remarkPlugins: [remarkGfm, remarkEmoji as Plugin, remarkMath] },
+    options: {
+      remarkPlugins: [remarkGfm, remarkEmoji as Plugin, remarkDisplayMath],
+    },
   }),
   EquationPlugin.withComponent(EquationElement),
   InlineEquationPlugin.withComponent(InlineEquationElement),

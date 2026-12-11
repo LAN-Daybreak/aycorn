@@ -538,11 +538,35 @@ var (
 	reOrderedList  = regexp.MustCompile(`^(\s*)\d+\.\s+(.*)$`)
 	reBulletList   = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
 	reTodoList     = regexp.MustCompile(`^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$`)
-	reHeading      = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
-	reBlockImage   = regexp.MustCompile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)$")
-	reTableSepCell = regexp.MustCompile(`^:?-{1,}:?$`)
-	reInlineToken  = regexp.MustCompile("`([^`]+)`|\\[([^\\]]+)\\]\\(([^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*")
+	reHeading       = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
+	reBlockImage    = regexp.MustCompile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)$")
+	reTableSepCell  = regexp.MustCompile(`^:?-{1,}:?$`)
+	reYAMLKeyLine   = regexp.MustCompile(`^[A-Za-z0-9_.-]+\s*:`)
+	reInlineToken   = regexp.MustCompile("`([^`]+)`|\\[([^\\]]+)\\]\\(([^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*")
 )
+
+// parseYAMLFrontmatter detects a leading YAML frontmatter block (`---\n...\n---`)
+// containing at least one key: value line, returning its content lines and the
+// index of the closing delimiter line.
+func parseYAMLFrontmatter(lines []string) ([]string, int, bool) {
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
+		return nil, 0, false
+	}
+	hasKey := false
+	for i := 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "---" || trimmed == "..." {
+			if i == 1 || !hasKey {
+				return nil, 0, false
+			}
+			return lines[1:i], i, true
+		}
+		if reYAMLKeyLine.MatchString(trimmed) {
+			hasKey = true
+		}
+	}
+	return nil, 0, false
+}
 
 // FromMarkdown converts Markdown text into a valid Plate.js JSON document
 // array compatible with Aycorn's Plate v53 rich-text editor.
@@ -555,7 +579,24 @@ func FromMarkdown(md string) string {
 	lines := strings.Split(normalized, "\n")
 	nodes := make([]map[string]any, 0, len(lines))
 
-	for i := 0; i < len(lines); i++ {
+	startIdx := 0
+	if fmLines, closeIdx, ok := parseYAMLFrontmatter(lines); ok {
+		codeLines := make([]map[string]any, 0, len(fmLines))
+		for _, fl := range fmLines {
+			codeLines = append(codeLines, map[string]any{
+				"type":     "code_line",
+				"children": []map[string]any{{"text": fl}},
+			})
+		}
+		nodes = append(nodes, map[string]any{
+			"type":     "code_block",
+			"lang":     "yaml",
+			"children": codeLines,
+		})
+		startIdx = closeIdx + 1
+	}
+
+	for i := startIdx; i < len(lines); i++ {
 		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 

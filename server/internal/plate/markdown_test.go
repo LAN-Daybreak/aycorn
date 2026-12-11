@@ -247,3 +247,90 @@ func TestFromMarkdownMergesConsecutiveBlockquoteLines(t *testing.T) {
 		t.Fatalf("separate blockquote missing:\n%s", got)
 	}
 }
+
+func TestFromMarkdownYAMLFrontmatter(t *testing.T) {
+	input := `---
+name: poteto-mode
+description: concise, detailed responses
+icon: crown
+---
+
+# Poteto mode
+
+Body paragraph.`
+
+	plateJSON := FromMarkdown(input)
+	var nodes []map[string]any
+	if err := json.Unmarshal([]byte(plateJSON), &nodes); err != nil {
+		t.Fatalf("invalid Plate JSON: %v", err)
+	}
+	if len(nodes) < 3 {
+		t.Fatalf("expected >= 3 nodes, got %d: %s", len(nodes), plateJSON)
+	}
+	if nodes[0]["type"] != "code_block" || nodes[0]["lang"] != "yaml" {
+		t.Fatalf("expected leading yaml code_block, got type=%v lang=%v", nodes[0]["type"], nodes[0]["lang"])
+	}
+	if nodes[1]["type"] != "h1" {
+		t.Fatalf("expected h1 after frontmatter, got %v", nodes[1]["type"])
+	}
+
+	// A document starting with an ordinary horizontal rule must remain an hr.
+	hrOnly := "---\n\nJust a rule\n\n---"
+	var hrNodes []map[string]any
+	if err := json.Unmarshal([]byte(FromMarkdown(hrOnly)), &hrNodes); err != nil {
+		t.Fatalf("invalid hr JSON: %v", err)
+	}
+	if len(hrNodes) == 0 || hrNodes[0]["type"] != "hr" {
+		t.Fatalf("expected leading hr when no YAML keys exist, got %v", hrNodes)
+	}
+}
+
+func TestFromMarkdownStressComplexGFMAndMermaid(t *testing.T) {
+	input := `# Stress Test
+
+| Col | Notes |
+| :--- | :--- |
+| **API** | Supports ` + "`GET`" + ` \| ` + "`POST`" + ` |
+
+` + "```mermaid" + `
+sequenceDiagram
+    participant U as User
+    participant API as Server
+    U->>API: POST /api/project/1/documents/import
+` + "```" + `
+
+` + "```mermaid" + `
+erDiagram
+    PROJECT ||--o{ DOCUMENT : owns
+` + "```" + `
+
+- [x] Done item
+  - [ ] Nested todo
+- Unsafe: ![bad](javascript:alert(1)) [bad](javascript:alert(1))`
+
+	plateJSON := FromMarkdown(input)
+	if strings.Contains(strings.ToLower(plateJSON), "javascript:") {
+		t.Fatalf("unsafe javascript: URL leaked into Plate JSON: %s", plateJSON)
+	}
+	var nodes []map[string]any
+	if err := json.Unmarshal([]byte(plateJSON), &nodes); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	mermaidBlocks := 0
+	tables := 0
+	for _, n := range nodes {
+		if n["type"] == "table" {
+			tables++
+		}
+		if n["type"] == "code_block" && n["lang"] == "mermaid" {
+			ch, _ := n["children"].([]any)
+			if len(ch) < 2 {
+				t.Fatalf("expected multi-line mermaid block, got %d lines", len(ch))
+			}
+			mermaidBlocks++
+		}
+	}
+	if tables != 1 || mermaidBlocks != 2 {
+		t.Fatalf("expected 1 table and 2 mermaid blocks, got tables=%d mermaid=%d", tables, mermaidBlocks)
+	}
+}

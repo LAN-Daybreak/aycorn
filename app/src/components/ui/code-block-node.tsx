@@ -54,7 +54,9 @@ export function CodeBlockElement(props: PlateElementProps<TCodeBlockElement>) {
   const focused = useFocused();
   const caretInside = selected && focused;
   const showDiagram = isMermaid && mermaidMode === "diagram" && !caretInside;
-  const codeText = isMermaid ? NodeApi.string(element) : "";
+  const codeText = isMermaid
+    ? element.children.map((line) => NodeApi.string(line)).join("\n")
+    : "";
 
   return (
     <PlateElement

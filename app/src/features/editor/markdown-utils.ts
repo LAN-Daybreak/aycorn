@@ -80,6 +80,49 @@ const sanitizeDeserializedNodes = (nodes: Descendant[]): Descendant[] => {
 
 const FENCE_OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const YAML_KEY_LINE_RE = /^[A-Za-z0-9_.-]+\s*:/;
+
+/**
+ * Converts a leading YAML frontmatter block (`---\n...\n---`) into a fenced
+ * `yaml` code block before Markdown parsing so CommonMark doesn't turn the
+ * metadata lines above the closing `---` into a Setext H2 heading.
+ */
+const normalizeLeadingYamlFrontmatter = (markdown: string): string => {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  if (lines.length < 3 || lines[0].trim() !== "---") {
+    return markdown;
+  }
+  let closeIdx = -1;
+  let hasKey = false;
+  for (let i = 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed === "---" || trimmed === "...") {
+      closeIdx = i;
+      break;
+    }
+    if (YAML_KEY_LINE_RE.test(trimmed)) {
+      hasKey = true;
+    }
+  }
+  if (closeIdx <= 1 || !hasKey) {
+    return markdown;
+  }
+  const yamlBody = lines.slice(1, closeIdx);
+  // Pick a fence longer than any backtick run inside the YAML block.
+  let maxTicks = 2;
+  for (const line of yamlBody) {
+    for (const match of line.matchAll(/`+/g)) {
+      if (match[0].length > maxTicks) maxTicks = match[0].length;
+    }
+  }
+  const fence = "`".repeat(maxTicks + 1);
+  return [
+    `${fence}yaml`,
+    ...yamlBody,
+    fence,
+    ...lines.slice(closeIdx + 1),
+  ].join("\n");
+};
 
 /**
  * Plate rewrites inline HTML across the whole markdown source before parsing
@@ -162,10 +205,11 @@ export const deserializeMarkdownToPlate = (markdown: string): Value => {
   if (!markdown || !markdown.trim()) return [];
   try {
     const editor = createMarkdownSlateEditor();
-    const { source, blocks } = protectFencedCode(markdown);
+    const prepared = normalizeLeadingYamlFrontmatter(markdown);
+    const { source, blocks } = protectFencedCode(prepared);
     const raw =
       restoreFencedCode(deserializeMd(editor, source) as Descendant[], blocks) ??
-      (deserializeMd(editor, markdown) as Descendant[]);
+      (deserializeMd(editor, prepared) as Descendant[]);
     const sanitized = sanitizeDeserializedNodes(raw).filter(isElementNode);
     return stripTransientEditorNodes(sanitized as Value);
   } catch {
