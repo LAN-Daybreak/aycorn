@@ -135,7 +135,13 @@ func parseHeadingEntries(lines []string) []headingEntry {
 	var inFenceChar byte
 	inFenceLen := 0
 
-	for idx, line := range lines {
+	startIdx := 0
+	if _, closeIdx, ok := parseYAMLFrontmatter(lines); ok {
+		startIdx = closeIdx + 1
+	}
+
+	for idx := startIdx; idx < len(lines); idx++ {
+		line := lines[idx]
 		if inFenceChar == 0 {
 			if ch, n, ok := parseFenceStart(line); ok {
 				inFenceChar = ch
