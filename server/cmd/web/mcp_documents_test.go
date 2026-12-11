@@ -316,11 +316,11 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 		t.Fatalf("create_document failed: %+v", createRes.Content)
 	}
 	var createdDoc struct {
-		ID          int    `json:"id"`
-		ProjectID   int    `json:"project_id"`
-		FileName    string `json:"file_name"`
-		IsOutdated  bool   `json:"is_outdated"`
-		Tags        []struct {
+		ID         int    `json:"id"`
+		ProjectID  int    `json:"project_id"`
+		FileName   string `json:"file_name"`
+		IsOutdated bool   `json:"is_outdated"`
+		Tags       []struct {
 			Name  string `json:"name"`
 			Color string `json:"color"`
 		} `json:"tags"`
@@ -428,6 +428,14 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 		t.Fatalf("expected outdated_warning on outdated doc in list_documents(include_outdated=true)")
 	}
 
+	// total counts every match, not just the page that limit returns.
+	listOut.Documents = nil
+	listPage := callTool("list_documents", map[string]any{"project_id": projA, "include_outdated": true, "limit": 1})
+	_ = json.Unmarshal([]byte(listPage.Content[0].(*mcp.TextContent).Text), &listOut)
+	if listOut.Total != 3 || len(listOut.Documents) != 1 {
+		t.Fatalf("list_documents limit=1: total=%d len=%d, want total 3 and 1 document", listOut.Total, len(listOut.Documents))
+	}
+
 	// Filter by case-insensitive tag name + linked_task_id.
 	listFiltered := callTool("list_documents", map[string]any{
 		"project_id":     projA,
@@ -523,11 +531,12 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 		t.Fatalf("search_documents failed: %+v", searchDefault.Content)
 	}
 	var searchOut struct {
-		Total   int `json:"total"`
+		Count   int `json:"count"`
 		Results []struct {
 			Document struct {
-				ID         int  `json:"id"`
-				IsOutdated bool `json:"is_outdated"`
+				ID              int    `json:"id"`
+				IsOutdated      bool   `json:"is_outdated"`
+				OutdatedWarning string `json:"outdated_warning"`
 			} `json:"document"`
 			Score           float64 `json:"score"`
 			Snippet         string  `json:"snippet"`
@@ -538,7 +547,7 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 		} `json:"results"`
 	}
 	_ = json.Unmarshal([]byte(searchDefault.Content[0].(*mcp.TextContent).Text), &searchOut)
-	if searchOut.Total != 1 || searchOut.Results[0].Document.ID != createdDoc.ID {
+	if searchOut.Count != 1 || searchOut.Results[0].Document.ID != createdDoc.ID {
 		t.Fatalf("search_documents default expected only createdDoc, got %+v", searchOut)
 	}
 	if searchOut.Results[0].Snippet == "" || len(searchOut.Results[0].MatchedHeadings) == 0 {
@@ -552,13 +561,16 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 	})
 	searchOut.Results = nil
 	_ = json.Unmarshal([]byte(searchWithOutdated.Content[0].(*mcp.TextContent).Text), &searchOut)
-	if searchOut.Total != 2 {
-		t.Fatalf("search_documents include_outdated=true expected 2 results, got %d", searchOut.Total)
+	if searchOut.Count != 2 {
+		t.Fatalf("search_documents include_outdated=true expected 2 results, got %d", searchOut.Count)
 	}
 	sawSearchOutdatedWarn := false
 	for _, r := range searchOut.Results {
 		if r.Document.ID == outdatedDoc.ID && strings.Contains(r.OutdatedWarning, "OUTDATED") {
 			sawSearchOutdatedWarn = true
+		}
+		if r.Document.OutdatedWarning != "" {
+			t.Fatalf("outdated_warning duplicated on nested document of result %d", r.Document.ID)
 		}
 	}
 	if !sawSearchOutdatedWarn {
@@ -720,7 +732,7 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 	})
 	searchOut.Results = nil
 	_ = json.Unmarshal([]byte(afterDelSearch.Content[0].(*mcp.TextContent).Text), &searchOut)
-	if searchOut.Total != 0 {
+	if searchOut.Count != 0 {
 		t.Fatalf("expected deleted doc absent from FTS5 search, got %+v", searchOut)
 	}
 

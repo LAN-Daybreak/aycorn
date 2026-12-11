@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Heading represents a Markdown ATX heading with its deterministic GitHub-style slug.
@@ -23,63 +25,52 @@ var (
 	reEmphasisMarkers = regexp.MustCompile(`(\*\*|__|\*|_|~~)`)
 )
 
-// latinDecompose maps common precomposed Latin characters with diacritics to
-// their ASCII base equivalents so SlugifyHeading matches JavaScript's
-// String.prototype.normalize("NFKD").replace(/[\u0300-\u036f]/g, "") without
-// pulling in an external Unicode normalization dependency.
-var latinDecompose = map[rune]string{
-	'À': "a", 'Á': "a", 'Â': "a", 'Ã': "a", 'Ä': "a", 'Å': "a", 'Ā': "a", 'Ă': "a", 'Ą': "a",
-	'à': "a", 'á': "a", 'â': "a", 'ã': "a", 'ä': "a", 'å': "a", 'ā': "a", 'ă': "a", 'ą': "a",
-	'Ç': "c", 'Ć': "c", 'Ĉ': "c", 'Ċ': "c", 'Č': "c",
-	'ç': "c", 'ć': "c", 'ĉ': "c", 'ċ': "c", 'č': "c",
-	'Ď': "d", 'ď': "d",
-	'È': "e", 'É': "e", 'Ê': "e", 'Ë': "e", 'Ē': "e", 'Ĕ': "e", 'Ė': "e", 'Ę': "e", 'Ě': "e",
-	'è': "e", 'é': "e", 'ê': "e", 'ë': "e", 'ē': "e", 'ĕ': "e", 'ė': "e", 'ę': "e", 'ě': "e",
-	'Ĝ': "g", 'Ğ': "g", 'Ġ': "g", 'Ģ': "g",
-	'ĝ': "g", 'ğ': "g", 'ġ': "g", 'ģ': "g",
-	'Ĥ': "h", 'ĥ': "h",
-	'Ì': "i", 'Í': "i", 'Î': "i", 'Ï': "i", 'Ĩ': "i", 'Ī': "i", 'Ĭ': "i", 'Į': "i", 'İ': "i",
-	'ì': "i", 'í': "i", 'î': "i", 'ï': "i", 'ĩ': "i", 'ī': "i", 'ĭ': "i", 'į': "i",
-	'Ĵ': "j", 'ĵ': "j",
-	'Ķ': "k", 'ķ': "k",
-	'Ĺ': "l", 'Ļ': "l", 'Ľ': "l", 'ĺ': "l", 'ļ': "l", 'ľ': "l",
-	'Ñ': "n", 'Ń': "n", 'Ņ': "n", 'Ň': "n",
-	'ñ': "n", 'ń': "n", 'ņ': "n", 'ň': "n",
-	'Ò': "o", 'Ó': "o", 'Ô': "o", 'Õ': "o", 'Ö': "o", 'Ō': "o", 'Ŏ': "o", 'Ő': "o",
-	'ò': "o", 'ó': "o", 'ô': "o", 'õ': "o", 'ö': "o", 'ō': "o", 'ŏ': "o", 'ő': "o",
-	'Ŕ': "r", 'Ŗ': "r", 'Ř': "r", 'ŕ': "r", 'ŗ': "r", 'ř': "r",
-	'Ś': "s", 'Ŝ': "s", 'Ş': "s", 'Š': "s", 'ś': "s", 'ŝ': "s", 'ş': "s", 'š': "s",
-	'Ţ': "t", 'Ť': "t", 'ţ': "t", 'ť': "t",
-	'Ù': "u", 'Ú': "u", 'Û': "u", 'Ü': "u", 'Ũ': "u", 'Ū': "u", 'Ŭ': "u", 'Ů': "u", 'Ű': "u", 'Ų': "u",
-	'ù': "u", 'ú': "u", 'û': "u", 'ü': "u", 'ũ': "u", 'ū': "u", 'ŭ': "u", 'ů': "u", 'ű': "u", 'ų': "u",
-	'Ŵ': "w", 'ŵ': "w",
-	'Ý': "y", 'Ÿ': "y", 'Ŷ': "y", 'ý': "y", 'ÿ': "y", 'ŷ': "y",
-	'Ź': "z", 'Ż': "z", 'Ž': "z", 'ź': "z", 'ż': "z", 'ž': "z",
+// foldText applies NFKD compatibility decomposition, drops combining
+// diacritical marks (U+0300..U+036F), and lowercases, mirroring the frontend's
+// text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+// (including JavaScript's context-sensitive final sigma).
+func foldText(text string) string {
+	runes := []rune(norm.NFKD.String(text))
+	kept := runes[:0]
+	for _, r := range runes {
+		if r < 0x0300 || r > 0x036f {
+			kept = append(kept, r)
+		}
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i, r := range kept {
+		if r == 'Σ' && isFinalSigma(kept, i) {
+			b.WriteRune('ς')
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+// isFinalSigma reports whether the capital sigma at runes[i] ends a word
+// (preceded by a cased letter, not followed by one): the Unicode Final_Sigma
+// context JavaScript's toLowerCase honours. Combining marks are already gone.
+func isFinalSigma(runes []rune, i int) bool {
+	return i > 0 && isCased(runes[i-1]) && (i+1 == len(runes) || !isCased(runes[i+1]))
+}
+
+func isCased(r rune) bool {
+	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r)
 }
 
 // SlugifyHeading computes a GitHub-style deterministic heading slug matching
 // the frontend's slugifyHeading in app/src/features/editor/document-headings.ts.
 func SlugifyHeading(text string) string {
 	var b strings.Builder
-	b.Grow(len(text))
 	lastDash := false
-
-	for _, r := range text {
-		// Strip combining diacritical marks (U+0300..U+036F).
-		if r >= 0x0300 && r <= 0x036f {
-			continue
-		}
-		if mapped, ok := latinDecompose[r]; ok {
-			b.WriteString(mapped)
-			lastDash = false
-			continue
-		}
-		lr := unicode.ToLower(r)
+	for _, r := range foldText(text) {
 		switch {
-		case unicode.IsLetter(lr) || unicode.IsNumber(lr):
-			b.WriteRune(lr)
+		case unicode.IsLetter(r) || unicode.IsNumber(r):
+			b.WriteRune(r)
 			lastDash = false
-		case unicode.IsSpace(lr) || lr == '-':
+		case unicode.IsSpace(r) || r == '-':
 			if b.Len() > 0 && !lastDash {
 				b.WriteByte('-')
 				lastDash = true
@@ -176,33 +167,17 @@ func parseHeadingEntries(lines []string) []headingEntry {
 		})
 	}
 
-	used := make(map[string]struct{}, len(raw))
+	// Mirrors deduplicateHeadingSlugs in app/src/features/editor/document-headings.ts.
+	used := make(map[string]bool, len(raw))
 	baseCounts := make(map[string]int, len(raw))
 	for i := range raw {
 		base := SlugifyHeading(raw[i].heading.Text)
 		candidate := base
 		count := baseCounts[base]
-		if count > 0 {
-			count++
-			if count < 2 {
-				count = 2
-			}
+		if count > 0 || used[candidate] {
+			count = max(count+1, 2)
 			candidate = base + "-" + strconv.Itoa(count)
-			for {
-				if _, taken := used[candidate]; !taken {
-					break
-				}
-				count++
-				candidate = base + "-" + strconv.Itoa(count)
-			}
-			baseCounts[base] = count
-		} else if _, taken := used[candidate]; taken {
-			count = 2
-			candidate = base + "-" + strconv.Itoa(count)
-			for {
-				if _, taken := used[candidate]; !taken {
-					break
-				}
+			for used[candidate] {
 				count++
 				candidate = base + "-" + strconv.Itoa(count)
 			}
@@ -210,7 +185,7 @@ func parseHeadingEntries(lines []string) []headingEntry {
 		} else {
 			baseCounts[base] = 1
 		}
-		used[candidate] = struct{}{}
+		used[candidate] = true
 		raw[i].heading.Slug = candidate
 	}
 	return raw
@@ -278,43 +253,37 @@ func ExtractSection(markdown, slug string) (string, bool) {
 }
 
 // MatchHeadings returns up to maxMatches headings in markdown whose heading
-// text or direct section body contains any of the given lowercased search
-// terms. Headings matching directly in their title are returned before body
-// matches. Always returns a non-nil slice.
+// text or direct section body contains any of the given search terms, compared
+// case- and diacritic-insensitively (like the FTS5 remove_diacritics index).
+// Headings matching directly in their title are returned before body matches.
+// Always returns a non-nil slice.
 func MatchHeadings(markdown string, terms []string, maxMatches int) []Heading {
-	if strings.TrimSpace(markdown) == "" || len(terms) == 0 || maxMatches <= 0 {
+	if strings.TrimSpace(markdown) == "" || maxMatches <= 0 {
 		return []Heading{}
 	}
 
-	cleanTerms := make([]string, 0, len(terms))
+	foldedTerms := make([]string, 0, len(terms))
 	for _, t := range terms {
-		lt := strings.ToLower(strings.TrimSpace(t))
-		if lt != "" {
-			cleanTerms = append(cleanTerms, lt)
+		if ft := foldText(strings.TrimSpace(t)); ft != "" {
+			foldedTerms = append(foldedTerms, ft)
 		}
 	}
-	if len(cleanTerms) == 0 {
+	if len(foldedTerms) == 0 {
 		return []Heading{}
 	}
-
-	lines := normalizeLineEndings(markdown)
-	entries := parseHeadingEntries(lines)
-	if len(entries) == 0 {
-		return []Heading{}
-	}
-
 	containsAny := func(s string) bool {
-		lower := strings.ToLower(s)
-		for _, term := range cleanTerms {
-			if strings.Contains(lower, term) {
+		folded := foldText(s)
+		for _, term := range foldedTerms {
+			if strings.Contains(folded, term) {
 				return true
 			}
 		}
 		return false
 	}
 
-	var titleMatches []Heading
-	var bodyMatches []Heading
+	lines := normalizeLineEndings(markdown)
+	entries := parseHeadingEntries(lines)
+	var titleMatches, bodyMatches []Heading
 	for i, e := range entries {
 		if containsAny(e.heading.Text) {
 			titleMatches = append(titleMatches, e.heading)
@@ -324,26 +293,17 @@ func MatchHeadings(markdown string, terms []string, maxMatches int) []Heading {
 		if i+1 < len(entries) {
 			endLine = entries[i+1].lineIdx
 		}
-		if e.lineIdx+1 < endLine {
-			body := strings.Join(lines[e.lineIdx+1:endLine], "\n")
-			if containsAny(body) {
-				bodyMatches = append(bodyMatches, e.heading)
-			}
+		if e.lineIdx+1 < endLine && containsAny(strings.Join(lines[e.lineIdx+1:endLine], "\n")) {
+			bodyMatches = append(bodyMatches, e.heading)
 		}
 	}
 
-	out := make([]Heading, 0, min(len(titleMatches)+len(bodyMatches), maxMatches))
-	for _, h := range titleMatches {
-		if len(out) >= maxMatches {
-			break
-		}
-		out = append(out, h)
+	out := append(titleMatches, bodyMatches...)
+	if len(out) > maxMatches {
+		out = out[:maxMatches]
 	}
-	for _, h := range bodyMatches {
-		if len(out) >= maxMatches {
-			break
-		}
-		out = append(out, h)
+	if out == nil {
+		return []Heading{}
 	}
 	return out
 }

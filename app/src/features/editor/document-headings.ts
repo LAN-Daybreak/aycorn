@@ -119,7 +119,11 @@ const stripMarkdownInline = (raw: string): string =>
     .replace(/(\*\*|__|\*|_|~~)/g, "")
     .trim();
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+// CommonMark fences, mirrored by parseHeadingEntries in
+// server/internal/plate/headings.go: a backtick fence's info string cannot
+// contain a backtick, and a closing fence carries no info string.
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const ATX_HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/;
 const YAML_KEY_LINE_RE = /^[A-Za-z0-9_.-]+\s*:/;
 
@@ -144,19 +148,20 @@ const extractMarkdownHeadings = (markdown: string): DocumentHeading[] => {
 
   for (let i = skipLeadingYamlFrontmatter(lines); i < lines.length; i++) {
     const line = lines[i];
-    const fenceMatch = FENCE_RE.exec(line);
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      if (!inFenceChar) {
-        inFenceChar = marker[0];
-        inFenceLen = marker.length;
-      } else if (marker[0] === inFenceChar && marker.length >= inFenceLen) {
+    if (inFenceChar) {
+      const marker = FENCE_CLOSE_RE.exec(line)?.[1];
+      if (marker && marker[0] === inFenceChar && marker.length >= inFenceLen) {
         inFenceChar = null;
         inFenceLen = 0;
       }
       continue;
     }
-    if (inFenceChar) continue;
+    const opener = FENCE_OPEN_RE.exec(line)?.[1];
+    if (opener) {
+      inFenceChar = opener[0];
+      inFenceLen = opener.length;
+      continue;
+    }
 
     const match = ATX_HEADING_RE.exec(line);
     if (!match) continue;

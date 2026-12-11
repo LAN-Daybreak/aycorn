@@ -1,5 +1,10 @@
 -- +goose Up
 
+-- No porter stemmer: Porter-1 stems "deploy" to "deploi" but "deployment" to
+-- "deploy", so stemmed prefix queries miss obvious matches. Plain unicode61
+-- with diacritic folding plus the "term"* prefix queries built by
+-- DocumentRepo.Search match deploy -> deployment and cafe -> café instead.
+
 -- +goose StatementBegin
 CREATE VIRTUAL TABLE document_fts USING fts5(
     title,
@@ -7,7 +12,7 @@ CREATE VIRTUAL TABLE document_fts USING fts5(
     markdown,
     content='document',
     content_rowid='id',
-    tokenize='porter unicode61'
+    tokenize='unicode61 remove_diacritics 2'
 );
 -- +goose StatementEnd
 

@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/waseem-polus/aycorn/server/internal/plate"
+)
 
 type Project struct {
 	ID    int
@@ -232,27 +236,19 @@ type DocumentFilters struct {
 	TaskID          int
 }
 
-type DocumentHeading struct {
-	Level int    `json:"level"`
-	Text  string `json:"text"`
-	Slug  string `json:"slug"`
-}
-
+// DocumentSearchOptions is a full-text query plus the same filters ListAll
+// accepts. Limit <= 0 means the service default.
 type DocumentSearchOptions struct {
-	Query           string
-	ProjectID       int
-	TagIDs          []int
-	TagNames        []string
-	Kind            string
-	IncludeOutdated bool
-	Limit           int
+	Query   string
+	Limit   int
+	Filters DocumentFilters
 }
 
 type DocumentSearchResult struct {
-	Document        DocumentSummary   `json:"document"`
-	Score           float64           `json:"score"`
-	Snippet         string            `json:"snippet"`
-	MatchedHeadings []DocumentHeading `json:"matchedHeadings"`
+	Document        DocumentSummary `json:"document"`
+	Score           float64         `json:"score"`
+	Snippet         string          `json:"snippet"`
+	MatchedHeadings []plate.Heading `json:"matchedHeadings"`
 }
 
 type DocumentDownload struct {
