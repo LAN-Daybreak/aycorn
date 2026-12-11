@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/waseem-polus/aycorn/server/internal/plate"
+)
 
 type Project struct {
 	ID    int
@@ -182,6 +186,82 @@ type ChecklistFacet struct {
 type Attachment struct {
 	ID          int
 	TaskID      int
+	Mime        string
+	Size        int
+	Data        []byte
+	TimeCreated string
+}
+
+type DocumentTag struct {
+	ID      int    `json:"id"`
+	Project int    `json:"project"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+}
+
+type DocumentLinkedTask struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type DocumentSummary struct {
+	ID           int                  `json:"id"`
+	Project      int                  `json:"project"`
+	Title        string               `json:"title"`
+	Kind         string               `json:"kind"`
+	FileName     string               `json:"fileName"`
+	Mime         string               `json:"mime"`
+	FileSize     int                  `json:"fileSize"`
+	IsOutdated   bool                 `json:"isOutdated"`
+	Tags         []DocumentTag        `json:"tags"`
+	LinkedTasks  []DocumentLinkedTask `json:"linkedTasks"`
+	TimeCreated  string               `json:"timeCreated"`
+	TimeModified string               `json:"timeModified"`
+}
+
+type Document struct {
+	DocumentSummary
+	Body     string `json:"body"`
+	Markdown string `json:"markdown"`
+}
+
+type DocumentFilters struct {
+	ProjectID       int
+	Search          string
+	TagIDs          []int
+	TagNames        []string
+	Kind            string
+	IncludeOutdated bool
+	Linked          string
+	TaskID          int
+}
+
+// DocumentSearchOptions is a full-text query plus the same filters ListAll
+// accepts. Limit <= 0 means the service default.
+type DocumentSearchOptions struct {
+	Query   string
+	Limit   int
+	Filters DocumentFilters
+}
+
+type DocumentSearchResult struct {
+	Document        DocumentSummary `json:"document"`
+	Score           float64         `json:"score"`
+	Snippet         string          `json:"snippet"`
+	MatchedHeadings []plate.Heading `json:"matchedHeadings"`
+}
+
+type DocumentDownload struct {
+	Kind     string
+	Title    string
+	FileName string
+	Mime     string
+	Data     []byte
+}
+
+type DocumentAttachment struct {
+	ID          int
+	DocumentID  int
 	Mime        string
 	Size        int
 	Data        []byte

@@ -444,3 +444,97 @@ CREATE TABLE attachment (
 );
 
 CREATE INDEX idx_attachment_task ON attachment(task);
+
+-- Added in migration 00017: project documents, tags, and document image attachments.
+CREATE TABLE document (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    project      INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    title        TEXT    NOT NULL,
+    kind         TEXT    NOT NULL DEFAULT 'markdown' CHECK (kind IN ('markdown', 'pdf')),
+    body         TEXT    NOT NULL DEFAULT '[]',
+    markdown     TEXT    NOT NULL DEFAULT '',
+    fileName     TEXT    NOT NULL DEFAULT '',
+    mime         TEXT    NOT NULL DEFAULT 'text/markdown',
+    fileSize     INTEGER NOT NULL DEFAULT 0,
+    fileData     BLOB,
+    isOutdated   INTEGER NOT NULL DEFAULT 0 CHECK (isOutdated IN (0, 1)),
+    timeCreated  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    timeModified TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE INDEX idx_document_project ON document(project);
+CREATE INDEX idx_document_project_outdated ON document(project, isOutdated);
+
+CREATE TRIGGER setDocumentTimeModified
+AFTER UPDATE ON document
+FOR EACH ROW
+WHEN NEW.timeModified IS OLD.timeModified
+BEGIN
+    UPDATE document SET timeModified = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TABLE document_tag (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    color   TEXT    NOT NULL DEFAULT 'gray',
+    UNIQUE(project, name COLLATE NOCASE)
+);
+
+CREATE TABLE document_tag_assignment (
+    document INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    tag      INTEGER NOT NULL REFERENCES document_tag(id) ON DELETE CASCADE,
+    PRIMARY KEY (document, tag)
+);
+
+CREATE INDEX idx_document_tag_assignment_tag ON document_tag_assignment(tag);
+
+CREATE TABLE document_attachment (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    document    INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    mime        TEXT    NOT NULL,
+    size        INTEGER NOT NULL,
+    data        BLOB    NOT NULL,
+    timeCreated TEXT    NOT NULL
+);
+
+CREATE INDEX idx_document_attachment_document ON document_attachment(document);
+
+-- Added in migration 00018: links between tasks and project documents.
+CREATE TABLE task_document (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task        INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+    document    INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    timeCreated TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE(task, document)
+);
+
+CREATE INDEX idx_task_document_task ON task_document(task);
+CREATE INDEX idx_task_document_document ON task_document(document);
+
+-- Added in migration 00019: full-text search index over project documents.
+CREATE VIRTUAL TABLE document_fts USING fts5(
+    title,
+    fileName,
+    markdown,
+    content='document',
+    content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER document_fts_ai AFTER INSERT ON document BEGIN
+    INSERT INTO document_fts(rowid, title, fileName, markdown)
+    VALUES (new.id, new.title, new.fileName, new.markdown);
+END;
+
+CREATE TRIGGER document_fts_ad AFTER DELETE ON document BEGIN
+    INSERT INTO document_fts(document_fts, rowid, title, fileName, markdown)
+    VALUES ('delete', old.id, old.title, old.fileName, old.markdown);
+END;
+
+CREATE TRIGGER document_fts_au AFTER UPDATE OF title, fileName, markdown ON document BEGIN
+    INSERT INTO document_fts(document_fts, rowid, title, fileName, markdown)
+    VALUES ('delete', old.id, old.title, old.fileName, old.markdown);
+    INSERT INTO document_fts(rowid, title, fileName, markdown)
+    VALUES (new.id, new.title, new.fileName, new.markdown);
+END;

@@ -108,23 +108,44 @@ import { TocElement } from "@/components/ui/toc-node";
 import { ToggleElement } from "@/components/ui/toggle-node";
 import { AutoformatKit } from "@/features/editor/plugins/autoformat-kit";
 
+// Disable single-$ inline math so currency prices ($0.40 ... $0.05) in
+// proposals and specs aren't mangled into KaTeX equations; $$...$$ display
+// equations continue to render normally.
+const remarkDisplayMath: Plugin = function (
+  this: ThisParameterType<typeof remarkMath>,
+) {
+  return remarkMath.call(this, { singleDollarTextMath: false });
+};
+
 const lowlight = createLowlight(common);
 
-const normalizeLocalAttachmentUrl = (src: string | null): string | null => {
-  if (!src) return null;
-  if (src.startsWith("/api/attachment/")) return src;
+const LOCAL_ATTACHMENT_PREFIXES = [
+  "/api/attachment/",
+  "/api/document/attachment/",
+] as const;
+
+const isLocalAttachmentPath = (pathname: string): boolean =>
+  LOCAL_ATTACHMENT_PREFIXES.some((prefix) => pathname.startsWith(prefix)) &&
+  !pathname.includes("..");
+
+/**
+ * Returns the URL an image node may load, or null. Allowed: this app's
+ * attachment endpoints and cross-origin https: images, matching the server's
+ * CSP `img-src 'self' data: blob: https:` (an http: image would be blocked).
+ */
+export const normalizeImageUrl = (src: string | null): string | null => {
+  const trimmed = src?.trim();
+  if (!trimmed) return null;
+  if (isLocalAttachmentPath(trimmed)) return trimmed;
   try {
-    const parsed = new URL(src, window.location.origin);
-    if (
-      parsed.origin === window.location.origin &&
-      parsed.pathname.startsWith("/api/attachment/")
-    ) {
-      return parsed.pathname;
+    const parsed = new URL(trimmed, window.location.origin);
+    if (parsed.origin === window.location.origin) {
+      return isLocalAttachmentPath(parsed.pathname) ? parsed.pathname : null;
     }
+    return parsed.protocol === "https:" ? parsed.href : null;
   } catch {
     return null;
   }
-  return null;
 };
 
 const INDENT_TARGETS = [
@@ -223,7 +244,9 @@ export const BASE_EDITOR_PLUGINS = [
     },
   })),
   MarkdownPlugin.configure({
-    options: { remarkPlugins: [remarkGfm, remarkEmoji as Plugin, remarkMath] },
+    options: {
+      remarkPlugins: [remarkGfm, remarkEmoji as Plugin, remarkDisplayMath],
+    },
   }),
   EquationPlugin.withComponent(EquationElement),
   InlineEquationPlugin.withComponent(InlineEquationElement),
@@ -237,7 +260,7 @@ export const BASE_EDITOR_PLUGINS = [
         deserializer: {
           rules: [{ validNodeName: "IMG" }],
           parse: ({ element, type }) => {
-            const url = normalizeLocalAttachmentUrl(
+            const url = normalizeImageUrl(
               element.getAttribute("src"),
             );
             if (!url) return;

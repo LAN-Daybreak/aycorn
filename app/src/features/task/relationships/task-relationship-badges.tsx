@@ -5,13 +5,14 @@ import {
   HoverCardContent,
 } from "@/components/ui/hover-card";
 import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
-import { LinkIcon } from "lucide-react";
+import { FileTextIcon, LinkIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   stageStrokeClass,
   stageBadgeClass,
   stageCalendarBadgeClass,
 } from "@/features/stage/stage-palette";
+import { useTaskDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
 import { useTaskRelationshipsQuery } from "@/features/task/relationships/queries/useTaskRelationships";
 import {
   groupRelationshipsByType,
@@ -33,10 +34,39 @@ const headingFor = (type: TaskRelationshipType) =>
 
 export function TaskRelationshipBadges({ taskId }: { taskId: number }) {
   const { data: relationships } = useTaskRelationshipsQuery(taskId);
+  const { data: linkedDocs = [] } = useTaskDocumentsQuery(taskId);
   const groups = groupRelationshipsByType(relationships ?? []);
 
   return (
     <>
+      {linkedDocs.length > 0 && (
+        <HoverCard>
+          <HoverCardTrigger asChild>
+            <Badge className={stageBadgeClass("blue")} tabIndex={0}>
+              <FileTextIcon className="size-3" />
+              <span className={stageCalendarBadgeClass("blue")}>
+                {linkedDocs.length}
+              </span>
+            </Badge>
+          </HoverCardTrigger>
+          <HoverCardContent className="w-56 p-3">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <FileTextIcon className="size-3.5 text-primary" />
+              Documents
+            </div>
+            <div className="flex flex-col gap-1 mt-2">
+              {linkedDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="break-words text-xs text-muted-foreground"
+                >
+                  {doc.title || "Untitled Document"}
+                </div>
+              ))}
+            </div>
+          </HoverCardContent>
+        </HoverCard>
+      )}
       {groups.map((group) => (
         <HoverCard key={group.key}>
           <HoverCardTrigger asChild>

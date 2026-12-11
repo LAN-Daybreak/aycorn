@@ -4,6 +4,7 @@ import type {
   BulkResult,
   ChecklistDetails,
 } from "@/types/types";
+import { invalidateTaskLinkedDocuments } from "@/features/documents/queries/useDocumentsQuery";
 import { apiArray, apiJson } from "@/utils/api";
 
 export function useProjectChecklistsQuery(
@@ -41,6 +42,7 @@ export function useTaskTransferMutation() {
     queryClient.invalidateQueries({ queryKey: ["taskFacets"] });
     queryClient.invalidateQueries({ queryKey: ["projectChecklists"] });
     queryClient.invalidateQueries({ queryKey: ["allTasksForRelationship"] });
+    invalidateTaskLinkedDocuments(queryClient);
     for (const id of ids) {
       queryClient.invalidateQueries({ queryKey: ["task", id] });
       queryClient.invalidateQueries({ queryKey: ["taskRelationships", id] });

@@ -21,12 +21,14 @@ import type { PlateEditor } from "platejs/react";
 import { toast } from "sonner";
 
 import { Editor, EditorContainer } from "@/components/ui/editor";
+import { EditorDocumentSectionPickerContext } from "@/features/editor/document-section-picker-context";
 import {
   BASE_EDITOR_PLUGINS,
   DESKTOP_EDITOR_PLUGINS,
 } from "@/features/editor/editor-plugins";
 import { EditorImageUploadContext } from "@/features/editor/image-upload-context";
 import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
+import { restoreEditorSelection } from "@/features/editor/transforms";
 import {
   ACCEPTED_IMAGE_ACCEPT,
   ACCEPTED_IMAGE_MIME_TYPES,
@@ -69,31 +71,27 @@ const extractImageFiles = (dataTransfer: DataTransfer | null): File[] => {
   return files;
 };
 
-const hasDraggedFiles = (dataTransfer: DataTransfer | null): boolean => {
+const extractNonImageFiles = (dataTransfer: DataTransfer | null): File[] => {
+  if (!dataTransfer?.files || dataTransfer.files.length === 0) return [];
+  return Array.from(dataTransfer.files).filter((file) => !isImageLikeFile(file));
+};
+
+const hasDraggedFiles = (
+  dataTransfer: DataTransfer | null,
+  acceptDocuments: boolean,
+): boolean => {
   if (!dataTransfer) return false;
   if (dataTransfer.items && dataTransfer.items.length > 0) {
     for (const item of Array.from(dataTransfer.items)) {
-      if (item.kind === "file" && (!item.type || item.type.startsWith("image/"))) {
+      if (item.kind !== "file") continue;
+      if (acceptDocuments) return true;
+      if (!item.type || item.type.startsWith("image/")) {
         return true;
       }
     }
     return false;
   }
   return Array.from(dataTransfer.types).includes("Files");
-};
-
-// Restores the caret saved before focus left the editor (e.g. the file picker).
-const restoreSelection = (
-  editor: PlateEditor,
-  savedSelection: TRange | null,
-) => {
-  if (
-    savedSelection &&
-    editor.api.hasPath(savedSelection.anchor.path) &&
-    editor.api.hasPath(savedSelection.focus.path)
-  ) {
-    editor.tf.select(savedSelection);
-  }
 };
 
 // Intrinsic pixel width, so small images aren't stretched to the editor width
@@ -123,7 +121,7 @@ const insertUploadedImage = (
   };
 
   editor.tf.withoutNormalizing(() => {
-    restoreSelection(editor, savedSelection);
+    restoreEditorSelection(editor, savedSelection);
 
     const currentBlock = editor.api.block();
     const shouldReplaceEmptyParagraph =
@@ -158,6 +156,9 @@ const insertUploadedImage = (
 
 export function RichEditor({
   taskId,
+  onUploadImage,
+  onDropDocumentFiles,
+  onOpenDocumentSectionPicker,
   initialValue = DEFAULT_VALUE,
   onDebounceChange,
   onEditorReady,
@@ -165,6 +166,9 @@ export function RichEditor({
   className = "",
 }: {
   taskId?: number;
+  onUploadImage?: (file: File) => Promise<{ url: string }>;
+  onDropDocumentFiles?: (files: File[]) => void;
+  onOpenDocumentSectionPicker?: (savedSelection: TRange | null) => void;
   initialValue?: Value;
   onDebounceChange?: (value: Value) => void;
   onEditorReady?: (editor: PlateEditor) => void;
@@ -192,11 +196,16 @@ export function RichEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedSelectionRef = useRef<TRange | null>(null);
   const taskIdRef = useRef(taskId);
+  const onUploadImageRef = useRef(onUploadImage);
   const uploadMutateAsyncRef = useRef(upload.mutateAsync);
 
   useEffect(() => {
     taskIdRef.current = taskId;
   }, [taskId]);
+
+  useEffect(() => {
+    onUploadImageRef.current = onUploadImage;
+  }, [onUploadImage]);
 
   useEffect(() => {
     uploadMutateAsyncRef.current = upload.mutateAsync;
@@ -234,8 +243,9 @@ export function RichEditor({
   const uploadImageFiles = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
+      const customUpload = onUploadImageRef.current;
       const activeTaskId = taskIdRef.current;
-      if (!activeTaskId || activeTaskId <= 0) {
+      if (!customUpload && (!activeTaskId || activeTaskId <= 0)) {
         toast.error("Task is still being created — please try again in a moment.");
         return;
       }
@@ -271,7 +281,9 @@ export function RichEditor({
         for (const file of validFiles) {
           try {
             const [uploaded, width] = await Promise.all([
-              uploadMutateAsyncRef.current({ taskId: activeTaskId, file }),
+              customUpload
+                ? customUpload(file)
+                : uploadMutateAsyncRef.current({ taskId: activeTaskId!, file }),
               readImageWidth(file),
             ]);
             if (!isMountedRef.current) return;
@@ -283,7 +295,7 @@ export function RichEditor({
             );
             savedSelectionRef.current = editor.selection;
           } catch {
-            // useAttachmentMutation.onError already surfaces the server error toast.
+            // Upload mutation onError already surfaces the server error toast.
           }
         }
       } finally {
@@ -301,11 +313,11 @@ export function RichEditor({
   // The slash menu leaves focus on the drawer/page once the picker opens;
   // return it to the saved caret whether a file was chosen or not.
   const refocusEditor = useCallback(() => {
-    restoreSelection(editor, savedSelectionRef.current);
+    restoreEditorSelection(editor, savedSelectionRef.current);
     editor.tf.focus();
   }, [editor]);
 
-  const hasImageUpload = taskId !== undefined;
+  const hasImageUpload = taskId !== undefined || onUploadImage !== undefined;
 
   useEffect(() => {
     const input = fileInputRef.current;
@@ -334,8 +346,11 @@ export function RichEditor({
   };
 
   const handleDragOverCapture = (e: DragEvent<HTMLDivElement>) => {
-    if (!hasImageUpload) return;
-    if (!hasDraggedFiles(e.dataTransfer)) return;
+    const acceptsFiles = hasImageUpload || onDropDocumentFiles !== undefined;
+    if (!acceptsFiles) return;
+    if (!hasDraggedFiles(e.dataTransfer, onDropDocumentFiles !== undefined)) {
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     if (!isDragOver) setIsDragOver(true);
@@ -347,22 +362,33 @@ export function RichEditor({
     }
   };
 
+  // Images upload into the editor; every other file goes to
+  // `onDropDocumentFiles`, whose owner validates it (one set of document
+  // rules for the whole task). The drop never reaches ancestors.
   const handleDropCapture = (e: DragEvent<HTMLDivElement>) => {
     setIsDragOver(false);
-    if (!hasImageUpload) return;
+    const acceptsFiles = hasImageUpload || onDropDocumentFiles !== undefined;
+    if (!acceptsFiles) return;
     const rawFiles = e.dataTransfer?.files;
     if (!rawFiles || rawFiles.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const imageFiles = extractImageFiles(e.dataTransfer);
-    if (imageFiles.length === 0) {
-      toast.error(
-        "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
-      );
+
+    const imageFiles = hasImageUpload ? extractImageFiles(e.dataTransfer) : [];
+    const otherFiles = extractNonImageFiles(e.dataTransfer);
+
+    if (imageFiles.length > 0) {
+      savedSelectionRef.current = editor.selection;
+      void uploadImageFiles(imageFiles);
+    }
+    if (otherFiles.length === 0) return;
+    if (onDropDocumentFiles) {
+      onDropDocumentFiles(otherFiles);
       return;
     }
-    savedSelectionRef.current = editor.selection;
-    void uploadImageFiles(imageFiles);
+    toast.error(
+      "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
+    );
   };
 
   const imageUploadContextValue = useMemo(
@@ -370,37 +396,55 @@ export function RichEditor({
     [hasImageUpload, openImagePicker],
   );
 
+  const openDocumentSectionPicker = useCallback(() => {
+    if (!onOpenDocumentSectionPicker) return;
+    savedSelectionRef.current = editor.selection;
+    onOpenDocumentSectionPicker(editor.selection);
+  }, [editor, onOpenDocumentSectionPicker]);
+
+  const docSectionPickerContextValue = useMemo(
+    () => ({
+      hasDocumentLinkPicker: onOpenDocumentSectionPicker !== undefined,
+      openDocumentSectionPicker,
+    }),
+    [onOpenDocumentSectionPicker, openDocumentSectionPicker],
+  );
+
   return (
     <EditorImageUploadContext.Provider value={imageUploadContextValue}>
-      {hasImageUpload && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ACCEPTED_IMAGE_ACCEPT}
-          multiple
-          aria-label="Upload image"
-          tabIndex={-1}
-          className="sr-only"
-          onChange={handleFileInputChange}
-        />
-      )}
-      <Plate editor={editor} onChange={({ value }) => setValue(value)}>
-        <EditorContainer
-          className={cn(
-            "h-auto transition-colors",
-            isDragOver && "rounded-md bg-accent/30 ring-2 ring-ring/60",
-          )}
-          onPasteCapture={handlePasteCapture}
-          onDragOverCapture={handleDragOverCapture}
-          onDragLeave={handleDragLeave}
-          onDropCapture={handleDropCapture}
-        >
-          <Editor
-            placeholder="Type or press '/' for commands..."
-            className={cn("h-auto min-h-64 pb-16", className)}
+      <EditorDocumentSectionPickerContext.Provider
+        value={docSectionPickerContextValue}
+      >
+        {hasImageUpload && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPTED_IMAGE_ACCEPT}
+            multiple
+            aria-label="Upload image"
+            tabIndex={-1}
+            className="sr-only"
+            onChange={handleFileInputChange}
           />
-        </EditorContainer>
-      </Plate>
+        )}
+        <Plate editor={editor} onChange={({ value }) => setValue(value)}>
+          <EditorContainer
+            className={cn(
+              "h-auto transition-colors",
+              isDragOver && "rounded-md bg-accent/30 ring-2 ring-ring/60",
+            )}
+            onPasteCapture={handlePasteCapture}
+            onDragOverCapture={handleDragOverCapture}
+            onDragLeave={handleDragLeave}
+            onDropCapture={handleDropCapture}
+          >
+            <Editor
+              placeholder="Type or press '/' for commands..."
+              className={cn("h-auto min-h-64 pb-16", className)}
+            />
+          </EditorContainer>
+        </Plate>
+      </EditorDocumentSectionPickerContext.Provider>
     </EditorImageUploadContext.Provider>
   );
 }

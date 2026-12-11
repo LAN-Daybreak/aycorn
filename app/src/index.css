@@ -231,4 +231,11 @@
   .selection-area-container {
     z-index: 50 !important;
   }
+
+  [data-heading-highlight="true"] {
+    background-color: color-mix(in oklch, var(--highlight) 35%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in oklch, var(--highlight) 35%, transparent);
+    border-radius: var(--radius-sm);
+    transition: background-color 400ms ease, box-shadow 400ms ease;
+  }
 }

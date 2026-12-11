@@ -1,11 +1,16 @@
 import { useContext, useRef, useState } from "react";
-import type { Value } from "platejs";
+import type { TRange, Value } from "platejs";
 import type { PlateEditor } from "platejs/react";
 import { serializeMd } from "@platejs/markdown";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/utils/clipboard";
 import { TaskContext } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
+import {
+  insertDocumentLinkIntoEditor,
+  restoreEditorSelection,
+  type InsertDocumentLinkOptions,
+} from "@/features/editor/transforms";
 import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import { extractPlainText } from "@/features/task/task-utils";
 import type { Task } from "@/types/types";
@@ -81,6 +86,26 @@ export function useTaskEditorActions(projectId: number) {
     if (editorRef.current) persistBody(editorRef.current.children);
   };
 
+  /** Returns false when the task editor isn't mounted yet (nothing inserted). */
+  const insertDocumentLink = (
+    url: string,
+    label: string,
+    options?: InsertDocumentLinkOptions,
+  ): boolean => {
+    if (!editorRef.current) return false;
+    insertDocumentLinkIntoEditor(editorRef.current, url, label, options);
+    setTask({ ...task, Body: persistBody(editorRef.current.children) });
+    return true;
+  };
+
+  /** Returns focus to the editor (at `savedSelection` when still valid). */
+  const focusEditor = (savedSelection: TRange | null = null) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    restoreEditorSelection(editor, savedSelection);
+    editor.tf.focus();
+  };
+
   return {
     task,
     deleteTask,
@@ -92,5 +117,7 @@ export function useTaskEditorActions(projectId: number) {
     handleEditorReady,
     resetEditor,
     commitPendingBody,
+    insertDocumentLink,
+    focusEditor,
   };
 }
