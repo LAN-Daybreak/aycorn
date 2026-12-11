@@ -20,11 +20,15 @@ export type GraphTransform = {
 };
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-const REPULSION_STRENGTH = 5400;
-const GRAVITY_STRENGTH = 0.018;
+const REPULSION_STRENGTH = 13500;
+const GRAVITY_STRENGTH = 0.01;
 const DAMPING = 0.82;
 const MAX_SPEED = 24;
 const MIN_DIST = 6;
+// Approximate bounding envelope for a node + its centered label below it so
+// closely linked nodes don't stack labels on top of each other.
+const LABEL_BOX_X = 156;
+const LABEL_BOX_Y = 68;
 export const GRAPH_SETTLE_ENERGY = 0.04;
 export const GRAPH_MIN_SCALE = 0.25;
 export const GRAPH_MAX_SCALE = 2.5;
@@ -33,10 +37,10 @@ const EDGE_SPRING: Record<
   DocumentLinkType,
   { length: number; stiffness: number }
 > = {
-  sequence: { length: 118, stiffness: 0.065 },
-  parent_child: { length: 122, stiffness: 0.058 },
-  relates_to: { length: 148, stiffness: 0.036 },
-  references: { length: 152, stiffness: 0.03 },
+  sequence: { length: 185, stiffness: 0.055 },
+  parent_child: { length: 195, stiffness: 0.05 },
+  relates_to: { length: 225, stiffness: 0.032 },
+  references: { length: 235, stiffness: 0.028 },
 };
 
 export const computeNodeRadius = (
@@ -80,7 +84,7 @@ export const initForceLayout = (
       return;
     }
 
-    const r = 56 * Math.sqrt(index + 1);
+    const r = 96 * Math.sqrt(index + 1);
     const angle = index * GOLDEN_ANGLE;
     next.set(node.id, {
       id: node.id,
@@ -135,16 +139,31 @@ export const stepForceLayout = (
         distSq = MIN_DIST * MIN_DIST;
       }
       const dist = Math.max(Math.sqrt(distSq), MIN_DIST);
-      const minSpacing = a.radius + b.radius + 26;
+      const minSpacing = a.radius + b.radius + 64;
       const force =
         REPULSION_STRENGTH / (dist * dist) +
-        (dist < minSpacing ? (minSpacing - dist) * 0.25 : 0);
+        (dist < minSpacing ? (minSpacing - dist) * 0.28 : 0);
       const nx = dx / dist;
       const ny = dy / dist;
       fx[i] -= nx * force;
       fy[i] -= ny * force;
       fx[j] += nx * force;
       fy[j] += ny * force;
+
+      // Extra anisotropic separation when node label envelopes overlap.
+      const overlapX = LABEL_BOX_X - Math.abs(dx);
+      const overlapY = LABEL_BOX_Y - Math.abs(dy);
+      if (overlapX > 0 && overlapY > 0) {
+        if (overlapX < overlapY) {
+          const pushX = (dx >= 0 ? 1 : -1) * overlapX * 0.14;
+          fx[i] -= pushX;
+          fx[j] += pushX;
+        } else {
+          const pushY = (dy >= 0 ? 1 : -1) * overlapY * 0.18;
+          fy[i] -= pushY;
+          fy[j] += pushY;
+        }
+      }
     }
   }
 
@@ -241,10 +260,10 @@ export const computeFitTransform = (
 
   for (const node of layout.values()) {
     if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) continue;
-    minX = Math.min(minX, node.x - node.radius - 32);
-    maxX = Math.max(maxX, node.x + node.radius + 32);
-    minY = Math.min(minY, node.y - node.radius - 20);
-    maxY = Math.max(maxY, node.y + node.radius + 28);
+    minX = Math.min(minX, node.x - node.radius - 92);
+    maxX = Math.max(maxX, node.x + node.radius + 92);
+    minY = Math.min(minY, node.y - node.radius - 28);
+    maxY = Math.max(maxY, node.y + node.radius + 44);
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {

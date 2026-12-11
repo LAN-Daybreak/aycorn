@@ -338,6 +338,8 @@ erDiagram
 func TestIsSafeLinkURLRejectsOpenRedirects(t *testing.T) {
 	cases := map[string]bool{
 		"/document/42#intro":    true,
+		"#overview":             true,
+		"#":                     false,
 		"https://example.com/x": true,
 		"//evil.example/x":      false,
 		`/\evil.example/x`:      false,

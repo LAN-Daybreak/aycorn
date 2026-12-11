@@ -497,9 +497,13 @@ func isSafeLinkURL(raw string) bool {
 	case "http", "https", "mailto", "tel":
 		return true
 	case "":
-		// Allow safe single-slash root-relative internal links (e.g. /document/42#intro)
-		// while rejecting protocol-relative URLs (//evil.example), their encoded
-		// forms (/%2Fevil.example, /%5Cevil.example) and bare schemes.
+		// Allow in-document heading anchors (#overview) and safe single-slash
+		// root-relative internal links (/document/42#intro) while rejecting
+		// protocol-relative URLs (//evil.example), their encoded forms, and
+		// bare schemes.
+		if strings.HasPrefix(trimmed, "#") {
+			return len(trimmed) > 1
+		}
 		lower := strings.ToLower(trimmed)
 		return u.Host == "" &&
 			strings.HasPrefix(trimmed, "/") &&
