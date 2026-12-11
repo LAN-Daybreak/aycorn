@@ -14,14 +14,7 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/plate"
 )
 
-const (
-	defaultListDocumentsLimit   = 50
-	maxListDocumentsLimit       = 200
-	defaultSearchDocumentsLimit = services.DefaultDocumentSearchLimit
-	maxSearchDocumentsLimit     = services.MaxDocumentSearchLimit
-
-	outdatedDocumentWarning = "WARNING: This document has been marked OUTDATED. Treat its contents as potentially stale and verify against current code or up-to-date documents before relying on it."
-)
+const outdatedDocumentWarning = "WARNING: This document has been marked OUTDATED. Treat its contents as potentially stale and verify against current code or up-to-date documents before relying on it."
 
 type documentTagDTO struct {
 	ID    int    `json:"id"`
@@ -39,12 +32,6 @@ type projectDocumentTagDTO struct {
 type documentLinkedTaskDTO struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
-}
-
-type documentHeadingDTO struct {
-	Level int    `json:"level"`
-	Text  string `json:"text"`
-	Slug  string `json:"slug"`
 }
 
 type documentSummaryDTO struct {
@@ -111,30 +98,6 @@ func toDocumentSummaryDTO(d models.DocumentSummary) documentSummaryDTO {
 	return dto
 }
 
-func toHeadingDTOs(headings []plate.Heading) []documentHeadingDTO {
-	out := make([]documentHeadingDTO, 0, len(headings))
-	for _, h := range headings {
-		out = append(out, documentHeadingDTO{
-			Level: h.Level,
-			Text:  h.Text,
-			Slug:  h.Slug,
-		})
-	}
-	return out
-}
-
-func toModelHeadingDTOs(headings []models.DocumentHeading) []documentHeadingDTO {
-	out := make([]documentHeadingDTO, 0, len(headings))
-	for _, h := range headings {
-		out = append(out, documentHeadingDTO{
-			Level: h.Level,
-			Text:  h.Text,
-			Slug:  h.Slug,
-		})
-	}
-	return out
-}
-
 func registerDocumentTools(s *mcp.Server, deps Deps) {
 	if deps.DocumentService == nil {
 		return
@@ -148,10 +111,10 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		LinkedTaskID    int      `json:"linked_task_id,omitempty" jsonschema:"Optional task ID to list only documents linked to that task"`
 		Linked          string   `json:"linked,omitempty" jsonschema:"Optional link filter: 'all', 'linked', or 'unlinked'"`
 		IncludeOutdated bool     `json:"include_outdated,omitempty" jsonschema:"Include documents marked outdated (default false)"`
-		Limit           int      `json:"limit,omitempty" jsonschema:"Max documents to return (default 50, max 200)"`
+		Limit           int      `json:"limit,omitempty" jsonschema:"Max documents to return (default 50, max 200; values <= 0 use the default)"`
 	}
 	type listDocumentsOut struct {
-		Total     int                  `json:"total"`
+		Total     int                  `json:"total" jsonschema:"Number of documents matching the filters; may exceed len(documents) when limit truncates"`
 		Documents []documentSummaryDTO `json:"documents"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
@@ -165,18 +128,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		if in.LinkedTaskID < 0 {
 			return nil, listDocumentsOut{}, errors.New("linked_task_id must be a positive integer")
 		}
-		if in.Limit < 0 {
-			return nil, listDocumentsOut{}, errors.New("limit must be a positive integer")
-		}
-		limit := in.Limit
-		if limit == 0 {
-			limit = defaultListDocumentsLimit
-		}
-		if limit > maxListDocumentsLimit {
-			limit = maxListDocumentsLimit
-		}
-
-		docs, err := deps.DocumentService.ListAll(models.DocumentFilters{
+		docs, total, err := deps.DocumentService.ListAll(models.DocumentFilters{
 			ProjectID:       in.ProjectID,
 			Search:          strings.TrimSpace(in.Search),
 			TagNames:        in.Tags,
@@ -184,7 +136,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 			IncludeOutdated: in.IncludeOutdated,
 			Linked:          strings.TrimSpace(in.Linked),
 			TaskID:          in.LinkedTaskID,
-		}, limit)
+		}, in.Limit)
 		if errors.Is(err, sql.ErrNoRows) && in.ProjectID > 0 {
 			return nil, listDocumentsOut{}, fmt.Errorf("project %d not found", in.ProjectID)
 		}
@@ -196,7 +148,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		for _, d := range docs {
 			out = append(out, toDocumentSummaryDTO(d))
 		}
-		return nil, listDocumentsOut{Total: len(out), Documents: out}, nil
+		return nil, listDocumentsOut{Total: total, Documents: out}, nil
 	})
 
 	type getDocumentIn struct {
@@ -205,10 +157,10 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	}
 	type getDocumentOut struct {
 		documentSummaryDTO
-		Markdown    string               `json:"markdown"`
-		SectionSlug string               `json:"section_slug,omitempty"`
-		Notice      string               `json:"notice,omitempty"`
-		Headings    []documentHeadingDTO `json:"headings"`
+		Markdown    string          `json:"markdown"`
+		SectionSlug string          `json:"section_slug,omitempty"`
+		Notice      string          `json:"notice,omitempty"`
+		Headings    []plate.Heading `json:"headings"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_document",
@@ -228,7 +180,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 
 		out := getDocumentOut{
 			documentSummaryDTO: toDocumentSummaryDTO(doc.DocumentSummary),
-			Headings:           []documentHeadingDTO{},
+			Headings:           []plate.Heading{},
 		}
 
 		reqSlug := strings.TrimPrefix(strings.TrimSpace(in.SectionSlug), "#")
@@ -242,7 +194,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 			)
 		} else {
 			headings := plate.ExtractHeadings(doc.Markdown)
-			out.Headings = toHeadingDTOs(headings)
+			out.Headings = headings
 			if reqSlug != "" {
 				sec, ok := plate.ExtractSection(doc.Markdown, reqSlug)
 				if !ok {
@@ -282,17 +234,17 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		Tags            []string `json:"tags,omitempty" jsonschema:"Optional tag names (case-insensitive) to filter by"`
 		Kind            string   `json:"kind,omitempty" jsonschema:"Optional document kind filter: 'markdown' or 'pdf'"`
 		IncludeOutdated bool     `json:"include_outdated,omitempty" jsonschema:"Include documents marked outdated (default false)"`
-		Limit           int      `json:"limit,omitempty" jsonschema:"Max results to return (default 20, max 50)"`
+		Limit           int      `json:"limit,omitempty" jsonschema:"Max results to return (default 20, max 50; values <= 0 use the default)"`
 	}
 	type documentSearchResultDTO struct {
-		Document        documentSummaryDTO   `json:"document"`
-		Score           float64              `json:"score"`
-		Snippet         string               `json:"snippet"`
-		MatchedHeadings []documentHeadingDTO `json:"matched_headings"`
-		OutdatedWarning string               `json:"outdated_warning,omitempty"`
+		OutdatedWarning string             `json:"outdated_warning,omitempty"`
+		Document        documentSummaryDTO `json:"document"`
+		Score           float64            `json:"score"`
+		Snippet         string             `json:"snippet"`
+		MatchedHeadings []plate.Heading    `json:"matched_headings"`
 	}
 	type searchDocumentsOut struct {
-		Total   int                       `json:"total"`
+		Count   int                       `json:"count" jsonschema:"Number of results returned (at most limit)"`
 		Results []documentSearchResultDTO `json:"results"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
@@ -307,24 +259,15 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		if in.ProjectID < 0 {
 			return nil, searchDocumentsOut{}, errors.New("project_id must be a positive integer")
 		}
-		if in.Limit < 0 {
-			return nil, searchDocumentsOut{}, errors.New("limit must be a positive integer")
-		}
-		limit := in.Limit
-		if limit == 0 {
-			limit = defaultSearchDocumentsLimit
-		}
-		if limit > maxSearchDocumentsLimit {
-			limit = maxSearchDocumentsLimit
-		}
-
 		results, err := deps.DocumentService.Search(models.DocumentSearchOptions{
-			Query:           query,
-			ProjectID:       in.ProjectID,
-			TagNames:        in.Tags,
-			Kind:            strings.TrimSpace(in.Kind),
-			IncludeOutdated: in.IncludeOutdated,
-			Limit:           limit,
+			Query: query,
+			Limit: in.Limit,
+			Filters: models.DocumentFilters{
+				ProjectID:       in.ProjectID,
+				TagNames:        in.Tags,
+				Kind:            strings.TrimSpace(in.Kind),
+				IncludeOutdated: in.IncludeOutdated,
+			},
 		})
 		if errors.Is(err, sql.ErrNoRows) && in.ProjectID > 0 {
 			return nil, searchDocumentsOut{}, fmt.Errorf("project %d not found", in.ProjectID)
@@ -336,23 +279,23 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		out := make([]documentSearchResultDTO, 0, len(results))
 		for _, r := range results {
 			summary := toDocumentSummaryDTO(r.Document)
-			item := documentSearchResultDTO{
+			// Hoist the warning to the result level so it is stated once per hit.
+			warning := summary.OutdatedWarning
+			summary.OutdatedWarning = ""
+			out = append(out, documentSearchResultDTO{
+				OutdatedWarning: warning,
 				Document:        summary,
 				Score:           r.Score,
 				Snippet:         r.Snippet,
-				MatchedHeadings: toModelHeadingDTOs(r.MatchedHeadings),
-			}
-			if r.Document.IsOutdated {
-				item.OutdatedWarning = outdatedDocumentWarning
-			}
-			out = append(out, item)
+				MatchedHeadings: r.MatchedHeadings,
+			})
 		}
-		return nil, searchDocumentsOut{Total: len(out), Results: out}, nil
+		return nil, searchDocumentsOut{Count: len(out), Results: out}, nil
 	})
 
 	type documentWithHeadingsOut struct {
 		documentSummaryDTO
-		Headings []documentHeadingDTO `json:"headings"`
+		Headings []plate.Heading `json:"headings"`
 	}
 
 	type createDocumentIn struct {
@@ -394,7 +337,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 
 		return nil, documentWithHeadingsOut{
 			documentSummaryDTO: toDocumentSummaryDTO(doc.DocumentSummary),
-			Headings:           toHeadingDTOs(plate.ExtractHeadings(doc.Markdown)),
+			Headings:           plate.ExtractHeadings(doc.Markdown),
 		}, nil
 	})
 
@@ -410,7 +353,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "update_document",
-		Description: "Atomically update a document's title, Markdown content (replace or append), tags, or outdated flag. Markdown edits are rejected on PDF documents.",
+		Description: "Atomically update a document's title, Markdown content (replace or append), tags, or outdated flag. Markdown edits are rejected on PDF documents. Changing the title of a Markdown document also resets its download file_name to the slugified title (.md), replacing any custom file name.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in updateDocumentIn) (*mcp.CallToolResult, documentWithHeadingsOut, error) {
 		if in.DocumentID <= 0 {
@@ -432,9 +375,9 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 			return nil, documentWithHeadingsOut{}, friendlyToolError(err)
 		}
 
-		headings := []documentHeadingDTO{}
+		headings := []plate.Heading{}
 		if doc.Kind == "markdown" {
-			headings = toHeadingDTOs(plate.ExtractHeadings(doc.Markdown))
+			headings = plate.ExtractHeadings(doc.Markdown)
 		}
 		return nil, documentWithHeadingsOut{
 			documentSummaryDTO: toDocumentSummaryDTO(doc.DocumentSummary),

@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -64,15 +65,40 @@ func parseTagIDsForm(raw string) ([]int, error) {
 	return ids, nil
 }
 
-func parseIncludeOutdatedQuery(raw string) (bool, error) {
-	switch strings.TrimSpace(raw) {
-	case "", "false":
-		return false, nil
-	case "true":
-		return true, nil
-	default:
-		return false, fmt.Errorf("includeOutdated must be 'true' or 'false'")
+// parseDocumentFilters reads the document filter query params shared by the
+// project list and search endpoints.
+func parseDocumentFilters(q url.Values) (models.DocumentFilters, error) {
+	tagIDs, err := parseTagIDList(q["tagIds"])
+	if err != nil {
+		return models.DocumentFilters{}, err
 	}
+
+	var includeOutdated bool
+	switch strings.TrimSpace(q.Get("includeOutdated")) {
+	case "", "false":
+	case "true":
+		includeOutdated = true
+	default:
+		return models.DocumentFilters{}, fmt.Errorf("includeOutdated must be 'true' or 'false'")
+	}
+
+	var taskID int
+	if raw := strings.TrimSpace(q.Get("taskId")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return models.DocumentFilters{}, fmt.Errorf("taskId must be a positive integer")
+		}
+		taskID = parsed
+	}
+
+	return models.DocumentFilters{
+		Search:          q.Get("search"),
+		TagIDs:          tagIDs,
+		Kind:            strings.TrimSpace(q.Get("kind")),
+		IncludeOutdated: includeOutdated,
+		Linked:          strings.TrimSpace(q.Get("linked")),
+		TaskID:          taskID,
+	}, nil
 }
 
 func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
@@ -80,59 +106,29 @@ func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
-	tagIDs, err := parseTagIDList(q["tagIds"])
+	filters, err := parseDocumentFilters(r.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	includeOutdated, err := parseIncludeOutdatedQuery(q.Get("includeOutdated"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	var taskID int
-	if raw := strings.TrimSpace(q.Get("taskId")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed <= 0 {
-			http.Error(w, "taskId must be a positive integer", http.StatusBadRequest)
-			return
-		}
-		taskID = parsed
-	}
-
-	filters := models.DocumentFilters{
-		Search:          q.Get("search"),
-		TagIDs:          tagIDs,
-		Kind:            strings.TrimSpace(q.Get("kind")),
-		IncludeOutdated: includeOutdated,
-		Linked:          strings.TrimSpace(q.Get("linked")),
-		TaskID:          taskID,
-	}
-
 	docs, err := app.documentService.ListByProject(projectID, filters)
 	respondOK(w, docs, err)
 }
 
+// getProjectDocumentsSearch runs a ranked full-text search (q) within the
+// project, accepting the same filters as getProjectDocuments plus limit.
 func (app *app) getProjectDocumentsSearch(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := pathInt(w, r, "projectId")
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	tagIDs, err := parseTagIDList(q["tagIds"])
+	filters, err := parseDocumentFilters(q)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	includeOutdated, err := parseIncludeOutdatedQuery(q.Get("includeOutdated"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	filters.ProjectID = projectID
 
 	var limit int
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
@@ -144,16 +140,11 @@ func (app *app) getProjectDocumentsSearch(w http.ResponseWriter, r *http.Request
 		limit = parsed
 	}
 
-	opts := models.DocumentSearchOptions{
-		Query:           q.Get("q"),
-		ProjectID:       projectID,
-		TagIDs:          tagIDs,
-		Kind:            strings.TrimSpace(q.Get("kind")),
-		IncludeOutdated: includeOutdated,
-		Limit:           limit,
-	}
-
-	results, err := app.documentService.Search(opts)
+	results, err := app.documentService.Search(models.DocumentSearchOptions{
+		Query:   q.Get("q"),
+		Limit:   limit,
+		Filters: filters,
+	})
 	respondOK(w, results, err)
 }
 

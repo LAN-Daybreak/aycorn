@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 )
@@ -87,15 +88,6 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-func stringPlaceholders(vals []string) (string, []any) {
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(vals)), ",")
-	args := make([]any, len(vals))
-	for i, v := range vals {
-		args[i] = v
-	}
-	return placeholders, args
 }
 
 type docTagRow struct {
@@ -189,73 +181,92 @@ func (repo *DocumentRepo) hydrateSummaries(q sqlQuerier, docs []models.DocumentS
 	return nil
 }
 
-func (repo *DocumentRepo) ListByProject(projectID int, filters models.DocumentFilters) ([]models.DocumentSummary, error) {
-	filters.ProjectID = projectID
-	return repo.ListAll(filters, 0)
+// qualifiedSummaryColumns is documentSummaryColumns aliased to `d`, for
+// queries that join document_fts (whose title/fileName/markdown would clash).
+var qualifiedSummaryColumns = "d." + strings.ReplaceAll(documentSummaryColumns, ", ", ", d.")
+
+// withExtraScan appends extra destinations after the shared summary columns so
+// scanDocumentSummary stays the single scanner for every document list query.
+type withExtraScan struct {
+	rowScanner
+	extra []any
 }
 
-func (repo *DocumentRepo) ListAll(filters models.DocumentFilters, limit int) ([]models.DocumentSummary, error) {
-	query := `SELECT ` + documentSummaryColumns + ` FROM document WHERE 1=1`
-	args := []any{}
+func (s withExtraScan) Scan(dest ...any) error {
+	return s.rowScanner.Scan(append(dest, s.extra...)...)
+}
 
-	if filters.ProjectID > 0 {
-		query += ` AND project = ?`
-		args = append(args, filters.ProjectID)
+// appendDocumentFilters appends the WHERE predicates shared by ListAll and
+// Search; queries must alias document as d.
+func appendDocumentFilters(query string, args []any, f models.DocumentFilters) (string, []any) {
+	if f.ProjectID > 0 {
+		query += ` AND d.project = ?`
+		args = append(args, f.ProjectID)
 	}
-	if !filters.IncludeOutdated {
-		query += ` AND isOutdated = 0`
+	if !f.IncludeOutdated {
+		query += ` AND d.isOutdated = 0`
 	}
-	if filters.Kind != "" {
-		query += ` AND kind = ?`
-		args = append(args, filters.Kind)
+	if f.Kind != "" {
+		query += ` AND d.kind = ?`
+		args = append(args, f.Kind)
 	}
-	if s := strings.TrimSpace(filters.Search); s != "" {
+	if s := strings.TrimSpace(f.Search); s != "" {
 		pat := "%" + escapeLike(s) + "%"
-		query += ` AND (title LIKE ? ESCAPE '\' OR fileName LIKE ? ESCAPE '\' OR markdown LIKE ? ESCAPE '\')`
+		query += ` AND (d.title LIKE ? ESCAPE '\' OR d.fileName LIKE ? ESCAPE '\' OR d.markdown LIKE ? ESCAPE '\')`
 		args = append(args, pat, pat, pat)
 	}
-	if len(filters.TagIDs) > 0 {
-		placeholders, tagArgs := intIdPlaceholders(filters.TagIDs)
-		query += ` AND EXISTS (SELECT 1 FROM document_tag_assignment dta WHERE dta.document = document.id AND dta.tag IN (` + placeholders + `))`
+	if len(f.TagIDs) > 0 {
+		placeholders, tagArgs := intIdPlaceholders(f.TagIDs)
+		query += ` AND EXISTS (SELECT 1 FROM document_tag_assignment dta WHERE dta.document = d.id AND dta.tag IN (` + placeholders + `))`
 		args = append(args, tagArgs...)
 	}
-	if len(filters.TagNames) > 0 {
-		placeholders, tagArgs := stringPlaceholders(filters.TagNames)
+	if len(f.TagNames) > 0 {
+		placeholders, tagArgs := intIdPlaceholders(f.TagNames)
 		query += ` AND EXISTS (
 			SELECT 1
 			  FROM document_tag_assignment dta
 			  INNER JOIN document_tag dt ON dt.id = dta.tag
-			 WHERE dta.document = document.id
+			 WHERE dta.document = d.id
 			   AND dt.name COLLATE NOCASE IN (` + placeholders + `)
 		)`
 		args = append(args, tagArgs...)
 	}
-	switch filters.Linked {
+	switch f.Linked {
 	case "linked":
-		query += ` AND EXISTS (SELECT 1 FROM task_document td WHERE td.document = document.id)`
+		query += ` AND EXISTS (SELECT 1 FROM task_document td WHERE td.document = d.id)`
 	case "unlinked":
-		query += ` AND NOT EXISTS (SELECT 1 FROM task_document td WHERE td.document = document.id)`
+		query += ` AND NOT EXISTS (SELECT 1 FROM task_document td WHERE td.document = d.id)`
 	}
-	if filters.TaskID > 0 {
-		query += ` AND EXISTS (SELECT 1 FROM task_document td WHERE td.document = document.id AND td.task = ?)`
-		args = append(args, filters.TaskID)
+	if f.TaskID > 0 {
+		query += ` AND EXISTS (SELECT 1 FROM task_document td WHERE td.document = d.id AND td.task = ?)`
+		args = append(args, f.TaskID)
 	}
+	return query, args
+}
 
-	query += ` ORDER BY timeModified DESC, id DESC`
+// ListAll returns hydrated summaries matching filters, newest first, capped at
+// limit when limit > 0, plus the total number of matches before the cap.
+func (repo *DocumentRepo) ListAll(filters models.DocumentFilters, limit int) ([]models.DocumentSummary, int, error) {
+	query, args := appendDocumentFilters(
+		`SELECT `+qualifiedSummaryColumns+`, COUNT(*) OVER () FROM document d WHERE 1=1`, nil, filters,
+	)
+	query += ` ORDER BY d.timeModified DESC, d.id DESC`
 	if limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, limit)
 	}
-	query += `;`
 
-	docs, err := queryRows(repo.DB, scanDocumentSummary, query, args...)
+	total := 0
+	docs, err := queryRows(repo.DB, func(s rowScanner, d *models.DocumentSummary) error {
+		return scanDocumentSummary(withExtraScan{s, []any{&total}}, d)
+	}, query+`;`, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := repo.hydrateSummaries(repo.DB, docs); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return docs, nil
+	return docs, total, nil
 }
 
 // DocumentSearchRow pairs a hydrated DocumentSummary with its raw markdown
@@ -267,7 +278,16 @@ type DocumentSearchRow struct {
 	Snippet  string
 }
 
-const maxSearchTerms = 16
+const (
+	maxSearchTerms = 16
+	// FTS5 snippet highlight sentinels: control characters cannot collide with
+	// literal "<<"/">>" in document text (e.g. shell heredocs), so the body-vs-
+	// title snippet choice is exact. They become "<<"/">>" before returning.
+	snippetOpen  = "\x02"
+	snippetClose = "\x03"
+)
+
+var snippetMarkers = strings.NewReplacer(snippetOpen, "<<", snippetClose, ">>")
 
 // tokenizeSearchQuery extracts deduplicated Unicode alphanumeric tokens so any
 // user or agent query (including punctuation, quotes, colons, hyphens, or FTS5
@@ -281,7 +301,7 @@ func tokenizeSearchQuery(raw string) []string {
 		if cur.Len() == 0 {
 			return
 		}
-		tok := strings.ToLower(cur.String())
+		tok := cur.String()
 		cur.Reset()
 		if _, ok := seen[tok]; ok || len(terms) >= maxSearchTerms {
 			return
@@ -301,48 +321,23 @@ func tokenizeSearchQuery(raw string) []string {
 	return terms
 }
 
+// buildFTS5Query quotes each term (terms hold only letters/digits, so quoting
+// neutralises FTS5 syntax) and prefix-matches terms of two or more runes, so
+// "deploy" finds "deployment" while "C++" -> "c" stays an exact token match
+// instead of matching every word starting with c.
 func buildFTS5Query(terms []string, useOr bool) string {
 	quoted := make([]string, len(terms))
 	for i, t := range terms {
-		// Defensive quote escaping even though terms only contain letters/numbers.
-		escaped := strings.ReplaceAll(t, `"`, `""`)
-		quoted[i] = `"` + escaped + `"*`
+		quoted[i] = `"` + t + `"`
+		if utf8.RuneCountInString(t) >= 2 {
+			quoted[i] += `*`
+		}
 	}
+	sep := " "
 	if useOr {
-		return strings.Join(quoted, " OR ")
+		sep = " OR "
 	}
-	return strings.Join(quoted, " ")
-}
-
-func appendSearchFilterClauses(query string, args []any, opts models.DocumentSearchOptions) (string, []any) {
-	if opts.ProjectID > 0 {
-		query += ` AND d.project = ?`
-		args = append(args, opts.ProjectID)
-	}
-	if !opts.IncludeOutdated {
-		query += ` AND d.isOutdated = 0`
-	}
-	if opts.Kind != "" {
-		query += ` AND d.kind = ?`
-		args = append(args, opts.Kind)
-	}
-	if len(opts.TagIDs) > 0 {
-		placeholders, tagArgs := intIdPlaceholders(opts.TagIDs)
-		query += ` AND EXISTS (SELECT 1 FROM document_tag_assignment dta WHERE dta.document = d.id AND dta.tag IN (` + placeholders + `))`
-		args = append(args, tagArgs...)
-	}
-	if len(opts.TagNames) > 0 {
-		placeholders, tagArgs := stringPlaceholders(opts.TagNames)
-		query += ` AND EXISTS (
-			SELECT 1
-			  FROM document_tag_assignment dta
-			  INNER JOIN document_tag dt ON dt.id = dta.tag
-			 WHERE dta.document = d.id
-			   AND dt.name COLLATE NOCASE IN (` + placeholders + `)
-		)`
-		args = append(args, tagArgs...)
-	}
-	return query, args
+	return strings.Join(quoted, sep)
 }
 
 func extractPlainSnippet(title, fileName, markdown, needle string) string {
@@ -379,126 +374,67 @@ func extractPlainSnippet(title, fileName, markdown, needle string) string {
 }
 
 func (repo *DocumentRepo) searchFTS(ftsQuery string, opts models.DocumentSearchOptions) ([]DocumentSearchRow, error) {
-	query := `SELECT d.id, d.project, d.title, d.kind, d.fileName, d.mime, d.fileSize, d.isOutdated, d.timeCreated, d.timeModified,
-	                 d.markdown,
-	                 bm25(document_fts, 10.0, 5.0, 1.0) AS rank,
-	                 snippet(document_fts, 2, '<<', '>>', '...', 24) AS bodySnippet,
-	                 snippet(document_fts, -1, '<<', '>>', '...', 24) AS anySnippet
-	            FROM document_fts
-	            INNER JOIN document d ON d.id = document_fts.rowid
-	           WHERE document_fts MATCH ?`
-	args := []any{ftsQuery}
-	query, args = appendSearchFilterClauses(query, args, opts)
+	query, args := appendDocumentFilters(
+		`SELECT `+qualifiedSummaryColumns+`, d.markdown,
+		        bm25(document_fts, 10.0, 5.0, 1.0) AS rank,
+		        snippet(document_fts, 2, char(2), char(3), '...', 24),
+		        snippet(document_fts, -1, char(2), char(3), '...', 24)
+		   FROM document_fts
+		   INNER JOIN document d ON d.id = document_fts.rowid
+		  WHERE document_fts MATCH ?`,
+		[]any{ftsQuery},
+		opts.Filters,
+	)
 	query += ` ORDER BY rank ASC, d.timeModified DESC, d.id DESC LIMIT ?;`
 	args = append(args, opts.Limit)
 
-	type rawRow struct {
-		doc         models.DocumentSummary
-		markdown    string
-		rank        float64
-		bodySnippet string
-		anySnippet  string
-	}
-	rawRows, err := queryRows(
-		repo.DB,
-		func(s rowScanner, r *rawRow) error {
-			var outdated int
-			if err := s.Scan(
-				&r.doc.ID,
-				&r.doc.Project,
-				&r.doc.Title,
-				&r.doc.Kind,
-				&r.doc.FileName,
-				&r.doc.Mime,
-				&r.doc.FileSize,
-				&outdated,
-				&r.doc.TimeCreated,
-				&r.doc.TimeModified,
-				&r.markdown,
-				&r.rank,
-				&r.bodySnippet,
-				&r.anySnippet,
-			); err != nil {
-				return err
-			}
-			r.doc.IsOutdated = outdated != 0
-			r.doc.Tags = []models.DocumentTag{}
-			r.doc.LinkedTasks = []models.DocumentLinkedTask{}
-			return nil
-		},
-		query,
-		args...,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]DocumentSearchRow, len(rawRows))
-	for i, r := range rawRows {
-		score := -r.rank
-		if score <= 0 {
-			score = 0
+	return queryRows(repo.DB, func(s rowScanner, r *DocumentSearchRow) error {
+		var rank float64
+		var bodySnippet, anySnippet string
+		if err := scanDocumentSummary(
+			withExtraScan{s, []any{&r.Markdown, &rank, &bodySnippet, &anySnippet}}, &r.Document,
+		); err != nil {
+			return err
 		}
-		snip := r.bodySnippet
-		if !strings.Contains(snip, "<<") && r.anySnippet != "" {
-			snip = r.anySnippet
+		// bm25 is negative; more negative ranks better.
+		r.Score = max(-rank, 0)
+		// Prefer a highlighted body excerpt; fall back to the best-matching
+		// column (title/file name) when only those matched.
+		r.Snippet = bodySnippet
+		if !strings.Contains(bodySnippet, snippetOpen) {
+			r.Snippet = anySnippet
 		}
-		out[i] = DocumentSearchRow{
-			Document: r.doc,
-			Markdown: r.markdown,
-			Score:    score,
-			Snippet:  snip,
-		}
-	}
-	return out, nil
+		r.Snippet = snippetMarkers.Replace(r.Snippet)
+		return nil
+	}, query, args...)
 }
 
 func (repo *DocumentRepo) searchLikeFallback(rawQuery string, opts models.DocumentSearchOptions) ([]DocumentSearchRow, error) {
 	pat := "%" + escapeLike(rawQuery) + "%"
-	query := `SELECT d.id, d.project, d.title, d.kind, d.fileName, d.mime, d.fileSize, d.isOutdated, d.timeCreated, d.timeModified,
-	                 d.markdown
-	            FROM document d
-	           WHERE (d.title LIKE ? ESCAPE '\' OR d.fileName LIKE ? ESCAPE '\' OR d.markdown LIKE ? ESCAPE '\')`
-	args := []any{pat, pat, pat}
-	query, args = appendSearchFilterClauses(query, args, opts)
+	query, args := appendDocumentFilters(
+		`SELECT `+qualifiedSummaryColumns+`, d.markdown
+		   FROM document d
+		  WHERE (d.title LIKE ? ESCAPE '\' OR d.fileName LIKE ? ESCAPE '\' OR d.markdown LIKE ? ESCAPE '\')`,
+		[]any{pat, pat, pat},
+		opts.Filters,
+	)
 	query += ` ORDER BY CASE WHEN d.title LIKE ? ESCAPE '\' THEN 0 WHEN d.fileName LIKE ? ESCAPE '\' THEN 1 ELSE 2 END ASC, d.timeModified DESC, d.id DESC LIMIT ?;`
 	args = append(args, pat, pat, opts.Limit)
 
-	rawRows, err := queryRows(
-		repo.DB,
-		func(s rowScanner, r *DocumentSearchRow) error {
-			var outdated int
-			if err := s.Scan(
-				&r.Document.ID,
-				&r.Document.Project,
-				&r.Document.Title,
-				&r.Document.Kind,
-				&r.Document.FileName,
-				&r.Document.Mime,
-				&r.Document.FileSize,
-				&outdated,
-				&r.Document.TimeCreated,
-				&r.Document.TimeModified,
-				&r.Markdown,
-			); err != nil {
-				return err
-			}
-			r.Document.IsOutdated = outdated != 0
-			r.Document.Tags = []models.DocumentTag{}
-			r.Document.LinkedTasks = []models.DocumentLinkedTask{}
-			r.Score = 1.0
-			r.Snippet = extractPlainSnippet(r.Document.Title, r.Document.FileName, r.Markdown, rawQuery)
-			return nil
-		},
-		query,
-		args...,
-	)
-	return rawRows, err
+	return queryRows(repo.DB, func(s rowScanner, r *DocumentSearchRow) error {
+		if err := scanDocumentSummary(withExtraScan{s, []any{&r.Markdown}}, &r.Document); err != nil {
+			return err
+		}
+		r.Score = 1.0
+		r.Snippet = extractPlainSnippet(r.Document.Title, r.Document.FileName, r.Markdown, rawQuery)
+		return nil
+	}, query, args...)
 }
 
 // Search performs BM25-ranked FTS5 search across documents with safe query
 // tokenization, AND-then-OR fallback, punctuation-only LIKE fallback, and
-// set-based hydration of tags and linked tasks.
+// set-based hydration of tags and linked tasks. It also returns the query terms
+// used, for heading matching.
 func (repo *DocumentRepo) Search(opts models.DocumentSearchOptions) ([]DocumentSearchRow, []string, error) {
 	trimmed := strings.TrimSpace(opts.Query)
 	if trimmed == "" {
@@ -510,38 +446,29 @@ func (repo *DocumentRepo) Search(opts models.DocumentSearchOptions) ([]DocumentS
 		rows []DocumentSearchRow
 		err  error
 	)
-
-	if len(terms) > 0 {
-		rows, err = repo.searchFTS(buildFTS5Query(terms, false), opts)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(rows) == 0 && len(terms) > 1 {
-			rows, err = repo.searchFTS(buildFTS5Query(terms, true), opts)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-	} else {
+	switch {
+	case len(terms) == 0:
 		rows, err = repo.searchLikeFallback(trimmed, opts)
-		if err != nil {
-			return nil, nil, err
+	default:
+		rows, err = repo.searchFTS(buildFTS5Query(terms, false), opts)
+		if err == nil && len(rows) == 0 && len(terms) > 1 {
+			rows, err = repo.searchFTS(buildFTS5Query(terms, true), opts)
 		}
 	}
-
-	if len(rows) > 0 {
-		summaries := make([]models.DocumentSummary, len(rows))
-		for i := range rows {
-			summaries[i] = rows[i].Document
-		}
-		if err := repo.hydrateSummaries(repo.DB, summaries); err != nil {
-			return nil, nil, err
-		}
-		for i := range rows {
-			rows[i].Document = summaries[i]
-		}
+	if err != nil {
+		return nil, nil, err
 	}
 
+	summaries := make([]models.DocumentSummary, len(rows))
+	for i := range rows {
+		summaries[i] = rows[i].Document
+	}
+	if err := repo.hydrateSummaries(repo.DB, summaries); err != nil {
+		return nil, nil, err
+	}
+	for i := range rows {
+		rows[i].Document = summaries[i]
+	}
 	return rows, terms, nil
 }
 
@@ -925,28 +852,38 @@ func (repo *DocumentRepo) CountTagsInProject(projectID int, tagIDs []int) (int, 
 	return count, nil
 }
 
-func resolveOrCreateTagsInTx(tx *sql.Tx, projectID int, names []string) ([]int, error) {
-	if len(names) == 0 {
-		return []int{}, nil
-	}
-	stmt, err := tx.Prepare(`INSERT INTO document_tag (project, name, color) VALUES (?, ?, 'gray') ON CONFLICT(project, name COLLATE NOCASE) DO NOTHING;`)
-	if err != nil {
-		return nil, err
-	}
-	defer stmt.Close()
+// ensureTagsInTx creates any missing project tags (case-insensitive, default
+// gray) in one multi-row INSERT. names must be non-empty and deduplicated.
+func ensureTagsInTx(tx *sql.Tx, projectID int, names []string) error {
+	values := strings.TrimRight(strings.Repeat("(?, ?, 'gray'),", len(names)), ",")
+	args := make([]any, 0, 2*len(names))
 	for _, name := range names {
-		if _, err := stmt.Exec(projectID, name); err != nil {
-			return nil, err
-		}
+		args = append(args, projectID, name)
 	}
-
-	placeholders, nameArgs := stringPlaceholders(names)
-	args := append([]any{projectID}, nameArgs...)
-	return queryScalars[int](
-		tx,
-		`SELECT id FROM document_tag WHERE project = ? AND name COLLATE NOCASE IN (`+placeholders+`) ORDER BY id ASC;`,
+	_, err := tx.Exec(
+		`INSERT INTO document_tag (project, name, color) VALUES `+values+`
+		 ON CONFLICT(project, name COLLATE NOCASE) DO NOTHING;`,
 		args...,
 	)
+	return err
+}
+
+// assignTagNamesInTx ensures the named project tags exist and assigns them to
+// the document, set-based.
+func assignTagNamesInTx(tx *sql.Tx, docID, projectID int, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	if err := ensureTagsInTx(tx, projectID, names); err != nil {
+		return err
+	}
+	placeholders, nameArgs := intIdPlaceholders(names)
+	_, err := tx.Exec(
+		`INSERT OR IGNORE INTO document_tag_assignment (document, tag)
+		 SELECT ?, id FROM document_tag WHERE project = ? AND name COLLATE NOCASE IN (`+placeholders+`);`,
+		append([]any{docID, projectID}, nameArgs...)...,
+	)
+	return err
 }
 
 func (repo *DocumentRepo) ResolveOrCreateTagsByName(projectID int, names []string) ([]int, error) {
@@ -955,8 +892,16 @@ func (repo *DocumentRepo) ResolveOrCreateTagsByName(projectID int, names []strin
 	}
 	var ids []int
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		if err := ensureTagsInTx(tx, projectID, names); err != nil {
+			return err
+		}
+		placeholders, nameArgs := intIdPlaceholders(names)
 		var err error
-		ids, err = resolveOrCreateTagsInTx(tx, projectID, names)
+		ids, err = queryScalars[int](
+			tx,
+			`SELECT id FROM document_tag WHERE project = ? AND name COLLATE NOCASE IN (`+placeholders+`) ORDER BY id ASC;`,
+			append([]any{projectID}, nameArgs...)...,
+		)
 		return err
 	})
 	if err != nil {
@@ -965,65 +910,53 @@ func (repo *DocumentRepo) ResolveOrCreateTagsByName(projectID int, names []strin
 	return ids, nil
 }
 
-// CreateFromMarkdown atomically resolves/creates tags by name, validates that
-// every taskID exists in doc.Project, inserts the document and tag assignments,
-// and links all taskIDs inside a single SQLite transaction.
+// CreateFromMarkdown atomically validates that every taskID exists in
+// doc.Project, inserts the document, creates/assigns tags by name, and links
+// all taskIDs inside a single SQLite transaction.
 func (repo *DocumentRepo) CreateFromMarkdown(doc models.Document, tagNames []string, taskIDs []int) (int, error) {
 	var createdID int
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		var taskPlaceholders string
+		var taskArgs []any
 		if len(taskIDs) > 0 {
-			type taskProjRow struct {
-				taskID    int
-				projectID int
-			}
-			placeholders, taskArgs := intIdPlaceholders(taskIDs)
-			rows, err := queryRows(
+			taskPlaceholders, taskArgs = intIdPlaceholders(taskIDs)
+			projects, err := queryScalars[int](
 				tx,
-				func(s rowScanner, r *taskProjRow) error {
-					return s.Scan(&r.taskID, &r.projectID)
-				},
-				`SELECT t.id, c.project
+				`SELECT c.project
 				   FROM task t
 				   INNER JOIN checklist c ON c.id = t.checklist
-				  WHERE t.id IN (`+placeholders+`);`,
+				  WHERE t.id IN (`+taskPlaceholders+`);`,
 				taskArgs...,
 			)
 			if err != nil {
 				return err
 			}
-			if len(rows) != len(taskIDs) {
+			if len(projects) != len(taskIDs) {
 				return sql.ErrNoRows
 			}
-			for _, r := range rows {
-				if r.projectID != doc.Project {
+			for _, p := range projects {
+				if p != doc.Project {
 					return ErrDocumentTaskProjectMismatch
 				}
 			}
 		}
 
-		tagIDs, err := resolveOrCreateTagsInTx(tx, doc.Project, tagNames)
+		var err error
+		createdID, err = insertDocumentInTx(tx, doc, nil, nil)
 		if err != nil {
 			return err
 		}
-
-		createdID, err = insertDocumentInTx(tx, doc, nil, tagIDs)
-		if err != nil {
+		if err := assignTagNamesInTx(tx, createdID, doc.Project, tagNames); err != nil {
 			return err
 		}
-
 		if len(taskIDs) > 0 {
-			stmt, err := tx.Prepare(`INSERT OR IGNORE INTO task_document (task, document, timeCreated) VALUES (?, ?, ?);`)
-			if err != nil {
-				return err
-			}
-			defer stmt.Close()
-			for _, taskID := range taskIDs {
-				if _, err := stmt.Exec(taskID, createdID, doc.TimeCreated); err != nil {
-					return err
-				}
-			}
+			_, err = tx.Exec(
+				`INSERT OR IGNORE INTO task_document (task, document, timeCreated)
+				 SELECT id, ?, ? FROM task WHERE id IN (`+taskPlaceholders+`);`,
+				append([]any{createdID, doc.TimeCreated}, taskArgs...)...,
+			)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return 0, err
@@ -1098,59 +1031,28 @@ func (repo *DocumentRepo) UpdateAtomic(id int, opts DocumentAtomicUpdate) error 
 			}
 		}
 
-		tagsTouched := false
+		tagsTouched := opts.ReplaceTags != nil || len(opts.AddTags) > 0 || len(opts.RemoveTags) > 0
 		if opts.ReplaceTags != nil {
 			if _, err := tx.Exec(`DELETE FROM document_tag_assignment WHERE document = ?;`, id); err != nil {
 				return err
 			}
-			tagIDs, err := resolveOrCreateTagsInTx(tx, project, *opts.ReplaceTags)
-			if err != nil {
+			if err := assignTagNamesInTx(tx, id, project, *opts.ReplaceTags); err != nil {
 				return err
 			}
-			if len(tagIDs) > 0 {
-				placeholders, tagArgs := intIdPlaceholders(tagIDs)
-				insertArgs := append([]any{id, project}, tagArgs...)
-				if _, err := tx.Exec(
-					`INSERT OR IGNORE INTO document_tag_assignment (document, tag)
-					 SELECT ?, id FROM document_tag WHERE project = ? AND id IN (`+placeholders+`);`,
-					insertArgs...,
-				); err != nil {
-					return err
-				}
+		}
+		if len(opts.RemoveTags) > 0 {
+			placeholders, remArgs := intIdPlaceholders(opts.RemoveTags)
+			if _, err := tx.Exec(
+				`DELETE FROM document_tag_assignment
+				  WHERE document = ?
+				    AND tag IN (SELECT id FROM document_tag WHERE project = ? AND name COLLATE NOCASE IN (`+placeholders+`));`,
+				append([]any{id, project}, remArgs...)...,
+			); err != nil {
+				return err
 			}
-			tagsTouched = true
-		} else {
-			if len(opts.RemoveTags) > 0 {
-				placeholders, remArgs := stringPlaceholders(opts.RemoveTags)
-				delArgs := append([]any{id, project}, remArgs...)
-				if _, err := tx.Exec(
-					`DELETE FROM document_tag_assignment
-					  WHERE document = ?
-					    AND tag IN (SELECT id FROM document_tag WHERE project = ? AND name COLLATE NOCASE IN (`+placeholders+`));`,
-					delArgs...,
-				); err != nil {
-					return err
-				}
-				tagsTouched = true
-			}
-			if len(opts.AddTags) > 0 {
-				tagIDs, err := resolveOrCreateTagsInTx(tx, project, opts.AddTags)
-				if err != nil {
-					return err
-				}
-				if len(tagIDs) > 0 {
-					placeholders, tagArgs := intIdPlaceholders(tagIDs)
-					insertArgs := append([]any{id, project}, tagArgs...)
-					if _, err := tx.Exec(
-						`INSERT OR IGNORE INTO document_tag_assignment (document, tag)
-						 SELECT ?, id FROM document_tag WHERE project = ? AND id IN (`+placeholders+`);`,
-						insertArgs...,
-					); err != nil {
-						return err
-					}
-				}
-				tagsTouched = true
-			}
+		}
+		if err := assignTagNamesInTx(tx, id, project, opts.AddTags); err != nil {
+			return err
 		}
 
 		if tagsTouched && len(setParts) == 0 {

@@ -3,6 +3,7 @@ package repos_test
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
@@ -113,9 +114,7 @@ func TestDocumentRepoFTS5SearchTriggersRankingAndSanitization(t *testing.T) {
 	testdb.NoErr(t, err)
 
 	// 1. BM25 weighting: title match ranks above body match; outdated excluded by default.
-	rows, _, err := repo.Search(models.DocumentSearchOptions{
-		Query: "kubernetes", ProjectID: 1, IncludeOutdated: false, Limit: 20,
-	})
+	rows, _, err := repo.Search(models.DocumentSearchOptions{Query: "kubernetes", Limit: 20, Filters: models.DocumentFilters{ProjectID: 1, IncludeOutdated: false}})
 	testdb.NoErr(t, err)
 	if len(rows) != 2 {
 		t.Fatalf("search kubernetes (p1, no outdated) len=%d, want 2", len(rows))
@@ -132,9 +131,7 @@ func TestDocumentRepoFTS5SearchTriggersRankingAndSanitization(t *testing.T) {
 	}
 
 	// 2. includeOutdated=true surfaces outdated doc.
-	rowsWithOutdated, _, err := repo.Search(models.DocumentSearchOptions{
-		Query: "kubernetes", ProjectID: 1, IncludeOutdated: true, Limit: 20,
-	})
+	rowsWithOutdated, _, err := repo.Search(models.DocumentSearchOptions{Query: "kubernetes", Limit: 20, Filters: models.DocumentFilters{ProjectID: 1, IncludeOutdated: true}})
 	testdb.NoErr(t, err)
 	if len(rowsWithOutdated) != 3 {
 		t.Fatalf("search kubernetes (includeOutdated=true) len=%d, want 3", len(rowsWithOutdated))
@@ -142,7 +139,8 @@ func TestDocumentRepoFTS5SearchTriggersRankingAndSanitization(t *testing.T) {
 
 	// 3. TagNames filter (case-insensitive) narrows to Architecture docs.
 	archRows, _, err := repo.Search(models.DocumentSearchOptions{
-		Query: "kubernetes", ProjectID: 1, TagNames: []string{"architecture"}, Limit: 20,
+		Query: "kubernetes", Limit: 20,
+		Filters: models.DocumentFilters{ProjectID: 1, TagNames: []string{"architecture"}},
 	})
 	testdb.NoErr(t, err)
 	if len(archRows) != 1 || archRows[0].Document.ID != docTitleMatch {
@@ -150,9 +148,7 @@ func TestDocumentRepoFTS5SearchTriggersRankingAndSanitization(t *testing.T) {
 	}
 
 	// 4. AND -> OR fallback when multi-word query has partial hits.
-	orRows, _, err := repo.Search(models.DocumentSearchOptions{
-		Query: "kubernetes nonexistentwordxyz", ProjectID: 1, Limit: 20,
-	})
+	orRows, _, err := repo.Search(models.DocumentSearchOptions{Query: "kubernetes nonexistentwordxyz", Limit: 20, Filters: models.DocumentFilters{ProjectID: 1}})
 	testdb.NoErr(t, err)
 	if len(orRows) != 2 {
 		t.Fatalf("OR fallback expected 2 rows, got %d", len(orRows))
@@ -194,19 +190,19 @@ func TestDocumentRepoFTS5SearchTriggersRankingAndSanitization(t *testing.T) {
 			return "[]", "# Quantum\n\nCompletely replaced content.", true, nil
 		},
 	}))
-	afterUpdateOld, _, err := repo.Search(models.DocumentSearchOptions{Query: "deployment", ProjectID: 1, Limit: 20})
+	afterUpdateOld, _, err := repo.Search(models.DocumentSearchOptions{Query: "deployment", Limit: 20, Filters: models.DocumentFilters{ProjectID: 1}})
 	testdb.NoErr(t, err)
 	if len(afterUpdateOld) != 0 {
 		t.Fatalf("expected old FTS content removed after update, got %d rows", len(afterUpdateOld))
 	}
-	afterUpdateNew, _, err := repo.Search(models.DocumentSearchOptions{Query: "quantum", ProjectID: 1, Limit: 20})
+	afterUpdateNew, _, err := repo.Search(models.DocumentSearchOptions{Query: "quantum", Limit: 20, Filters: models.DocumentFilters{ProjectID: 1}})
 	testdb.NoErr(t, err)
 	if len(afterUpdateNew) != 1 || afterUpdateNew[0].Document.ID != docBodyMatch {
 		t.Fatalf("expected updated FTS content searchable, got %+v", afterUpdateNew)
 	}
 
 	testdb.NoErr(t, repo.Delete(docOutdated))
-	afterDelete, _, err := repo.Search(models.DocumentSearchOptions{Query: "legacy", ProjectID: 1, IncludeOutdated: true, Limit: 20})
+	afterDelete, _, err := repo.Search(models.DocumentSearchOptions{Query: "legacy", Limit: 20, Filters: models.DocumentFilters{ProjectID: 1, IncludeOutdated: true}})
 	testdb.NoErr(t, err)
 	if len(afterDelete) != 0 {
 		t.Fatalf("expected deleted doc removed from FTS, got %d rows", len(afterDelete))
@@ -268,5 +264,73 @@ func TestDocumentRepoFTS5SearchTriggersRankingAndSanitization(t *testing.T) {
 	// Verify FTS5 integrity command passes cleanly.
 	if _, err := db.Exec(`INSERT INTO document_fts(document_fts) VALUES('integrity-check');`); err != nil {
 		t.Fatalf("document_fts integrity-check failed: %v", err)
+	}
+}
+
+// Regression coverage for the unicode61 remove_diacritics tokenizer (no porter
+// stemming), snippet sentinels, and single-rune prefix terms.
+func TestDocumentRepoSearchMatchingAndSnippets(t *testing.T) {
+	db := testdb.Open(t, 0)
+	testdb.MustExec(t, db, `
+		INSERT INTO workflow (id, name) VALUES (1, 'WF');
+		INSERT INTO project (id, name, workflow, folder) VALUES (1, 'P1', 1, 1);
+	`)
+	repo := &repos.DocumentRepo{DB: db}
+	const now = "2026-01-02T10:00:00Z"
+	create := func(title, markdown string) int {
+		t.Helper()
+		id, err := repo.CreateFromMarkdown(models.Document{
+			DocumentSummary: models.DocumentSummary{
+				Project: 1, Title: title, Kind: "markdown", FileName: "doc.md",
+				Mime: "text/markdown", TimeCreated: now, TimeModified: now,
+			},
+			Body: "[]", Markdown: markdown,
+		}, nil, nil)
+		testdb.NoErr(t, err)
+		return id
+	}
+	search := func(q string) []repos.DocumentSearchRow {
+		t.Helper()
+		rows, _, err := repo.Search(models.DocumentSearchOptions{Query: q, Limit: 20})
+		testdb.NoErr(t, err)
+		return rows
+	}
+	ids := func(rows []repos.DocumentSearchRow) []int {
+		out := make([]int, len(rows))
+		for i, r := range rows {
+			out[i] = r.Document.ID
+		}
+		return out
+	}
+
+	deployDoc := create("Release Notes", "## Deployment\n\nEmployment of the architecture café.")
+	heredocDoc := create("Heredoc Wombat Guide", "cat <<EOF\nhello\nEOF")
+	cppDoc := create("Language", "Written in C++.")
+	cobraDoc := create("Snakes", "A cobra crawled by.")
+
+	// Porter stemmed "deploy" to "deploi" and missed "deployment"; prefix
+	// matching on unstemmed tokens finds every variant, and diacritics fold.
+	for _, q := range []string{"deploy", "employ", "architect", "cafe", "café"} {
+		if got := ids(search(q)); len(got) != 1 || got[0] != deployDoc {
+			t.Errorf("search %q = %v, want [%d]", q, got, deployDoc)
+		}
+	}
+
+	// A literal "<<" in the body must not hide a title-only hit's snippet.
+	rows := search("wombat")
+	if len(rows) != 1 || rows[0].Document.ID != heredocDoc {
+		t.Fatalf("search wombat = %v, want [%d]", ids(rows), heredocDoc)
+	}
+	if rows[0].Snippet != "Heredoc <<Wombat>> Guide" {
+		t.Errorf("title-only snippet = %q, want highlighted title", rows[0].Snippet)
+	}
+	// Body hits are still highlighted with the public << >> markers.
+	if rows := search("hello"); len(rows) != 1 || !strings.Contains(rows[0].Snippet, "<<hello>>") {
+		t.Errorf("body snippet = %+v, want <<hello>> highlight", rows)
+	}
+
+	// "C++" tokenizes to "c": exact token only, not every word starting with c.
+	if got := ids(search("C++")); len(got) != 1 || got[0] != cppDoc {
+		t.Errorf("search C++ = %v, want only [%d] (not cobra doc %d)", got, cppDoc, cobraDoc)
 	}
 }

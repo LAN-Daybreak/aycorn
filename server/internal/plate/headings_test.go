@@ -21,6 +21,19 @@ func TestSlugifyHeadingParity(t *testing.T) {
 		{"!!!???", "section"},
 		{"", "section"},
 		{"日本語 セクション", "日本語-セクション"},
+		// Expected values computed with the frontend's
+		// normalize("NFKD") + strip U+0300..U+036F + toLowerCase pipeline.
+		{"Tiếng Việt", "tieng-viet"},
+		{"Ελληνικά άλφα", "ελληνικα-αλφα"},
+		{"x² + y²", "x2-y2"},
+		{"ﬁnancial", "financial"},
+		{"Ｆｕｌｌｗｉｄｔｈ", "fullwidth"},
+		{"Ⅻ chapter", "xii-chapter"},
+		{"İstanbul", "istanbul"},
+		{"Straße", "straße"},
+		{"ΟΔΟΣ ΚΑΙ", "οδος-και"},                                    // final sigma
+		{"日Σ", "日σ"},                                                // no cased letter before: not final
+		{"한국어", "\u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165"}, // NFKD jamo
 	}
 	for _, tc := range cases {
 		if got := SlugifyHeading(tc.in); got != tc.want {
@@ -140,5 +153,36 @@ func TestMatchHeadingsPrioritizesTitlesOverBody(t *testing.T) {
 	}
 	if matched[1].Slug != "overview" {
 		t.Fatalf("expected body match second, got %+v", matched)
+	}
+}
+
+func TestMatchHeadingsFoldsDiacritics(t *testing.T) {
+	md := "# Menu\nThe café opens at nine.\n\n## Résumé tips\nKeep it short."
+	matched := MatchHeadings(md, []string{"cafe", "resume"}, 5)
+	if len(matched) != 2 || matched[0].Slug != "resume-tips" || matched[1].Slug != "menu" {
+		t.Fatalf("diacritic-insensitive match got %+v, want [resume-tips menu]", matched)
+	}
+}
+
+// CommonMark fence rules, mirrored by extractMarkdownHeadings in
+// app/src/features/editor/document-headings.ts: a closing fence carries no info
+// string, and a backtick fence's info string cannot contain a backtick.
+func TestExtractHeadingsCommonMarkFenceRules(t *testing.T) {
+	md := strings.Join([]string{
+		"```",
+		"```bash",
+		"# Inside fence",
+		"```",
+		"# Visible",
+		"``` `x`",
+		"# Also Visible",
+	}, "\n")
+	got := ExtractHeadings(md)
+	want := []Heading{
+		{Level: 1, Text: "Visible", Slug: "visible"},
+		{Level: 1, Text: "Also Visible", Slug: "also-visible"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fence rules mismatch:\n got: %+v\nwant: %+v", got, want)
 	}
 }

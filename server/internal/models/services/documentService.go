@@ -21,9 +21,10 @@ const (
 	maxDocumentTagNameLen      = 64
 	maxDocumentTitleLen        = 255
 	defaultDocumentTitle       = "Untitled Document"
-	DefaultDocumentSearchLimit = 20
-	MaxDocumentSearchLimit     = 50
-	MaxDocumentListLimit       = 200
+	defaultDocumentListLimit   = 50
+	maxDocumentListLimit       = 200
+	defaultDocumentSearchLimit = 20
+	maxDocumentSearchLimit     = 50
 	maxSearchMatchedHeadings   = 5
 )
 
@@ -214,45 +215,54 @@ func normalizeTagNames(names []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *DocumentService) ListByProject(projectID int, filters models.DocumentFilters) ([]models.DocumentSummary, error) {
-	filters.ProjectID = projectID
-	return s.ListAll(filters, 0)
+// clampLimit maps limit <= 0 to def and caps it at maxLimit.
+func clampLimit(limit, def, maxLimit int) int {
+	if limit <= 0 {
+		return def
+	}
+	return min(limit, maxLimit)
 }
 
-func (s *DocumentService) ListAll(filters models.DocumentFilters, limit int) ([]models.DocumentSummary, error) {
+// prepareDocumentFilters verifies the optional project, validates enums, and
+// normalizes tag filters shared by listing and search.
+func (s *DocumentService) prepareDocumentFilters(filters *models.DocumentFilters) error {
 	if filters.ProjectID > 0 {
 		if err := s.verifyProjectExists(filters.ProjectID); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := validateDocumentFilters(filters); err != nil {
-		return nil, err
+	if err := validateDocumentFilters(*filters); err != nil {
+		return err
 	}
 	filters.TagIDs = dedupeInts(filters.TagIDs)
 	filters.TagNames = normalizeFilterTagNames(filters.TagNames)
-	if limit > MaxDocumentListLimit {
-		limit = MaxDocumentListLimit
+	return nil
+}
+
+// ListByProject returns every matching document in a project (no limit).
+func (s *DocumentService) ListByProject(projectID int, filters models.DocumentFilters) ([]models.DocumentSummary, error) {
+	filters.ProjectID = projectID
+	if err := s.prepareDocumentFilters(&filters); err != nil {
+		return nil, err
 	}
-	return s.DocumentRepo.ListAll(filters, limit)
+	docs, _, err := s.DocumentRepo.ListAll(filters, 0)
+	return docs, err
+}
+
+// ListAll returns up to limit matching documents (limit <= 0 means the
+// default; capped at the max) plus the total number of matches.
+func (s *DocumentService) ListAll(filters models.DocumentFilters, limit int) ([]models.DocumentSummary, int, error) {
+	if err := s.prepareDocumentFilters(&filters); err != nil {
+		return nil, 0, err
+	}
+	return s.DocumentRepo.ListAll(filters, clampLimit(limit, defaultDocumentListLimit, maxDocumentListLimit))
 }
 
 func (s *DocumentService) Search(opts models.DocumentSearchOptions) ([]models.DocumentSearchResult, error) {
-	if opts.ProjectID > 0 {
-		if err := s.verifyProjectExists(opts.ProjectID); err != nil {
-			return nil, err
-		}
+	if err := s.prepareDocumentFilters(&opts.Filters); err != nil {
+		return nil, err
 	}
-	if opts.Kind != "" && opts.Kind != "markdown" && opts.Kind != "pdf" {
-		return nil, ErrInvalidDocumentKind
-	}
-	if opts.Limit <= 0 {
-		opts.Limit = DefaultDocumentSearchLimit
-	}
-	if opts.Limit > MaxDocumentSearchLimit {
-		opts.Limit = MaxDocumentSearchLimit
-	}
-	opts.TagIDs = dedupeInts(opts.TagIDs)
-	opts.TagNames = normalizeFilterTagNames(opts.TagNames)
+	opts.Limit = clampLimit(opts.Limit, defaultDocumentSearchLimit, maxDocumentSearchLimit)
 	if strings.TrimSpace(opts.Query) == "" {
 		return []models.DocumentSearchResult{}, nil
 	}
@@ -267,17 +277,9 @@ func (s *DocumentService) Search(opts models.DocumentSearchOptions) ([]models.Do
 
 	results := make([]models.DocumentSearchResult, len(rows))
 	for i, row := range rows {
-		matched := []models.DocumentHeading{}
+		matched := []plate.Heading{}
 		if row.Document.Kind == "markdown" {
-			plateHeadings := plate.MatchHeadings(row.Markdown, terms, maxSearchMatchedHeadings)
-			matched = make([]models.DocumentHeading, len(plateHeadings))
-			for j, h := range plateHeadings {
-				matched[j] = models.DocumentHeading{
-					Level: h.Level,
-					Text:  h.Text,
-					Slug:  h.Slug,
-				}
-			}
+			matched = plate.MatchHeadings(row.Markdown, terms, maxSearchMatchedHeadings)
 		}
 		results[i] = models.DocumentSearchResult{
 			Document:        row.Document,

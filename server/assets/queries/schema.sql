@@ -519,7 +519,7 @@ CREATE VIRTUAL TABLE document_fts USING fts5(
     markdown,
     content='document',
     content_rowid='id',
-    tokenize='porter unicode61'
+    tokenize='unicode61 remove_diacritics 2'
 );
 
 CREATE TRIGGER document_fts_ai AFTER INSERT ON document BEGIN
