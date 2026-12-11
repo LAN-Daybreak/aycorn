@@ -245,10 +245,89 @@ type DocumentSearchOptions struct {
 }
 
 type DocumentSearchResult struct {
-	Document        DocumentSummary `json:"document"`
-	Score           float64         `json:"score"`
-	Snippet         string          `json:"snippet"`
-	MatchedHeadings []plate.Heading `json:"matchedHeadings"`
+	Document         DocumentSummary            `json:"document"`
+	Score            float64                    `json:"score"`
+	Snippet          string                     `json:"snippet"`
+	MatchedHeadings  []plate.Heading            `json:"matchedHeadings"`
+	RelatedDocuments []DocumentGraphNeighborRef `json:"relatedDocuments"`
+}
+
+const (
+	DocumentLinkSequence    = "sequence"
+	DocumentLinkParentChild = "parent_child"
+	DocumentLinkReferences  = "references"
+	DocumentLinkRelatesTo   = "relates_to"
+)
+
+type DocumentLink struct {
+	ID           int    `json:"id"`
+	FromDocument int    `json:"fromDocument"`
+	ToDocument   int    `json:"toDocument"`
+	LinkType     string `json:"linkType"`
+	Label        string `json:"label"`
+	TimeCreated  string `json:"timeCreated"`
+}
+
+type DocumentLinkNeighbor struct {
+	LinkID     int           `json:"linkId"`
+	DocumentID int           `json:"documentId"`
+	Title      string        `json:"title"`
+	Kind       string        `json:"kind"`
+	IsOutdated bool          `json:"isOutdated"`
+	LinkType   string        `json:"linkType"`
+	Label      string        `json:"label"`
+	Tags       []DocumentTag `json:"tags"`
+}
+
+type DocumentLinksView struct {
+	Previous     []DocumentLinkNeighbor `json:"previous"`
+	Next         []DocumentLinkNeighbor `json:"next"`
+	Parents      []DocumentLinkNeighbor `json:"parents"`
+	SubDocuments []DocumentLinkNeighbor `json:"subDocuments"`
+	Outgoing     []DocumentLinkNeighbor `json:"outgoing"`
+	Backlinks    []DocumentLinkNeighbor `json:"backlinks"`
+}
+
+type DocumentGraphNode struct {
+	ID          int                  `json:"id"`
+	Title       string               `json:"title"`
+	Kind        string               `json:"kind"`
+	IsOutdated  bool                 `json:"isOutdated"`
+	Tags        []DocumentTag        `json:"tags"`
+	LinkedTasks []DocumentLinkedTask `json:"linkedTasks"`
+	InDegree    int                  `json:"inDegree"`
+	OutDegree   int                  `json:"outDegree"`
+}
+
+type DocumentGraphEdge struct {
+	ID           int    `json:"id"`
+	FromDocument int    `json:"fromDocument"`
+	ToDocument   int    `json:"toDocument"`
+	LinkType     string `json:"linkType"`
+	Label        string `json:"label"`
+}
+
+type DocumentGraph struct {
+	Nodes []DocumentGraphNode `json:"nodes"`
+	Edges []DocumentGraphEdge `json:"edges"`
+}
+
+type DocumentGraphFilters struct {
+	ProjectID       int
+	IncludeOutdated bool
+	TagIDs          []int
+	LinkTypes       []string
+	TaskID          int
+}
+
+type DocumentGraphNeighborRef struct {
+	DocumentID int    `json:"documentId"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind"`
+	IsOutdated bool   `json:"isOutdated"`
+	LinkType   string `json:"linkType"`
+	Direction  string `json:"direction"`
+	Label      string `json:"label"`
 }
 
 type DocumentDownload struct {

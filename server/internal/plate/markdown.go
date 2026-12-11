@@ -421,13 +421,21 @@ func childMaps(node map[string]any) []map[string]any {
 }
 
 func isSafeLinkURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil {
 		return false
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https", "mailto", "tel":
 		return true
+	case "":
+		// Allow safe single-slash root-relative internal links (e.g. /document/42#intro)
+		// while rejecting protocol-relative URLs (//evil.example) and bare schemes.
+		return u.Host == "" && strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "//")
 	default:
 		return false
 	}

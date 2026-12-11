@@ -42,6 +42,15 @@ export function useDocumentMutations(projectId: number) {
     void queryClient.invalidateQueries({
       queryKey: documentKeys.allTaskDocuments,
     });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.graphForProject(docProjectId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.searchForProject(docProjectId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.allLinks,
+    });
   };
 
   const storeSavedDocument = (
@@ -274,6 +283,15 @@ export function useDocumentTagMutations(projectId: number) {
     });
     void queryClient.invalidateQueries({
       queryKey: documentKeys.allTaskDocuments,
+    });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.graphForProject(projectId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.searchForProject(projectId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.allLinks,
     });
   };
 

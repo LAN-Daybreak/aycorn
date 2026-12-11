@@ -131,6 +131,7 @@ type app struct {
 	taskRelationshipService *services.TaskRelationshipService
 	attachmentService       *services.AttachmentService
 	documentService         *services.DocumentService
+	documentLinkService     *services.DocumentLinkService
 }
 
 func newApp(db *sql.DB) *app {
@@ -148,6 +149,7 @@ func newApp(db *sql.DB) *app {
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
 	attachmentRepo := &repos.AttachmentRepo{DB: db}
 	documentRepo := &repos.DocumentRepo{DB: db}
+	documentLinkRepo := &repos.DocumentLinkRepo{DB: db, DocumentRepo: documentRepo}
 
 	return &app{
 		db:              db,
@@ -198,9 +200,15 @@ func newApp(db *sql.DB) *app {
 			TaskRepo:       taskRepo,
 		},
 		documentService: &services.DocumentService{
-			DocumentRepo: documentRepo,
-			ProjectRepo:  projectRepo,
-			TaskRepo:     taskRepo,
+			DocumentRepo:     documentRepo,
+			DocumentLinkRepo: documentLinkRepo,
+			ProjectRepo:      projectRepo,
+			TaskRepo:         taskRepo,
+		},
+		documentLinkService: &services.DocumentLinkService{
+			DocumentLinkRepo: documentLinkRepo,
+			DocumentRepo:     documentRepo,
+			ProjectRepo:      projectRepo,
 		},
 	}
 }

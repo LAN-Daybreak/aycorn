@@ -1,16 +1,27 @@
 import type { Dispatch, SetStateAction } from "react";
-import { PlusIcon, SearchIcon, UploadIcon, XIcon } from "lucide-react";
+import {
+  ListIcon,
+  NetworkIcon,
+  PlusIcon,
+  SearchIcon,
+  UploadIcon,
+  XIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
   DocumentFilters,
+  DocumentsDisplayMode,
   DocumentTag,
 } from "@/features/documents/document-types";
 import { DocumentsFilterDrawer } from "@/features/documents/documents-filter-drawer";
+import { cn } from "@/lib/utils";
 
 export function DocumentsViewToolbar({
   filters,
   onFiltersChange,
+  displayMode,
+  onDisplayModeChange,
   tags,
   importing,
   creating,
@@ -19,6 +30,8 @@ export function DocumentsViewToolbar({
 }: {
   filters: DocumentFilters;
   onFiltersChange: Dispatch<SetStateAction<DocumentFilters>>;
+  displayMode: DocumentsDisplayMode;
+  onDisplayModeChange: (mode: DocumentsDisplayMode) => void;
   tags: DocumentTag[];
   importing: boolean;
   creating: boolean;
@@ -57,6 +70,41 @@ export function DocumentsViewToolbar({
           onChange={onFiltersChange}
           tags={tags}
         />
+
+        <div
+          role="group"
+          aria-label="Documents display mode"
+          className="inline-flex shrink-0 items-center rounded-md border bg-muted/40 p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={displayMode === "list"}
+            onClick={() => onDisplayModeChange("list")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              displayMode === "list"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <ListIcon className="size-3.5" />
+            List
+          </button>
+          <button
+            type="button"
+            aria-pressed={displayMode === "graph"}
+            onClick={() => onDisplayModeChange("graph")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              displayMode === "graph"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <NetworkIcon className="size-3.5" />
+            Graph
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center justify-between gap-2 sm:justify-end">

@@ -176,7 +176,13 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidDocumentID),
 		errors.Is(err, services.ErrConflictingMarkdownUpdate),
 		errors.Is(err, services.ErrConflictingTagUpdate),
-		errors.Is(err, services.ErrInvalidTaskID):
+		errors.Is(err, services.ErrInvalidTaskID),
+		errors.Is(err, services.ErrInvalidDocumentLinkType),
+		errors.Is(err, services.ErrSelfDocumentLink),
+		errors.Is(err, services.ErrDocumentLinkProjectMismatch),
+		errors.Is(err, services.ErrDocumentLinkCycle),
+		errors.Is(err, services.ErrInvalidDocumentLinkLabel),
+		errors.Is(err, services.ErrInvalidDocumentLinkID):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):

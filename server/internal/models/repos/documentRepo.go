@@ -593,6 +593,11 @@ func insertDocumentInTx(tx *sql.Tx, doc models.Document, fileData []byte, tagIDs
 			return 0, err
 		}
 	}
+	if doc.Kind == "markdown" && (doc.Markdown != "" || (doc.Body != "" && doc.Body != "[]")) {
+		if err := syncReferencesInTx(tx, createdID, doc.Project, doc.Body, doc.Markdown, doc.TimeCreated); err != nil {
+			return 0, err
+		}
+	}
 	return createdID, nil
 }
 
@@ -737,16 +742,32 @@ func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title, fileName *str
 	})
 }
 
-// UpdateBody writes a markdown document's content. An unchanged body and
-// markdown is a no-op, so saving without edits leaves timeModified alone.
+// UpdateBody writes a markdown document's content and atomically syncs its
+// outgoing inline references. An unchanged body and markdown is a no-op, so
+// saving without edits leaves timeModified alone.
 func (repo *DocumentRepo) UpdateBody(id int, body, markdown string) error {
-	_, err := execAffected(
-		repo.DB,
-		`UPDATE document SET body = ?1, markdown = ?2, fileSize = length(CAST(?2 AS BLOB))
-		  WHERE id = ?3 AND kind = 'markdown' AND (body <> ?1 OR markdown <> ?2);`,
-		body, markdown, id,
-	)
-	return err
+	return withTx(repo.DB, func(tx *sql.Tx) error {
+		var projectID int
+		if err := tx.QueryRow(`SELECT project FROM document WHERE id = ? AND kind = 'markdown';`, id).Scan(&projectID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		changed, err := execModified(
+			tx,
+			`UPDATE document SET body = ?1, markdown = ?2, fileSize = length(CAST(?2 AS BLOB))
+			  WHERE id = ?3 AND kind = 'markdown' AND (body <> ?1 OR markdown <> ?2);`,
+			body, markdown, id,
+		)
+		if err != nil {
+			return err
+		}
+		if changed {
+			return syncReferencesInTx(tx, id, projectID, body, markdown, "")
+		}
+		return nil
+	})
 }
 
 func (repo *DocumentRepo) Delete(id int) error {
@@ -1009,12 +1030,20 @@ func (repo *DocumentRepo) UpdateAtomic(id int, opts DocumentAtomicUpdate) error 
 			setParts = append(setParts, "isOutdated = ?")
 			args = append(args, boolToInt(*opts.IsOutdated))
 		}
+		var (
+			contentChanged bool
+			syncedBody     string
+			syncedMarkdown string
+		)
 		if opts.ContentFn != nil {
 			newBody, newMarkdown, changed, err := opts.ContentFn(kind, existingBody, existingMarkdown)
 			if err != nil {
 				return err
 			}
 			if changed {
+				contentChanged = true
+				syncedBody = newBody
+				syncedMarkdown = newMarkdown
 				setParts = append(setParts, "body = ?", "markdown = ?", "fileSize = length(CAST(? AS BLOB))")
 				args = append(args, newBody, newMarkdown, newMarkdown)
 			}
@@ -1027,6 +1056,12 @@ func (repo *DocumentRepo) UpdateAtomic(id int, opts DocumentAtomicUpdate) error 
 				`UPDATE document SET `+strings.Join(setParts, ", ")+` WHERE id = ?;`,
 				args...,
 			); err != nil {
+				return err
+			}
+		}
+
+		if contentChanged && kind == "markdown" {
+			if err := syncReferencesInTx(tx, id, project, syncedBody, syncedMarkdown, ""); err != nil {
 				return err
 			}
 		}

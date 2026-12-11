@@ -76,12 +76,14 @@ func (app *app) routes() http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/project/{projectId}/documents/search", app.getProjectDocumentsSearch)
+	mux.HandleFunc("GET /api/project/{projectId}/documents/graph", app.getProjectDocumentsGraph)
 	mux.HandleFunc("POST /api/project/{projectId}/documents", app.postProjectDocument)
 	mux.HandleFunc("POST /api/project/{projectId}/documents/import", app.postProjectDocumentImport)
 	mux.HandleFunc("POST /api/project/{projectId}/document-tags", app.postProjectDocumentTag)
 
 	// Dispatch 4-segment GET /api/document/{a}/{b} routes together because
-	// "/attachment/{id}" and "/{documentId}/download" overlap in ServeMux.
+	// "/attachment/{id}", "/{documentId}/download", and "/{documentId}/links"
+	// overlap in ServeMux.
 	mux.HandleFunc("GET /api/document/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
 		first := r.PathValue("first")
 		second := r.PathValue("second")
@@ -92,6 +94,9 @@ func (app *app) routes() http.Handler {
 		case second == "download":
 			r.SetPathValue("documentId", first)
 			app.getDocumentDownload(w, r)
+		case second == "links":
+			r.SetPathValue("documentId", first)
+			app.getDocumentLinks(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -104,6 +109,10 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/document/{documentId}/body", app.putDocumentBody)
 	mux.HandleFunc("DELETE /api/document/{documentId}", app.deleteDocument)
 	mux.HandleFunc("POST /api/document/{documentId}/attachment", app.postDocumentAttachment)
+	mux.HandleFunc("POST /api/document/{documentId}/links", app.postDocumentLink)
+	mux.HandleFunc("DELETE /api/document/link/{linkId}", app.deleteDocumentLink)
+	mux.HandleFunc("POST /api/document/{documentId}/sub-document", app.postDocumentSubDocument)
+	mux.HandleFunc("POST /api/document/{documentId}/next-document", app.postDocumentNextDocument)
 
 	mux.HandleFunc("PUT /api/document-tag/{tagId}", app.putDocumentTag)
 	mux.HandleFunc("DELETE /api/document-tag/{tagId}", app.deleteDocumentTag)

@@ -4,6 +4,98 @@ export type DocumentKind = "markdown" | "pdf";
 
 export type DocumentLinkedFilter = "all" | "linked" | "unlinked";
 
+export type DocumentsDisplayMode = "list" | "graph";
+
+export type DocumentLinkType =
+  | "sequence"
+  | "parent_child"
+  | "references"
+  | "relates_to";
+
+export type DocumentLink = {
+  id: number;
+  fromDocument: number;
+  toDocument: number;
+  linkType: DocumentLinkType;
+  label: string;
+  timeCreated: string;
+};
+
+export type DocumentLinkNeighbor = {
+  linkId: number;
+  documentId: number;
+  title: string;
+  kind: DocumentKind;
+  isOutdated: boolean;
+  linkType: DocumentLinkType;
+  label: string;
+  tags: DocumentTag[];
+};
+
+export type DocumentLinksView = {
+  previous: DocumentLinkNeighbor[];
+  next: DocumentLinkNeighbor[];
+  parents: DocumentLinkNeighbor[];
+  subDocuments: DocumentLinkNeighbor[];
+  outgoing: DocumentLinkNeighbor[];
+  backlinks: DocumentLinkNeighbor[];
+};
+
+export type DocumentGraphNode = {
+  id: number;
+  title: string;
+  kind: DocumentKind;
+  isOutdated: boolean;
+  tags: DocumentTag[];
+  linkedTasks: DocumentLinkedTask[];
+  inDegree: number;
+  outDegree: number;
+};
+
+export type DocumentGraphEdge = {
+  id: number;
+  fromDocument: number;
+  toDocument: number;
+  linkType: DocumentLinkType;
+  label: string;
+};
+
+export type DocumentGraph = {
+  nodes: DocumentGraphNode[];
+  edges: DocumentGraphEdge[];
+};
+
+export type DocumentGraphQueryFilters = {
+  includeOutdated: boolean;
+  tagIds: number[];
+  linkTypes: DocumentLinkType[];
+  taskId?: number;
+};
+
+export type DocumentHeading = {
+  level: number;
+  text: string;
+  slug: string;
+};
+
+export type DocumentGraphNeighborRef = {
+  documentId: number;
+  title: string;
+  kind: DocumentKind;
+  isOutdated: boolean;
+  linkType: DocumentLinkType;
+  direction: "outgoing" | "incoming";
+  label: string;
+};
+
+export type DocumentSearchResult = {
+  document: DocumentSummary;
+  score: number;
+  snippet: string;
+  matchedHeadings: DocumentHeading[];
+  relatedDocuments: DocumentGraphNeighborRef[];
+};
+
 export type DocumentTag = {
   id: number;
   project: number;

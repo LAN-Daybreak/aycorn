@@ -43,9 +43,18 @@ export function useTaskDocumentMutations(projectId?: number) {
       void queryClient.invalidateQueries({
         queryKey: documentKeys.allForProject(resolvedProjectId),
       });
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.graphForProject(resolvedProjectId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.searchForProject(resolvedProjectId),
+      });
     } else {
       void queryClient.invalidateQueries({ queryKey: documentKeys.all });
+      void queryClient.invalidateQueries({ queryKey: documentKeys.allGraphs });
+      void queryClient.invalidateQueries({ queryKey: documentKeys.allSearch });
     }
+    void queryClient.invalidateQueries({ queryKey: documentKeys.allLinks });
   };
 
   const linkDocument = useMutation({

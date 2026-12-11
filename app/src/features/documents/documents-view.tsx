@@ -11,24 +11,33 @@ import {
   countActiveDocumentFilters,
   EMPTY_DOCUMENT_FILTERS,
   type DocumentFilters,
+  type DocumentsDisplayMode,
   type DocumentSummary,
 } from "@/features/documents/document-types";
 import { DocumentsBulkActionsToolbar } from "@/features/documents/documents-bulk-actions-toolbar";
 import { DocumentsListRow } from "@/features/documents/documents-list-row";
+import { DocumentsSearchResults } from "@/features/documents/documents-search-results";
 import { DocumentsViewToolbar } from "@/features/documents/documents-view/documents-view-toolbar";
+import { DocumentGraphView } from "@/features/documents/graph/document-graph-view";
 import { useDocumentMutations } from "@/features/documents/queries/useDocumentMutations";
 import {
+  useProjectDocumentSearchQuery,
   useProjectDocumentsQuery,
   useProjectDocumentTagsQuery,
 } from "@/features/documents/queries/useDocumentsQuery";
 import { useDocumentImport } from "@/features/documents/use-document-import";
 import { useDebounce } from "@/hooks/use-debounce";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useSharedSelection } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
 
 export function DocumentsView({ projectId }: { projectId: number }) {
   const [filters, setFilters] = useState<DocumentFilters>(
     EMPTY_DOCUMENT_FILTERS,
+  );
+  const [displayMode, setDisplayMode] = useLocalStorage<DocumentsDisplayMode>(
+    `aycorn-documents-view-${projectId}`,
+    "list",
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeDocId, setActiveDocId] = useState<number | null>(null);
@@ -47,6 +56,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
     useDocumentImport({ projectId, containerRef, onImportedOne: openDocument });
 
   const debouncedSearch = useDebounce(filters.search, 200);
+  const isSearchActive = debouncedSearch.trim() !== "";
   const queryFilters = useMemo<DocumentFilters>(
     () => ({ ...filters, search: debouncedSearch }),
     [filters, debouncedSearch],
@@ -57,16 +67,44 @@ export function DocumentsView({ projectId }: { projectId: number }) {
     isPending,
     isError,
     refetch,
-  } = useProjectDocumentsQuery(projectId, queryFilters);
+  } = useProjectDocumentsQuery(
+    projectId,
+    queryFilters,
+    displayMode === "list" && !isSearchActive,
+  );
+  const {
+    data: searchResults = [],
+    isPending: isSearchPending,
+    isError: isSearchError,
+    refetch: refetchSearch,
+  } = useProjectDocumentSearchQuery(projectId, queryFilters, isSearchActive);
   const { data: tags = [] } = useProjectDocumentTagsQuery(projectId);
   const { create, updateMetadata, deleteDocument } =
     useDocumentMutations(projectId);
 
+  const highlightedNodeIds = useMemo(
+    () =>
+      isSearchActive
+        ? new Set(searchResults.map((r) => r.document.id))
+        : new Set<number>(),
+    [isSearchActive, searchResults],
+  );
+
   const selection = useSharedSelection();
   const selectedDocuments = useMemo(
-    () => documents.filter((d) => selection.selectedIds.has(String(d.id))),
-    [documents, selection.selectedIds],
+    () =>
+      displayMode === "list" && !isSearchActive
+        ? documents.filter((d) => selection.selectedIds.has(String(d.id)))
+        : [],
+    [displayMode, isSearchActive, documents, selection.selectedIds],
   );
+
+  const handleDisplayModeChange = (nextMode: DocumentsDisplayMode) => {
+    setDisplayMode(nextMode);
+    if (nextMode === "graph") {
+      selection.clearSelection();
+    }
+  };
 
   const hasActiveFilters =
     filters.search.trim() !== "" || countActiveDocumentFilters(filters) > 0;
@@ -142,6 +180,8 @@ export function DocumentsView({ projectId }: { projectId: number }) {
       <DocumentsViewToolbar
         filters={filters}
         onFiltersChange={setFilters}
+        displayMode={displayMode}
+        onDisplayModeChange={handleDisplayModeChange}
         tags={tags}
         importing={importing}
         creating={create.isPending}
@@ -150,7 +190,26 @@ export function DocumentsView({ projectId }: { projectId: number }) {
       />
 
       <div className="flex-1 min-h-0 overflow-auto">
-        {isPending ? (
+        {displayMode === "graph" ? (
+          <DocumentGraphView
+            key={projectId}
+            projectId={projectId}
+            filters={filters}
+            highlightedNodeIds={highlightedNodeIds}
+            onOpenEditor={openDocument}
+            onResetFilters={() => setFilters(EMPTY_DOCUMENT_FILTERS)}
+          />
+        ) : isSearchActive ? (
+          <DocumentsSearchResults
+            query={debouncedSearch.trim()}
+            results={searchResults}
+            isPending={isSearchPending}
+            isError={isSearchError}
+            onRetry={() => void refetchSearch()}
+            onResetFilters={() => setFilters(EMPTY_DOCUMENT_FILTERS)}
+            onOpenDocument={(id) => openDocument(id)}
+          />
+        ) : isPending ? (
           <div className="flex flex-col gap-2 py-2">
             <Skeleton className="h-14 w-full rounded-md" />
             <Skeleton className="h-14 w-full rounded-md" />
@@ -228,6 +287,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
         documentId={activeDocId}
         focusTitleOnOpen={focusTitleOnOpen}
         open={drawerOpen}
+        onSelectDocument={openDocument}
         onOpenChange={(nextOpen) => {
           setDrawerOpen(nextOpen);
           if (!nextOpen) {
