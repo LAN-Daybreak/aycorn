@@ -121,6 +121,20 @@ const stripMarkdownInline = (raw: string): string =>
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const ATX_HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/;
+const YAML_KEY_LINE_RE = /^[A-Za-z0-9_.-]+\s*:/;
+
+const skipLeadingYamlFrontmatter = (lines: string[]): number => {
+  if (lines.length < 3 || lines[0].trim() !== "---") return 0;
+  let hasKey = false;
+  for (let i = 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed === "---" || trimmed === "...") {
+      return i > 1 && hasKey ? i + 1 : 0;
+    }
+    if (YAML_KEY_LINE_RE.test(trimmed)) hasKey = true;
+  }
+  return 0;
+};
 
 const extractMarkdownHeadings = (markdown: string): DocumentHeading[] => {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
@@ -128,7 +142,8 @@ const extractMarkdownHeadings = (markdown: string): DocumentHeading[] => {
   let inFenceChar: string | null = null;
   let inFenceLen = 0;
 
-  for (const line of lines) {
+  for (let i = skipLeadingYamlFrontmatter(lines); i < lines.length; i++) {
+    const line = lines[i];
     const fenceMatch = FENCE_RE.exec(line);
     if (fenceMatch) {
       const marker = fenceMatch[1];
