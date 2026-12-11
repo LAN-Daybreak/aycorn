@@ -19,7 +19,6 @@ import {
 } from "@/components/ui/tooltip";
 import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
 import { DocumentDrawerActions } from "@/features/documents/document-editor-drawer/document-drawer-actions";
-import { DocumentLinkContext } from "@/features/documents/document-link-context";
 import { DocumentLinkedTasksSection } from "@/features/documents/document-linked-tasks-section";
 import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
 import { useDocumentQuery } from "@/features/documents/queries/useDocumentsQuery";
@@ -27,6 +26,8 @@ import {
   resolveDocumentInitialBody,
   useDocumentEditorActions,
 } from "@/features/documents/use-document-editor-actions";
+import { useOwnDocumentLinkContext } from "@/features/documents/use-own-document-link-context";
+import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { useFocusAndSelect } from "@/hooks/useFocusAndSelect";
 import { useIsMobile } from "@/hooks/useMobile";
@@ -50,6 +51,7 @@ export function DocumentEditorDrawer({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [openingFullScreen, setOpeningFullScreen] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const focusAndSelectTitle = useFocusAndSelect(titleRef);
 
   const activeId = open && documentId ? documentId : 0;
@@ -100,13 +102,11 @@ export function DocumentEditorDrawer({
     [doc],
   );
 
-  const documentLinkContextValue = useMemo(
-    () => ({
-      activeDocumentId: doc?.id,
-      activeDocumentTitle: doc?.title,
-    }),
-    [doc?.id, doc?.title],
-  );
+  const documentLinkContextValue = useOwnDocumentLinkContext({
+    doc,
+    scrollContainerRef,
+    flushPendingSaves: () => flushPendingSaves(titleRef.current),
+  });
 
   const handleToggleOutdated = () => {
     if (!doc) return;
@@ -202,6 +202,7 @@ export function DocumentEditorDrawer({
           </div>
 
           <div
+            ref={scrollContainerRef}
             className="flex-1 min-h-0 overflow-y-auto"
             data-vaul-no-drag
             onWheel={(e) => e.stopPropagation()}

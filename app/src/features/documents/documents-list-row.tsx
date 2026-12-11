@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { RelativeTimeWithTooltip } from "@/components/relative-time-with-tooltip";
+import { TruncatedText } from "@/components/truncated-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,11 +30,6 @@ import {
   ItemDescription,
   ItemMedia,
 } from "@/components/ui/item";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { DocumentLinkedTasksBadges } from "@/features/documents/document-linked-tasks-badges";
 import { DocumentTagBadge } from "@/features/documents/document-tag-badge";
 import {
@@ -96,40 +92,35 @@ export function DocumentsListRow({
           />
         </div>
 
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <button
-            type="button"
-            onClick={() => onOpen(doc)}
-            aria-label={`Open ${doc.title || "Untitled Document"}`}
-            className="shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
-          >
-            <ItemMedia className="shrink-0">
-              {doc.kind === "pdf" ? (
-                <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-muted-foreground">
-                  <FileIcon className="size-4" />
-                </div>
-              ) : (
-                <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-foreground">
-                  <FileTextIcon className="size-4" />
-                </div>
-              )}
-            </ItemMedia>
-          </button>
+        {/* One "open" button per row; its ::after stretches over the icon,
+            tags and description so clicking anywhere there opens the
+            document, while the linked-task links sit above it (z-10). */}
+        <div className="relative flex min-w-0 flex-1 items-center gap-3">
+          <ItemMedia className="shrink-0">
+            {doc.kind === "pdf" ? (
+              <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-muted-foreground">
+                <FileIcon className="size-4" />
+              </div>
+            ) : (
+              <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-foreground">
+                <FileTextIcon className="size-4" />
+              </div>
+            )}
+          </ItemMedia>
 
           <ItemContent className="min-w-0 flex-1 gap-1">
             <button
               type="button"
               onClick={() => onOpen(doc)}
-              className="flex items-center gap-2 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+              className="flex items-center gap-2 min-w-0 text-left rounded-sm after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
             >
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="truncate font-medium text-sm text-foreground">
-                    {doc.title || "Untitled Document"}
-                  </span>
-                </TooltipTrigger>
-                {doc.title && <TooltipContent>{doc.title}</TooltipContent>}
-              </Tooltip>
+              {/* Above the stretched hit area so its tooltip triggers; clicks
+                  still land on this button. */}
+              <TruncatedText
+                text={doc.title}
+                fallback="Untitled Document"
+                className="relative z-10 font-medium text-sm text-foreground"
+              />
 
               <Badge
                 variant="outline"
@@ -152,9 +143,9 @@ export function DocumentsListRow({
               {doc.tags.map((tag) => (
                 <DocumentTagBadge key={tag.id} tag={tag} />
               ))}
-              <DocumentLinkedTasksBadges linkedTasks={doc.linkedTasks ?? []} />
+              <DocumentLinkedTasksBadges linkedTasks={doc.linkedTasks} />
               {doc.fileName && (
-                <span className="truncate text-xs text-muted-foreground">
+                <span className="min-w-0 break-all text-xs text-muted-foreground">
                   {doc.fileName} · {formatFileSize(doc.fileSize)}
                 </span>
               )}

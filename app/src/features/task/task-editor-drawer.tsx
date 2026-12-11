@@ -1,14 +1,14 @@
 import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import type { TRange } from "platejs";
-import { UploadIcon } from "lucide-react";
 import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext } from "@/contexts/project-context";
-import { DocumentLinkContext } from "@/features/documents/document-link-context";
 import { DocumentSectionPickerDialog } from "@/features/documents/document-section-picker-dialog";
 import { useTaskDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
+import { TaskDocumentDropOverlay } from "@/features/documents/task-document-drop-overlay";
 import { TaskDocumentModal } from "@/features/documents/task-document-modal";
 import { useTaskDocumentDrop } from "@/features/documents/use-task-document-drop";
+import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import type { EditableTaskNameHandle } from "@/features/task/header/editable-task-name";
 import { TaskEditorHeader } from "@/features/task/header/task-editor-header";
@@ -52,12 +52,13 @@ export default function TaskEditorDrawer({
     resetEditor,
     commitPendingBody,
     insertDocumentLink,
+    focusEditor,
   } = useTaskEditorActions(Project.ID);
 
   const { isPending, isFetching, data } = useTaskBodyQuery(task.ID, open);
   const { data: linkedDocuments = [] } = useTaskDocumentsQuery(task.ID, open);
 
-  const { isDragOver, dropZoneProps, importDocumentFiles, clearDragState } =
+  const { isDragOver, dropZoneProps, attachDocumentFiles, clearDragState } =
     useTaskDocumentDrop({
       taskId: task.ID,
       projectId: Project.ID,
@@ -147,17 +148,7 @@ export default function TaskEditorDrawer({
               onWheel={(e) => e.stopPropagation()}
               {...dropZoneProps}
             >
-              {isDragOver && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-background/80 backdrop-blur-xs"
-                >
-                  <UploadIcon className="size-8 text-primary" />
-                  <p className="text-sm font-medium text-foreground">
-                    Drop .md file to attach &amp; link as document
-                  </p>
-                </div>
-              )}
+              {isDragOver && <TaskDocumentDropOverlay />}
 
               <TaskPropertiesCollapsible
                 task={task}
@@ -181,7 +172,7 @@ export default function TaskEditorDrawer({
                     onDebounceChange={handleEditorValueChange}
                     onEditorReady={handleEditorReady}
                     onDropDocumentFiles={(files) =>
-                      void importDocumentFiles(files, { allowPdf: false })
+                      void attachDocumentFiles(files)
                     }
                     onOpenDocumentSectionPicker={(sel) => {
                       savedSelectionRef.current = sel;
@@ -213,8 +204,12 @@ export default function TaskEditorDrawer({
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setOpenDoc(null);
         }}
-        onSelectDocument={(nextId) => openDocumentLink(nextId, null)}
-        onInsertLink={(url, label) => insertDocumentLink(url, label)}
+        onOpenDocument={openDocumentLink}
+        onInsertLink={(url, label) =>
+          insertDocumentLink(url, label, { focus: false })
+        }
+        onDropDocumentFiles={(files) => void attachDocumentFiles(files)}
+        onRestoreFocus={() => focusEditor()}
       />
 
       <DocumentSectionPickerDialog
@@ -222,9 +217,13 @@ export default function TaskEditorDrawer({
         open={open && sectionPickerOpen}
         onOpenChange={setSectionPickerOpen}
         onSelectLink={(url, label) => {
-          insertDocumentLink(url, label, savedSelectionRef.current);
+          insertDocumentLink(url, label, {
+            savedSelection: savedSelectionRef.current,
+            focus: false,
+          });
           savedSelectionRef.current = null;
         }}
+        onRestoreFocus={() => focusEditor(savedSelectionRef.current)}
       />
     </>
   );

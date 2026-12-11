@@ -20,8 +20,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
-import { scrollToDocumentHeading } from "@/features/documents/document-headings";
-import { DocumentLinkContext } from "@/features/documents/document-link-context";
 import { DocumentLinkedTasksSection } from "@/features/documents/document-linked-tasks-section";
 import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
 import {
@@ -32,6 +30,9 @@ import {
   resolveDocumentInitialBody,
   useDocumentEditorActions,
 } from "@/features/documents/use-document-editor-actions";
+import { useOwnDocumentLinkContext } from "@/features/documents/use-own-document-link-context";
+import { scrollToDocumentHeadingWhenReady } from "@/features/editor/document-headings";
+import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { stageBadgeClass } from "@/features/stage/stage-palette";
 
@@ -47,6 +48,7 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
     handleEditorValueChange,
     handleEditorReady,
     commitTitle,
+    flushPendingSaves,
     handleCopyAsMarkdown,
     handleUploadImage,
   } = useDocumentEditorActions(doc, doc.project);
@@ -56,19 +58,20 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
     [doc],
   );
 
-  const documentLinkContextValue = useMemo(
-    () => ({
-      activeDocumentId: doc.id,
-      activeDocumentTitle: doc.title,
-    }),
-    [doc.id, doc.title],
-  );
+  // This page stays mounted across /document/$id links, so the link handler
+  // flushes the outgoing document's edits before navigating.
+  const documentLinkContextValue = useOwnDocumentLinkContext({
+    doc,
+    flushPendingSaves: () => flushPendingSaves(titleRef.current),
+  });
 
   // Scroll smoothly to `#slug` and highlight it when visiting /document/$id#slug.
   useEffect(() => {
     if (!editorReady || doc.kind !== "markdown") return;
 
+    let cancelScroll = () => {};
     const scrollFromHash = () => {
+      cancelScroll();
       const rawHash = window.location.hash.replace(/^#/, "");
       if (!rawHash) return;
       let slug = rawHash;
@@ -77,20 +80,15 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
       } catch {
         // Keep rawHash when malformed percent-encoding is present.
       }
-      let attempt = 0;
-      const tryScroll = () => {
-        if (scrollToDocumentHeading(document, slug)) return;
-        attempt += 1;
-        if (attempt < 6) {
-          window.setTimeout(tryScroll, 60);
-        }
-      };
-      window.requestAnimationFrame(tryScroll);
+      cancelScroll = scrollToDocumentHeadingWhenReady(document, slug);
     };
 
     scrollFromHash();
     window.addEventListener("hashchange", scrollFromHash);
-    return () => window.removeEventListener("hashchange", scrollFromHash);
+    return () => {
+      cancelScroll();
+      window.removeEventListener("hashchange", scrollFromHash);
+    };
   }, [doc.id, doc.kind, editorReady]);
 
   const handleToggleOutdated = () => {

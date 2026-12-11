@@ -24,20 +24,20 @@ const (
 )
 
 var (
-	ErrInvalidDocumentKind     = errors.New("document kind must be 'markdown' or 'pdf'")
-	ErrInvalidDocumentTitle    = errors.New("document title must be between 1 and 255 characters")
-	ErrInvalidDocumentBody     = errors.New("document body must be a valid JSON array")
-	ErrDocumentNotMarkdown     = errors.New("operation is only supported for markdown documents")
-	ErrUnsupportedDocumentFile = errors.New("unsupported file type; allowed types are .md, .markdown, and .pdf")
-	ErrEmptyDocumentFile       = errors.New("uploaded document file is empty")
-	ErrInvalidMarkdownEncoding = errors.New("markdown file must be valid UTF-8 text")
-	ErrDocumentFileTooLarge    = errors.New("document exceeds maximum size of 24 MiB")
-	ErrInvalidTagName          = errors.New("tag name must be between 1 and 64 characters")
-	ErrInvalidTagColor         = errors.New("tag color is not in the allowed palette")
+	ErrInvalidDocumentKind         = errors.New("document kind must be 'markdown' or 'pdf'")
+	ErrInvalidDocumentTitle        = errors.New("document title must be between 1 and 255 characters")
+	ErrInvalidDocumentBody         = errors.New("document body must be a valid JSON array")
+	ErrDocumentNotMarkdown         = errors.New("operation is only supported for markdown documents")
+	ErrUnsupportedDocumentFile     = errors.New("unsupported file type; allowed types are .md, .markdown, and .pdf")
+	ErrEmptyDocumentFile           = errors.New("uploaded document file is empty")
+	ErrInvalidMarkdownEncoding     = errors.New("markdown file must be valid UTF-8 text")
+	ErrDocumentFileTooLarge        = errors.New("document exceeds maximum size of 24 MiB")
+	ErrInvalidTagName              = errors.New("tag name must be between 1 and 64 characters")
+	ErrInvalidTagColor             = errors.New("tag color is not in the allowed palette")
 	ErrInvalidTagIDs               = errors.New("one or more tag IDs do not belong to this project")
 	ErrEmptyTagChanges             = errors.New("addTagIds or removeTagIds must not be empty")
 	ErrDuplicateDocumentTag        = repos.ErrDuplicateDocumentTag
-	ErrDocumentTaskProjectMismatch = errors.New("document and task must belong to the same project")
+	ErrDocumentTaskProjectMismatch = repos.ErrDocumentTaskProjectMismatch
 	ErrInvalidLinkedFilter         = errors.New("linked filter must be 'all', 'linked', or 'unlinked'")
 	ErrInvalidDocumentID           = errors.New("documentId must be a positive integer")
 )
@@ -178,17 +178,6 @@ func (s *DocumentService) ListByTask(taskID int) ([]models.DocumentSummary, erro
 func (s *DocumentService) LinkTask(taskID, docID int) (*models.DocumentSummary, bool, error) {
 	if docID <= 0 {
 		return nil, false, ErrInvalidDocumentID
-	}
-	taskProjectID, err := s.TaskRepo.ProjectIDForTask(taskID)
-	if err != nil {
-		return nil, false, err
-	}
-	docMeta, err := s.DocumentRepo.GetMetaByID(docID)
-	if err != nil {
-		return nil, false, err
-	}
-	if docMeta.Project != taskProjectID {
-		return nil, false, ErrDocumentTaskProjectMismatch
 	}
 	nowTime := time.Now().UTC()
 	now := timefmt.Format(&nowTime).(string)

@@ -1,14 +1,14 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { TRange } from "platejs";
-import { UploadIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext } from "@/contexts/project-context";
-import { DocumentLinkContext } from "@/features/documents/document-link-context";
 import { DocumentSectionPickerDialog } from "@/features/documents/document-section-picker-dialog";
 import { useTaskDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
+import { TaskDocumentDropOverlay } from "@/features/documents/task-document-drop-overlay";
 import { TaskDocumentSplitPane } from "@/features/documents/task-document-split-pane";
 import { useTaskDocumentDrop } from "@/features/documents/use-task-document-drop";
+import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
 import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
@@ -39,6 +39,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
   const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
   const savedSelectionRef = useRef<TRange | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const splitPaneRef = useRef<HTMLElement>(null);
 
   const {
     task,
@@ -50,6 +51,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
     handleCopyAsPlainText,
     handleEditorReady,
     insertDocumentLink,
+    focusEditor,
   } = useTaskEditorActions(projectId);
 
   const { isPending, isFetching, data } = useProjectDetailsQuery(
@@ -59,7 +61,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
   );
   const { data: linkedDocuments = [] } = useTaskDocumentsQuery(task.ID);
 
-  const { isDragOver, dropZoneProps, importDocumentFiles } =
+  const { isDragOver, dropZoneProps, attachDocumentFiles } =
     useTaskDocumentDrop({
       taskId: task.ID,
       projectId,
@@ -92,6 +94,14 @@ export function TaskPage({ projectId }: { projectId: number }) {
     () => ({ openDocumentLink }),
     [openDocumentLink],
   );
+
+  // Below `lg` the pane stacks under the task body; bring it into view.
+  const openDocNonce = openDoc?.nonce;
+  useEffect(() => {
+    if (openDocNonce === undefined) return;
+    if (window.matchMedia("(min-width: 64rem)").matches) return;
+    splitPaneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [openDocNonce]);
 
   const stage = Stages.find((s) => s.ID === task.Stage);
 
@@ -127,17 +137,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
         )}
         {...dropZoneProps}
       >
-        {isDragOver && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-lg bg-background/80 backdrop-blur-xs"
-          >
-            <UploadIcon className="size-8 text-primary" />
-            <p className="text-sm font-medium text-foreground">
-              Drop .md file to attach &amp; link as document
-            </p>
-          </div>
-        )}
+        {isDragOver && <TaskDocumentDropOverlay className="rounded-lg" />}
 
         <div
           className={cn(
@@ -181,9 +181,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
               taskId={task.ID}
               onDebounceChange={handleEditorValueChange}
               onEditorReady={handleEditorReady}
-              onDropDocumentFiles={(files) =>
-                void importDocumentFiles(files, { allowPdf: false })
-              }
+              onDropDocumentFiles={(files) => void attachDocumentFiles(files)}
               onOpenDocumentSectionPicker={(sel) => {
                 savedSelectionRef.current = sel;
                 setSectionPickerOpen(true);
@@ -196,13 +194,17 @@ export function TaskPage({ projectId }: { projectId: number }) {
 
           {openDoc && (
             <TaskDocumentSplitPane
+              ref={splitPaneRef}
               projectId={projectId}
               documentId={openDoc.documentId}
               headingSlug={openDoc.headingSlug}
               scrollNonce={openDoc.nonce}
               linkedDocuments={linkedDocuments}
-              onSelectDocument={(nextId) => openDocumentLink(nextId, null)}
-              onInsertLink={(url, label) => insertDocumentLink(url, label)}
+              onOpenDocument={openDocumentLink}
+              onInsertLink={(url, label) =>
+                insertDocumentLink(url, label, { focus: false })
+              }
+              onDropDocumentFiles={(files) => void attachDocumentFiles(files)}
               onClose={() => setOpenDoc(null)}
             />
           )}
@@ -214,9 +216,13 @@ export function TaskPage({ projectId }: { projectId: number }) {
         open={sectionPickerOpen}
         onOpenChange={setSectionPickerOpen}
         onSelectLink={(url, label) => {
-          insertDocumentLink(url, label, savedSelectionRef.current);
+          insertDocumentLink(url, label, {
+            savedSelection: savedSelectionRef.current,
+            focus: false,
+          });
           savedSelectionRef.current = null;
         }}
+        onRestoreFocus={() => focusEditor(savedSelectionRef.current)}
       />
     </DocumentLinkContext.Provider>
   );

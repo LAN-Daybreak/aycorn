@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import {
   normalizeWireDocument,
   type DocumentDetail,
@@ -15,7 +15,6 @@ const normalizeFilters = (filters: DocumentFilters) => ({
   kind: filters.kind,
   includeOutdated: filters.includeOutdated,
   linked: filters.linked,
-  taskId: filters.taskId && filters.taskId > 0 ? filters.taskId : 0,
 });
 
 export const documentKeys = {
@@ -23,10 +22,21 @@ export const documentKeys = {
   allForProject: (projectId: number) => ["documents", projectId] as const,
   list: (projectId: number, filters: DocumentFilters) =>
     ["documents", projectId, normalizeFilters(filters)] as const,
+  allDetails: ["document"] as const,
   detail: (documentId: number) => ["document", documentId] as const,
   tags: (projectId: number) => ["document-tags", projectId] as const,
   allTaskDocuments: ["taskDocuments"] as const,
   taskDocuments: (taskId: number) => ["taskDocuments", taskId] as const,
+};
+
+/**
+ * Document lists, details and a task's linked documents all embed linked-task
+ * names; task writes (rename, move, delete) call this to refresh them.
+ */
+export const invalidateTaskLinkedDocuments = (queryClient: QueryClient) => {
+  void queryClient.invalidateQueries({ queryKey: documentKeys.all });
+  void queryClient.invalidateQueries({ queryKey: documentKeys.allDetails });
+  void queryClient.invalidateQueries({ queryKey: documentKeys.allTaskDocuments });
 };
 
 const buildDocumentsQueryString = (filters: DocumentFilters): string => {
@@ -37,7 +47,6 @@ const buildDocumentsQueryString = (filters: DocumentFilters): string => {
   if (norm.kind) params.set("kind", norm.kind);
   if (norm.includeOutdated) params.set("includeOutdated", "true");
   if (norm.linked !== "all") params.set("linked", norm.linked);
-  if (norm.taskId > 0) params.set("taskId", String(norm.taskId));
   const qs = params.toString();
   return qs ? `?${qs}` : "";
 };

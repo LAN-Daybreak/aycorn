@@ -58,7 +58,7 @@ export function TaskRelationshipBadges({ taskId }: { taskId: number }) {
               {linkedDocs.map((doc) => (
                 <div
                   key={doc.id}
-                  className="truncate text-xs text-muted-foreground"
+                  className="break-words text-xs text-muted-foreground"
                 >
                   {doc.title || "Untitled Document"}
                 </div>

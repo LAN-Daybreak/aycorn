@@ -8,7 +8,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useDocumentLinkContext } from "@/features/documents/document-link-context";
+import { useDocumentLinkContext } from "@/features/editor/document-link-context";
 import { DocumentTagBadge } from "@/features/documents/document-tag-badge";
 import type { DocumentSummary } from "@/features/documents/document-types";
 import { useTaskDocumentMutations } from "@/features/documents/queries/useTaskDocumentMutations";

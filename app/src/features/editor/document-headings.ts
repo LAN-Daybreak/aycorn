@@ -22,7 +22,7 @@ const isElementNode = (node: Descendant): node is TElement =>
  * GitHub-style deterministic heading slug: lowercase, diacritics stripped,
  * punctuation removed, whitespace/hyphens collapsed into single dashes.
  */
-export const slugifyHeading = (text: string): string => {
+const slugifyHeading = (text: string): string => {
   const normalized = text
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -34,7 +34,7 @@ export const slugifyHeading = (text: string): string => {
   return normalized || "section";
 };
 
-export const deduplicateHeadingSlugs = (
+const deduplicateHeadingSlugs = (
   headings: { level: number; text: string }[],
 ): DocumentHeading[] => {
   const used = new Set<string>();
@@ -82,20 +82,33 @@ const collectPlateHeadingNodes = (
   }
 };
 
+// Plate replaces `editor.children` on every change, so one cache entry per
+// document value lets every heading in the tree share a single slug pass.
+const headingSlugCache = new WeakMap<Value, Map<TElement, string>>();
+
 /**
  * Maps each live heading element reference in a Plate document to its
- * deterministic, deduplicated DOM slug.
+ * deterministic, deduplicated slug. Computed once per document value.
  */
-export const computeHeadingSlugMap = (children: Value): Map<object, string> => {
+export const getHeadingSlugMap = (children: Value): Map<TElement, string> => {
+  const cached = headingSlugCache.get(children);
+  if (cached) return cached;
   const found: { node: TElement; level: number; text: string }[] = [];
   collectPlateHeadingNodes(children, found);
   const deduped = deduplicateHeadingSlugs(found);
-  const map = new Map<object, string>();
+  const map = new Map<TElement, string>();
   for (let i = 0; i < found.length; i++) {
     map.set(found[i].node, deduped[i].slug);
   }
+  headingSlugCache.set(children, map);
   return map;
 };
+
+/**
+ * DOM id for a heading. Prefixed so a heading named e.g. "Root" can never
+ * collide with app ids; `data-heading-slug` stays the canonical lookup.
+ */
+export const headingDomId = (slug: string): string => `doc-heading-${slug}`;
 
 const stripMarkdownInline = (raw: string): string =>
   raw
@@ -241,7 +254,7 @@ export const scrollToDocumentHeading = (
   const candidates = container.querySelectorAll<HTMLElement>("[data-heading-slug]");
   let target: HTMLElement | null = null;
   for (const el of candidates) {
-    if (el.dataset.headingSlug === slug || el.id === slug) {
+    if (el.dataset.headingSlug === slug) {
       target = el;
       break;
     }
@@ -257,4 +270,28 @@ export const scrollToDocumentHeading = (
     target?.removeAttribute("data-heading-highlight");
   }, 1800);
   return true;
+};
+
+/**
+ * Scrolls to `slug` once the editor has rendered it, retrying briefly while
+ * headings mount. Returns a cancel function for effect cleanup.
+ */
+export const scrollToDocumentHeadingWhenReady = (
+  container: HTMLElement | Document,
+  slug: string,
+): (() => void) => {
+  let cancelled = false;
+  let timer: number | undefined;
+  const tryScroll = (attempt: number) => {
+    if (cancelled || scrollToDocumentHeading(container, slug)) return;
+    if (attempt < 6) {
+      timer = window.setTimeout(() => tryScroll(attempt + 1), 60);
+    }
+  };
+  const raf = window.requestAnimationFrame(() => tryScroll(0));
+  return () => {
+    cancelled = true;
+    window.cancelAnimationFrame(raf);
+    window.clearTimeout(timer);
+  };
 };

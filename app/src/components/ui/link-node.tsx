@@ -5,8 +5,8 @@ import type { PlateElementProps } from "platejs/react";
 import { getLinkAttributes } from "@platejs/link";
 import { PlateElement } from "platejs/react";
 
-import { parseDocumentLinkHref } from "@/features/documents/document-headings";
-import { useDocumentLinkContext } from "@/features/documents/document-link-context";
+import { parseDocumentLinkHref } from "@/features/editor/document-headings";
+import { useDocumentLinkContext } from "@/features/editor/document-link-context";
 import { cn } from "@/lib/utils";
 
 export function LinkElement(props: PlateElementProps<TLinkElement>) {

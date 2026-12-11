@@ -191,20 +191,35 @@ export const getBlockType = (block: TElement) => {
   return block.type;
 };
 
+/** Restores a caret saved before focus left the editor, if it still exists. */
+export const restoreEditorSelection = (
+  editor: PlateEditor,
+  savedSelection: TRange | null,
+) => {
+  if (
+    savedSelection &&
+    editor.api.hasPath(savedSelection.anchor.path) &&
+    editor.api.hasPath(savedSelection.focus.path)
+  ) {
+    editor.tf.select(savedSelection);
+  }
+};
+
+export type InsertDocumentLinkOptions = {
+  /** Caret saved before focus left the editor (e.g. for a picker dialog). */
+  savedSelection?: TRange | null;
+  /** Focus the editor afterwards; off when a modal still holds the focus trap. */
+  focus?: boolean;
+};
+
 export const insertDocumentLinkIntoEditor = (
   editor: PlateEditor,
   url: string,
   label: string,
-  savedSelection?: TRange | null,
+  { savedSelection = null, focus = true }: InsertDocumentLinkOptions = {},
 ) => {
   editor.tf.withoutNormalizing(() => {
-    if (
-      savedSelection &&
-      editor.api.hasPath(savedSelection.anchor.path) &&
-      editor.api.hasPath(savedSelection.focus.path)
-    ) {
-      editor.tf.select(savedSelection);
-    }
+    restoreEditorSelection(editor, savedSelection);
     const linkNode = {
       type: editor.getType(KEYS.link),
       url,
@@ -222,5 +237,5 @@ export const insertDocumentLinkIntoEditor = (
       );
     }
   });
-  editor.tf.focus();
+  if (focus) editor.tf.focus();
 };

@@ -8,7 +8,10 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/models"
 )
 
-var ErrDuplicateDocumentTag = errors.New("a tag with that name already exists in this project")
+var (
+	ErrDuplicateDocumentTag        = errors.New("a tag with that name already exists in this project")
+	ErrDocumentTaskProjectMismatch = errors.New("document and task must belong to the same project")
+)
 
 type DocumentRepo struct {
 	DB *sql.DB
@@ -384,15 +387,36 @@ func (repo *DocumentRepo) CreateAndLinkToTask(doc models.Document, fileData []by
 	return createdID, nil
 }
 
-// LinkTask inserts a task_document link idempotently via ON CONFLICT DO NOTHING
-// and reports whether a new row was created.
+// LinkTask links a document to a task in one transaction, so a concurrent
+// task move can't slip between the project check and the insert. Returns
+// sql.ErrNoRows when the task or document is missing and
+// ErrDocumentTaskProjectMismatch across projects. The insert is idempotent
+// (ON CONFLICT DO NOTHING); the bool reports whether a new link was created.
 func (repo *DocumentRepo) LinkTask(taskID, docID int, timeCreated string) (bool, error) {
-	return execModified(
-		repo.DB,
-		`INSERT INTO task_document (task, document, timeCreated) VALUES (?, ?, ?)
-		 ON CONFLICT(task, document) DO NOTHING;`,
-		taskID, docID, timeCreated,
-	)
+	created := false
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		taskProjectID, err := taskProjectIDInTx(tx, taskID)
+		if err != nil {
+			return err
+		}
+		var docProjectID int
+		if err := tx.QueryRow(
+			`SELECT project FROM document WHERE id = ?;`, docID,
+		).Scan(&docProjectID); err != nil {
+			return err
+		}
+		if docProjectID != taskProjectID {
+			return ErrDocumentTaskProjectMismatch
+		}
+		created, err = execModified(
+			tx,
+			`INSERT INTO task_document (task, document, timeCreated) VALUES (?, ?, ?)
+			 ON CONFLICT(task, document) DO NOTHING;`,
+			taskID, docID, timeCreated,
+		)
+		return err
+	})
+	return created, err
 }
 
 func (repo *DocumentRepo) UnlinkTask(taskID, docID int) error {

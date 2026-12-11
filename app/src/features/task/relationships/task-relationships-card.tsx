@@ -16,7 +16,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { TaskContext } from "@/contexts/task-context";
-import { useDocumentLinkContext } from "@/features/documents/document-link-context";
+import { useDocumentLinkContext } from "@/features/editor/document-link-context";
 import type { DocumentSummary } from "@/features/documents/document-types";
 import { useTaskDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
 import {
@@ -54,11 +54,17 @@ export function TaskRelationshipsCard() {
   const { state: task } = useContext(TaskContext);
   const { openDocumentLink } = useDocumentLinkContext();
   const { data, isError } = useTaskRelationshipsQuery(task.ID);
-  const { data: linkedDocs = [] } = useTaskDocumentsQuery(task.ID);
+  const { data: linkedDocs = [], isError: docsError } = useTaskDocumentsQuery(
+    task.ID,
+  );
 
   useEffect(() => {
     if (isError) toast.error("Failed to load linked tasks");
   }, [isError]);
+
+  useEffect(() => {
+    if (docsError) toast.error("Failed to load linked documents");
+  }, [docsError]);
 
   const relationships = data ?? [];
   const sections = toRelationshipSections(
