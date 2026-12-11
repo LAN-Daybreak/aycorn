@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 	"github.com/waseem-polus/aycorn/server/internal/plate"
@@ -13,12 +12,15 @@ import (
 var (
 	ErrDocumentLinkProjectMismatch = errors.New("linked documents must belong to the same project")
 	ErrDocumentLinkCycle           = errors.New("link would create a cycle")
+	ErrSequenceLinkAlreadyExists   = errors.New("a document can have only one next and one previous document in a sequence; remove the existing sequence link first")
 )
 
 type DocumentLinkRepo struct {
 	DB           *sql.DB
 	DocumentRepo *DocumentRepo
 }
+
+const documentLinkColumns = `id, fromDocument, toDocument, linkType, label, timeCreated`
 
 func scanDocumentLink(s rowScanner, l *models.DocumentLink) error {
 	return s.Scan(&l.ID, &l.FromDocument, &l.ToDocument, &l.LinkType, &l.Label, &l.TimeCreated)
@@ -79,96 +81,6 @@ func hasDirectedPathInTx(tx *sql.Tx, projectID int, linkType string, startID, ta
 	return false, nil
 }
 
-// syncReferencesInTx parses internal `/document/{id}` links and `[[Title]]`
-// wiki-links from a markdown document and atomically reconciles its outgoing
-// `references` edges inside the caller's transaction. Self-links and targets
-// outside projectID are ignored.
-func syncReferencesInTx(tx *sql.Tx, fromDocID, projectID int, body, markdown, timeCreated string) error {
-	refs := plate.ExtractDocumentReferences(markdown, body)
-
-	seen := make(map[int]struct{})
-	targetIDs := make([]int, 0, len(refs.DocIDs)+len(refs.Titles))
-	addTarget := func(id int) {
-		if id <= 0 || id == fromDocID {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		targetIDs = append(targetIDs, id)
-	}
-
-	if len(refs.DocIDs) > 0 {
-		candidates := make([]int, 0, len(refs.DocIDs))
-		for _, id := range refs.DocIDs {
-			if id > 0 && id != fromDocID {
-				candidates = append(candidates, id)
-			}
-		}
-		if len(candidates) > 0 {
-			placeholders, idArgs := intIdPlaceholders(candidates)
-			args := append([]any{projectID}, idArgs...)
-			matchedIDs, err := queryScalars[int](
-				tx,
-				`SELECT id FROM document WHERE project = ? AND id IN (`+placeholders+`);`,
-				args...,
-			)
-			if err != nil {
-				return err
-			}
-			for _, id := range matchedIDs {
-				addTarget(id)
-			}
-		}
-	}
-
-	if len(refs.Titles) > 0 {
-		placeholders, titleArgs := intIdPlaceholders(refs.Titles)
-		args := append([]any{projectID, fromDocID}, titleArgs...)
-		matchedIDs, err := queryScalars[int](
-			tx,
-			`SELECT id FROM document WHERE project = ? AND id <> ? AND title COLLATE NOCASE IN (`+placeholders+`);`,
-			args...,
-		)
-		if err != nil {
-			return err
-		}
-		for _, id := range matchedIDs {
-			addTarget(id)
-		}
-	}
-
-	if len(targetIDs) == 0 {
-		_, err := tx.Exec(
-			`DELETE FROM document_link WHERE fromDocument = ? AND linkType = ?;`,
-			fromDocID, models.DocumentLinkReferences,
-		)
-		return err
-	}
-
-	placeholders, targetArgs := intIdPlaceholders(targetIDs)
-	delArgs := append([]any{fromDocID, models.DocumentLinkReferences}, targetArgs...)
-	if _, err := tx.Exec(
-		`DELETE FROM document_link
-		  WHERE fromDocument = ? AND linkType = ? AND toDocument NOT IN (`+placeholders+`);`,
-		delArgs...,
-	); err != nil {
-		return err
-	}
-
-	insArgs := append([]any{fromDocID, models.DocumentLinkReferences, timeCreated, projectID}, targetArgs...)
-	_, err := tx.Exec(
-		`INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated)
-		 SELECT ?, id, ?, '', COALESCE(NULLIF(?, ''), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-		   FROM document
-		  WHERE project = ? AND id IN (`+placeholders+`)
-		 ON CONFLICT(fromDocument, toDocument, linkType) DO NOTHING;`,
-		insArgs...,
-	)
-	return err
-}
-
 // CreateLink validates same-project ownership and cycle invariants inside one
 // transaction and inserts the directed link. Returns (link, created, err); an
 // existing (from, to, linkType) link returns (existing, false, nil) idempotently.
@@ -200,23 +112,46 @@ func (repo *DocumentLinkRepo) CreateLink(fromDocID, toDocID int, linkType, label
 		}
 		projectID := rows[0].project
 
-		// Check idempotency before cycle check so re-posting an existing edge
-		// succeeds cleanly.
+		// Check idempotency before the invariant checks so re-posting an
+		// existing edge succeeds cleanly; the latest label wins.
 		existing, err := queryOne(
 			tx,
 			scanDocumentLink,
-			`SELECT id, fromDocument, toDocument, linkType, label, timeCreated
+			`SELECT `+documentLinkColumns+`
 			   FROM document_link
 			  WHERE fromDocument = ? AND toDocument = ? AND linkType = ?;`,
 			fromDocID, toDocID, linkType,
 		)
 		if err == nil {
+			if existing.Label != label {
+				if _, err := tx.Exec(`UPDATE document_link SET label = ? WHERE id = ?;`, label, existing.ID); err != nil {
+					return err
+				}
+				existing.Label = label
+			}
 			link = existing
-			created = false
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+
+		// Sequences are strict doubly-linked chains: at most one next and one
+		// previous per document (also enforced by partial unique indexes).
+		if linkType == models.DocumentLinkSequence {
+			var taken bool
+			if err := tx.QueryRow(
+				`SELECT EXISTS (
+				        SELECT 1 FROM document_link
+				         WHERE linkType = ? AND (fromDocument = ? OR toDocument = ?)
+				 );`,
+				models.DocumentLinkSequence, fromDocID, toDocID,
+			).Scan(&taken); err != nil {
+				return err
+			}
+			if taken {
+				return ErrSequenceLinkAlreadyExists
+			}
 		}
 
 		// Prevent cycles in sequence chains and parent_child hierarchies.
@@ -235,7 +170,7 @@ func (repo *DocumentLinkRepo) CreateLink(fromDocID, toDocID int, linkType, label
 			scanDocumentLink,
 			`INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated)
 			 VALUES (?, ?, ?, ?, ?)
-			 RETURNING id, fromDocument, toDocument, linkType, label, timeCreated;`,
+			 RETURNING `+documentLinkColumns+`;`,
 			fromDocID, toDocID, linkType, label, timeCreated,
 		)
 		if err != nil {
@@ -374,7 +309,6 @@ func (repo *DocumentLinkRepo) GetGraph(filters models.DocumentGraphFilters) (*mo
 	}
 
 	nodes := make([]models.DocumentGraphNode, len(docs))
-	nodeIDs := make([]int, len(docs))
 	nodeIdx := make(map[int]int, len(docs))
 	for i, d := range docs {
 		nodes[i] = models.DocumentGraphNode{
@@ -385,45 +319,41 @@ func (repo *DocumentLinkRepo) GetGraph(filters models.DocumentGraphFilters) (*mo
 			Tags:        d.Tags,
 			LinkedTasks: d.LinkedTasks,
 		}
-		nodeIDs[i] = d.ID
 		nodeIdx[d.ID] = i
 	}
 
-	if len(nodeIDs) == 0 {
+	if len(nodes) == 0 {
 		return &models.DocumentGraph{
 			Nodes: nodes,
 			Edges: []models.DocumentGraphEdge{},
 		}, nil
 	}
 
-	placeholders, idArgs := intIdPlaceholders(nodeIDs)
-	query := `SELECT id, fromDocument, toDocument, linkType, label
-	            FROM document_link
-	           WHERE fromDocument IN (` + placeholders + `)
-	             AND toDocument IN (` + placeholders + `)`
-	args := make([]any, 0, len(idArgs)*2+len(filters.LinkTypes))
-	args = append(args, idArgs...)
-	args = append(args, idArgs...)
+	// Links never cross projects, so one project-scoped query returns every
+	// candidate edge; edges to filtered-out nodes are dropped below.
+	query := `SELECT dl.id, dl.fromDocument, dl.toDocument, dl.linkType, dl.label
+	            FROM document_link dl
+	            INNER JOIN document d ON d.id = dl.fromDocument
+	           WHERE d.project = ?`
+	args := []any{filters.ProjectID}
+	query, args = appendInClause(query, args, "dl.linkType", filters.LinkTypes)
+	query += ` ORDER BY dl.id ASC;`
 
-	if len(filters.LinkTypes) > 0 {
-		ltPlaceholders, ltArgs := intIdPlaceholders(filters.LinkTypes)
-		query += ` AND linkType IN (` + ltPlaceholders + `)`
-		args = append(args, ltArgs...)
-	}
-	query += ` ORDER BY id ASC;`
-
-	edges, err := queryRows(repo.DB, scanDocumentGraphEdge, query, args...)
+	candidates, err := queryRows(repo.DB, scanDocumentGraphEdge, query, args...)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, e := range edges {
-		if idx, ok := nodeIdx[e.FromDocument]; ok {
-			nodes[idx].OutDegree++
+	edges := make([]models.DocumentGraphEdge, 0, len(candidates))
+	for _, e := range candidates {
+		fromIdx, okFrom := nodeIdx[e.FromDocument]
+		toIdx, okTo := nodeIdx[e.ToDocument]
+		if !okFrom || !okTo {
+			continue
 		}
-		if idx, ok := nodeIdx[e.ToDocument]; ok {
-			nodes[idx].InDegree++
-		}
+		edges = append(edges, e)
+		nodes[fromIdx].OutDegree++
+		nodes[toIdx].InDegree++
 	}
 
 	return &models.DocumentGraph{
@@ -439,20 +369,23 @@ type neighborRefRow struct {
 
 // LoadNeighborsForDocuments loads 1-hop graph neighbors for all docIDs in a
 // single set-based query, excluding outdated neighbors unless includeOutdated
-// is true.
-func (repo *DocumentLinkRepo) LoadNeighborsForDocuments(docIDs []int, includeOutdated bool) (map[int][]models.DocumentGraphNeighborRef, error) {
+// is true. Each neighbor appears once per source document (its strongest link
+// wins: sequence, parent_child, relates_to, then references), and at most
+// perDocLimit neighbors are returned per source.
+func (repo *DocumentLinkRepo) LoadNeighborsForDocuments(docIDs []int, includeOutdated bool, perDocLimit int) (map[int][]models.DocumentGraphNeighborRef, error) {
 	result := make(map[int][]models.DocumentGraphNeighborRef, len(docIDs))
-	if len(docIDs) == 0 {
+	if len(docIDs) == 0 || perDocLimit <= 0 {
 		return result, nil
 	}
 	placeholders, idArgs := intIdPlaceholders(docIDs)
 	outdatedClause := ""
 	if !includeOutdated {
-		outdatedClause = ` AND d.isOutdated = 0`
+		outdatedClause = ` WHERE d.isOutdated = 0`
 	}
-	args := make([]any, 0, len(idArgs)*2)
+	args := make([]any, 0, len(idArgs)*2+1)
 	args = append(args, idArgs...)
 	args = append(args, idArgs...)
+	args = append(args, perDocLimit)
 
 	rows, err := queryRows(
 		repo.DB,
@@ -473,16 +406,36 @@ func (repo *DocumentLinkRepo) LoadNeighborsForDocuments(docIDs []int, includeOut
 			r.ref.IsOutdated = outdated != 0
 			return nil
 		},
-		`SELECT dl.fromDocument AS sourceDoc, d.id AS docId, d.title AS title, d.kind, d.isOutdated, dl.linkType AS linkType, 'outgoing' AS direction, dl.label
-		   FROM document_link dl
-		   INNER JOIN document d ON d.id = dl.toDocument
-		  WHERE dl.fromDocument IN (`+placeholders+`)`+outdatedClause+`
-		 UNION ALL
-		 SELECT dl.toDocument AS sourceDoc, d.id AS docId, d.title AS title, d.kind, d.isOutdated, dl.linkType AS linkType, 'incoming' AS direction, dl.label
-		   FROM document_link dl
-		   INNER JOIN document d ON d.id = dl.fromDocument
-		  WHERE dl.toDocument IN (`+placeholders+`)`+outdatedClause+`
-		 ORDER BY sourceDoc ASC, linkType ASC, title COLLATE NOCASE ASC, docId ASC;`,
+		`WITH hop AS (
+		      SELECT fromDocument AS sourceDoc, toDocument AS docId, linkType, 'outgoing' AS direction, label
+		        FROM document_link WHERE fromDocument IN (`+placeholders+`)
+		      UNION ALL
+		      SELECT toDocument, fromDocument, linkType, 'incoming', label
+		        FROM document_link WHERE toDocument IN (`+placeholders+`)
+		 ),
+		 ranked AS (
+		      SELECT hop.*, d.title, d.kind, d.isOutdated,
+		             CASE hop.linkType WHEN 'sequence' THEN 0 WHEN 'parent_child' THEN 1 WHEN 'relates_to' THEN 2 ELSE 3 END AS priority,
+		             ROW_NUMBER() OVER (
+		                 PARTITION BY hop.sourceDoc, hop.docId
+		                 ORDER BY CASE hop.linkType WHEN 'sequence' THEN 0 WHEN 'parent_child' THEN 1 WHEN 'relates_to' THEN 2 ELSE 3 END,
+		                          hop.direction DESC
+		             ) AS dupRank
+		        FROM hop
+		        INNER JOIN document d ON d.id = hop.docId`+outdatedClause+`
+		 ),
+		 capped AS (
+		      SELECT *, ROW_NUMBER() OVER (
+		                    PARTITION BY sourceDoc
+		                    ORDER BY priority, title COLLATE NOCASE, docId
+		                ) AS hitRank
+		        FROM ranked
+		       WHERE dupRank = 1
+		 )
+		 SELECT sourceDoc, docId, title, kind, isOutdated, linkType, direction, label
+		   FROM capped
+		  WHERE hitRank <= ?
+		  ORDER BY sourceDoc ASC, hitRank ASC;`,
 		args...,
 	)
 	if err != nil {
@@ -494,40 +447,28 @@ func (repo *DocumentLinkRepo) LoadNeighborsForDocuments(docIDs []int, includeOut
 	return result, nil
 }
 
-func escapeMarkdownLinkText(title string) string {
-	r := strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
-	return r.Replace(title)
-}
-
-func appendMarkdownLine(existing, line string) string {
-	if strings.TrimSpace(existing) == "" {
-		return line
-	}
-	return strings.TrimRight(existing, "\r\n") + "\n\n" + line
-}
-
 // CreateSubDocument atomically creates a child markdown document in the
 // parent's project, links parent -> child with 'parent_child', and when
-// insertReference is true (and parent is markdown) appends a reference link to
-// the parent's markdown and Plate body and syncs the parent's references.
+// insertReference is true (and parent is markdown) appends a bulleted link to
+// the child in the parent's Markdown and Plate body and syncs the parent's
+// references.
 func (repo *DocumentLinkRepo) CreateSubDocument(parentDocID int, childDoc models.Document, insertReference bool) (int, error) {
 	var createdID int
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
-		var (
-			parentProject  int
-			parentKind     string
-			parentBody     string
-			parentMarkdown string
-		)
-		if err := tx.QueryRow(
-			`SELECT project, kind, body, markdown FROM document WHERE id = ?;`,
+		var parentKind string
+		parent, err := queryOne(
+			tx,
+			func(s rowScanner, r *referenceSource) error {
+				return s.Scan(&r.id, &r.project, &r.body, &r.markdown, &parentKind)
+			},
+			`SELECT `+referenceSourceColumns+`, kind FROM document WHERE id = ?;`,
 			parentDocID,
-		).Scan(&parentProject, &parentKind, &parentBody, &parentMarkdown); err != nil {
+		)
+		if err != nil {
 			return err
 		}
 
-		childDoc.Project = parentProject
-		var err error
+		childDoc.Project = parent.project
 		createdID, err = insertDocumentInTx(tx, childDoc, nil, nil)
 		if err != nil {
 			return err
@@ -541,21 +482,19 @@ func (repo *DocumentLinkRepo) CreateSubDocument(parentDocID int, childDoc models
 			return err
 		}
 
-		if insertReference && parentKind == "markdown" {
-			refLine := fmt.Sprintf("- [%s](/document/%d)", escapeMarkdownLinkText(childDoc.Title), createdID)
-			newMarkdown := appendMarkdownLine(parentMarkdown, refLine)
-			newBody := plate.AppendMarkdown(parentBody, refLine)
-			if _, err := tx.Exec(
-				`UPDATE document SET body = ?, markdown = ?, fileSize = length(CAST(? AS BLOB)) WHERE id = ?;`,
-				newBody, newMarkdown, newMarkdown, parentDocID,
-			); err != nil {
-				return err
-			}
-			if err := syncReferencesInTx(tx, parentDocID, parentProject, newBody, newMarkdown, childDoc.TimeCreated); err != nil {
-				return err
-			}
+		if !insertReference || parentKind != "markdown" {
+			return nil
 		}
-		return nil
+		parent.body, parent.markdown = plate.AppendLinkListItem(
+			parent.body, parent.markdown, childDoc.Title, fmt.Sprintf("/document/%d", createdID),
+		)
+		if _, err := tx.Exec(
+			`UPDATE document SET body = ?1, markdown = ?2, fileSize = length(CAST(?2 AS BLOB)) WHERE id = ?3;`,
+			parent.body, parent.markdown, parentDocID,
+		); err != nil {
+			return err
+		}
+		return syncReferencesInTx(tx, []referenceSource{*parent}, childDoc.TimeCreated)
 	})
 	if err != nil {
 		return 0, err
@@ -564,9 +503,9 @@ func (repo *DocumentLinkRepo) CreateSubDocument(parentDocID int, childDoc models
 }
 
 // CreateNextDocument atomically creates a markdown document in docID's project
-// and links docID -> newDoc with linkType='sequence'. When insertBetween is
-// true and docID already has outgoing sequence links (A -> B), it cleanly
-// splices the chain to A -> New -> B.
+// and links docID -> newDoc with linkType='sequence'. When docID already has a
+// next document B, insertBetween splices the chain to docID -> New -> B;
+// otherwise it fails with ErrSequenceLinkAlreadyExists.
 func (repo *DocumentLinkRepo) CreateNextDocument(docID int, nextDoc models.Document, insertBetween bool) (int, error) {
 	var createdID int
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
@@ -574,62 +513,43 @@ func (repo *DocumentLinkRepo) CreateNextDocument(docID int, nextDoc models.Docum
 		if err := tx.QueryRow(`SELECT project FROM document WHERE id = ?;`, docID).Scan(&projectID); err != nil {
 			return err
 		}
+		oldNext, err := queryOne(
+			tx,
+			scanDocumentLink,
+			`SELECT `+documentLinkColumns+` FROM document_link WHERE fromDocument = ? AND linkType = ?;`,
+			docID, models.DocumentLinkSequence,
+		)
+		hasNext := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if hasNext && !insertBetween {
+			return ErrSequenceLinkAlreadyExists
+		}
 
 		nextDoc.Project = projectID
-		var err error
 		createdID, err = insertDocumentInTx(tx, nextDoc, nil, nil)
 		if err != nil {
 			return err
 		}
 
-		if insertBetween {
-			type existingNext struct {
-				toDoc int
-				label string
-			}
-			prevNexts, err := queryRows(
-				tx,
-				func(s rowScanner, r *existingNext) error {
-					return s.Scan(&r.toDoc, &r.label)
-				},
-				`SELECT toDocument, label FROM document_link WHERE fromDocument = ? AND linkType = ? ORDER BY id ASC;`,
-				docID, models.DocumentLinkSequence,
+		if !hasNext {
+			_, err = tx.Exec(
+				`INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated)
+				 VALUES (?, ?, ?, '', ?);`,
+				docID, createdID, models.DocumentLinkSequence, nextDoc.TimeCreated,
 			)
-			if err != nil {
-				return err
-			}
-			if len(prevNexts) > 0 {
-				if _, err := tx.Exec(
-					`DELETE FROM document_link WHERE fromDocument = ? AND linkType = ?;`,
-					docID, models.DocumentLinkSequence,
-				); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(
-					`INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated)
-					 VALUES (?, ?, ?, '', ?);`,
-					docID, createdID, models.DocumentLinkSequence, nextDoc.TimeCreated,
-				); err != nil {
-					return err
-				}
-				for _, pn := range prevNexts {
-					if _, err := tx.Exec(
-						`INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated)
-						 VALUES (?, ?, ?, ?, ?)
-						 ON CONFLICT(fromDocument, toDocument, linkType) DO NOTHING;`,
-						createdID, pn.toDoc, models.DocumentLinkSequence, pn.label, nextDoc.TimeCreated,
-					); err != nil {
-						return err
-					}
-				}
-				return nil
-			}
+			return err
 		}
-
+		// Splice docID -> B into docID -> New -> B. Deleting first keeps both
+		// partial unique indexes (one next, one previous) satisfied.
+		if _, err := tx.Exec(`DELETE FROM document_link WHERE id = ?;`, oldNext.ID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(
 			`INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated)
-			 VALUES (?, ?, ?, '', ?);`,
-			docID, createdID, models.DocumentLinkSequence, nextDoc.TimeCreated,
+			 VALUES (?1, ?2, ?3, '', ?4), (?2, ?5, ?3, ?6, ?4);`,
+			docID, createdID, models.DocumentLinkSequence, nextDoc.TimeCreated, oldNext.ToDocument, oldNext.Label,
 		)
 		return err
 	})

@@ -191,6 +191,9 @@ func toDocumentLinkNeighborDTOs(neighbors []models.DocumentLinkNeighbor) []docum
 	return out
 }
 
+// discoverSequenceChains lists each 'sequence' chain from head to tail.
+// Chains are linear: the DB allows at most one next and one previous per
+// document, and CreateLink rejects cycles.
 func discoverSequenceChains(nodes []models.DocumentGraphNode, edges []models.DocumentGraphEdge) [][]documentCompactLinkRefDTO {
 	const maxChains = 64
 	nodeByID := make(map[int]models.DocumentGraphNode, len(nodes))
@@ -198,66 +201,37 @@ func discoverSequenceChains(nodes []models.DocumentGraphNode, edges []models.Doc
 		nodeByID[n.ID] = n
 	}
 
-	outSeq := make(map[int][]int)
-	inCount := make(map[int]int)
+	next := make(map[int]int)
+	hasPrev := make(map[int]bool)
 	for _, e := range edges {
 		if e.LinkType != models.DocumentLinkSequence {
 			continue
 		}
-		outSeq[e.FromDocument] = append(outSeq[e.FromDocument], e.ToDocument)
-		inCount[e.ToDocument]++
-	}
-	if len(outSeq) == 0 {
-		return [][]documentCompactLinkRefDTO{}
+		next[e.FromDocument] = e.ToDocument
+		hasPrev[e.ToDocument] = true
 	}
 
 	heads := make([]int, 0)
-	for fromID := range outSeq {
-		if inCount[fromID] == 0 {
+	for fromID := range next {
+		if !hasPrev[fromID] {
 			heads = append(heads, fromID)
 		}
 	}
 	sort.Ints(heads)
-	for fromID := range outSeq {
-		sort.Ints(outSeq[fromID])
+	if len(heads) > maxChains {
+		heads = heads[:maxChains]
 	}
 
-	chains := make([][]documentCompactLinkRefDTO, 0)
-	var walk func(curr int, path []int, visited map[int]bool)
-	walk = func(curr int, path []int, visited map[int]bool) {
-		if len(chains) >= maxChains {
-			return
-		}
-		nexts := outSeq[curr]
-		extended := false
-		for _, nxt := range nexts {
-			if visited[nxt] {
-				continue
-			}
-			extended = true
-			visited[nxt] = true
-			walk(nxt, append(path, nxt), visited)
-			delete(visited, nxt)
-		}
-		if !extended && len(path) >= 2 {
-			chain := make([]documentCompactLinkRefDTO, 0, len(path))
-			for _, id := range path {
-				n := nodeByID[id]
-				chain = append(chain, documentCompactLinkRefDTO{
-					DocumentID: n.ID,
-					Title:      n.Title,
-					IsOutdated: n.IsOutdated,
-				})
-			}
-			chains = append(chains, chain)
-		}
-	}
-
+	chains := make([][]documentCompactLinkRefDTO, 0, len(heads))
 	for _, head := range heads {
-		if len(chains) >= maxChains {
-			break
+		chain := []documentCompactLinkRefDTO{}
+		visited := map[int]bool{}
+		for id, ok := head, true; ok && !visited[id]; id, ok = next[id] {
+			visited[id] = true
+			n := nodeByID[id]
+			chain = append(chain, documentCompactLinkRefDTO{DocumentID: n.ID, Title: n.Title, IsOutdated: n.IsOutdated})
 		}
-		walk(head, []int{head}, map[int]bool{head: true})
+		chains = append(chains, chain)
 	}
 	return chains
 }
@@ -484,6 +458,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		Snippet          string                   `json:"snippet"`
 		MatchedHeadings  []plate.Heading          `json:"matched_headings"`
 		RelatedDocuments []documentNeighborRefDTO `json:"related_documents"`
+		RelatedTruncated bool                     `json:"related_truncated,omitempty"`
 	}
 	type searchDocumentsOut struct {
 		Count   int                       `json:"count" jsonschema:"Number of results returned (at most limit)"`
@@ -491,7 +466,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "search_documents",
-		Description: "Full-text BM25 search across project documents returning ranked snippets, matched heading slugs, and 1-hop knowledge-graph neighbors (related_documents). Excludes outdated documents by default unless include_outdated=true.",
+		Description: "Full-text BM25 search across project documents returning ranked snippets, matched heading slugs, and up to 8 distinct 1-hop knowledge-graph neighbors per hit (related_documents; related_truncated=true when more exist, use get_document_links for all). Excludes outdated documents by default unless include_outdated=true.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in searchDocumentsIn) (*mcp.CallToolResult, searchDocumentsOut, error) {
 		query := strings.TrimSpace(in.Query)
@@ -526,7 +501,9 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 			warning := summary.OutdatedWarning
 			summary.OutdatedWarning = ""
 			related := make([]documentNeighborRefDTO, 0)
+			relatedTruncated := false
 			if includeNeighbors {
+				relatedTruncated = r.RelatedTruncated
 				for _, rel := range r.RelatedDocuments {
 					related = append(related, documentNeighborRefDTO{
 						DocumentID: rel.DocumentID,
@@ -546,6 +523,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 				Snippet:          r.Snippet,
 				MatchedHeadings:  r.MatchedHeadings,
 				RelatedDocuments: related,
+				RelatedTruncated: relatedTruncated,
 			})
 		}
 		return nil, searchDocumentsOut{Count: len(out), Results: out}, nil
@@ -772,7 +750,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	type linkDocumentsIn struct {
 		FromDocumentID int    `json:"from_document_id" jsonschema:"Source document ID"`
 		ToDocumentID   int    `json:"to_document_id" jsonschema:"Target document ID in the same project"`
-		LinkType       string `json:"link_type" jsonschema:"Relationship type: 'sequence' (prev->next chain), 'parent_child' (parent->sub-document), 'relates_to', or 'references'"`
+		LinkType       string `json:"link_type" jsonschema:"Relationship type: 'sequence' (prev->next chain; at most one next and one previous per document), 'parent_child' (parent->sub-document), or 'relates_to'. 'references' links are managed automatically from document content and cannot be created here."`
 		Label          string `json:"label,omitempty" jsonschema:"Optional short edge label (max 120 chars)"`
 	}
 	type linkDocumentsOut struct {
@@ -782,7 +760,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "link_documents",
-		Description: "Create a directed knowledge-graph link between two documents in the same project (idempotent). Rejects self-links, cross-project links, and cycles in 'sequence' or 'parent_child' links.",
+		Description: "Create a directed knowledge-graph link between two documents in the same project. Idempotent: repeating an existing link returns it with created=false and updates its label. Rejects self-links, cross-project links, manual 'references' links (derived from /document/{id} links and [[Title]] wiki-links in content), forks or merges in 'sequence' chains, and cycles in 'sequence' or 'parent_child' links.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in linkDocumentsIn) (*mcp.CallToolResult, linkDocumentsOut, error) {
 		if in.FromDocumentID <= 0 || in.ToDocumentID <= 0 {

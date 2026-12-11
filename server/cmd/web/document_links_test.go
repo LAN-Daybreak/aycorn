@@ -21,7 +21,7 @@ func TestMigration00020DocumentLinksFreshUpgradeAndCascade(t *testing.T) {
 	_, freshDB, _ := newTestApp(t, nil)
 	assertForeignKeysClean(t, freshDB)
 
-	for _, name := range []string{"document_link", "idx_document_link_from", "idx_document_link_to"} {
+	for _, name := range []string{"document_link", "idx_document_link_from", "idx_document_link_to", "idx_document_link_sequence_from", "idx_document_link_sequence_to"} {
 		var found string
 		if err := freshDB.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?;`, name).Scan(&found); err != nil {
 			t.Fatalf("fresh DB missing %s: %v", name, err)
@@ -511,18 +511,12 @@ func decodeMCPResultJSON(t *testing.T, res *mcp.CallToolResult, dst any) {
 	}
 }
 
-func TestMCPKnowledgeGraphToolsEndToEnd(t *testing.T) {
-	a, db, _ := newFullTestApp(t, "")
-	_, _, _, _, projID, _, _ := seedWorkflowAndProject(t, db, "MCPGraphProj")
-
-	d1, _ := a.documentService.CreateFromMarkdown(projID, "Part 1: Foundations", "# Part 1\n\nCore messaging protocol.", "", []string{"Guide"}, false, nil)
-	d2, _ := a.documentService.CreateFromMarkdown(projID, "Part 2: Transport", "# Part 2\n\nStreamable HTTP transport.", "", []string{"Guide"}, false, nil)
-	d3, _ := a.documentService.CreateFromMarkdown(projID, "Part 3: Auth", "# Part 3\n\nOAuth PKCE details.", "", []string{"Guide"}, false, nil)
-	dSub, _ := a.documentService.CreateFromMarkdown(projID, "Protocol Wire Format", "# Wire Format\n\nJSON-RPC framing.", "", nil, false, nil)
-	dOld, _ := a.documentService.CreateFromMarkdown(projID, "Deprecated SSE Spec", "# Deprecated", "", nil, true, nil)
-
+// connectGraphMCPSession serves a's routes and returns an MCP client session
+// authenticated with a fresh PAT. Cleanup is registered on t.
+func connectGraphMCPSession(t *testing.T, a *app) *mcp.ClientSession {
+	t.Helper()
 	srv := httptest.NewServer(a.routes())
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	user, err := a.authService.CreateUser("graph-mcp@example.com", "Graph User", "correct horse battery staple")
 	if err != nil {
@@ -533,16 +527,30 @@ func TestMCPKnowledgeGraphToolsEndToEnd(t *testing.T) {
 		t.Fatalf("create PAT: %v", err)
 	}
 
-	ctx := context.Background()
 	client := mcp.NewClient(&mcp.Implementation{Name: "graph-test-client", Version: "1.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
 		Endpoint:   srv.URL + "/mcp",
 		HTTPClient: &http.Client{Transport: &bearerTransport{token: pat.Token}},
 	}, nil)
 	if err != nil {
 		t.Fatalf("MCP connect failed: %v", err)
 	}
-	defer session.Close()
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
+func TestMCPKnowledgeGraphToolsEndToEnd(t *testing.T) {
+	a, db, _ := newFullTestApp(t, "")
+	_, _, _, _, projID, _, _ := seedWorkflowAndProject(t, db, "MCPGraphProj")
+
+	d1, _ := a.documentService.CreateFromMarkdown(projID, "Part 1: Foundations", "# Part 1\n\nCore messaging protocol.", "", []string{"Guide"}, false, nil)
+	d2, _ := a.documentService.CreateFromMarkdown(projID, "Part 2: Transport", "# Part 2\n\nStreamable HTTP transport.", "", []string{"Guide"}, false, nil)
+	d3, _ := a.documentService.CreateFromMarkdown(projID, "Part 3: Auth", "# Part 3\n\nOAuth PKCE details.", "", []string{"Guide"}, false, nil)
+	dSub, _ := a.documentService.CreateFromMarkdown(projID, "Protocol Wire Format", "# Wire Format\n\nJSON-RPC framing.", "", nil, false, nil)
+	dOld, _ := a.documentService.CreateFromMarkdown(projID, "Deprecated SSE Spec", "# Deprecated", "", nil, true, nil)
+
+	ctx := context.Background()
+	session := connectGraphMCPSession(t, a)
 
 	// 1. link_documents via MCP: chain d1 -> d2 -> d3, parent_child d1 -> dSub, relates_to d2 -> dOld.
 	callLink := func(from, to int, lt, label string) int {
@@ -589,8 +597,8 @@ func TestMCPKnowledgeGraphToolsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("link_documents cycle transport error: %v", err)
 	}
-	if !cycleRes.IsError {
-		t.Fatalf("expected MCP tool error on sequence cycle")
+	if got := mcpToolErrorText(t, cycleRes); !strings.Contains(got, "link would create a cycle") {
+		t.Fatalf("sequence cycle MCP error = %q, want cycle message", got)
 	}
 
 	// 2. get_document_links returns previous/next/parents/sub_documents/outgoing/backlinks with is_outdated.
@@ -660,8 +668,12 @@ func TestMCPKnowledgeGraphToolsEndToEnd(t *testing.T) {
 		t.Fatalf("get_document_graph failed: err=%v res=%+v", err, graphRes)
 	}
 	var graphOut struct {
-		Nodes  []struct{ ID int `json:"id"` } `json:"nodes"`
-		Edges  []struct{ ID int `json:"id"` } `json:"edges"`
+		Nodes []struct {
+			ID int `json:"id"`
+		} `json:"nodes"`
+		Edges []struct {
+			ID int `json:"id"`
+		} `json:"edges"`
 		Chains [][]struct {
 			DocumentID int `json:"document_id"`
 		} `json:"chains"`
@@ -690,8 +702,10 @@ func TestMCPKnowledgeGraphToolsEndToEnd(t *testing.T) {
 		t.Fatalf("scoped get_document_graph failed: err=%v res=%+v", err, subGraphRes)
 	}
 	var subGraphOut struct {
-		Nodes []struct{ ID int `json:"id"` } `json:"nodes"`
-		Depth int                           `json:"depth"`
+		Nodes []struct {
+			ID int `json:"id"`
+		} `json:"nodes"`
+		Depth int `json:"depth"`
 	}
 	decodeMCPResultJSON(t, subGraphRes, &subGraphOut)
 	if subGraphOut.Depth != 1 || len(subGraphOut.Nodes) != 3 {

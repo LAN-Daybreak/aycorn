@@ -39,7 +39,10 @@ const EDGE_SPRING: Record<
   references: { length: 152, stiffness: 0.03 },
 };
 
-export const computeNodeRadius = (inDegree: number, outDegree: number): number =>
+export const computeNodeRadius = (
+  inDegree: number,
+  outDegree: number,
+): number =>
   10 + Math.min(11, Math.sqrt(Math.max(0, inDegree + outDegree)) * 3.4);
 
 export const initForceLayout = (

@@ -22,6 +22,15 @@ CREATE INDEX idx_document_link_from ON document_link(fromDocument);
 CREATE INDEX idx_document_link_to ON document_link(toDocument);
 -- +goose StatementEnd
 
+-- Sequences are strict doubly-linked chains: one next and one previous per document.
+-- +goose StatementBegin
+CREATE UNIQUE INDEX idx_document_link_sequence_from ON document_link(fromDocument) WHERE linkType = 'sequence';
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE UNIQUE INDEX idx_document_link_sequence_to ON document_link(toDocument) WHERE linkType = 'sequence';
+-- +goose StatementEnd
+
 -- +goose Down
 
 DROP TABLE IF EXISTS document_link;

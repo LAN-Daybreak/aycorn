@@ -1,3 +1,4 @@
+import { memo, useState } from "react";
 import {
   ListTreeIcon,
   LocateFixedIcon,
@@ -42,7 +43,8 @@ const LINK_FILTER_OPTIONS: {
   { id: "relates_to", label: "Related" },
 ];
 
-export function DocumentGraphToolbar({
+/** Memoized: the graph view re-renders every animation frame. */
+export const DocumentGraphToolbar = memo(function DocumentGraphToolbar({
   activeLinkTypes,
   onToggleLinkType,
   nodes,
@@ -64,6 +66,13 @@ export function DocumentGraphToolbar({
   onResetLayout: () => void;
 }) {
   const isAll = activeLinkTypes.length === 0;
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const viewActions = [
+    { label: "Zoom in", icon: ZoomInIcon, onClick: onZoomIn },
+    { label: "Zoom out", icon: ZoomOutIcon, onClick: onZoomOut },
+    { label: "Fit to screen", icon: LocateFixedIcon, onClick: onFit },
+    { label: "Reset layout", icon: RotateCcwIcon, onClick: onResetLayout },
+  ];
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/80 px-3 py-2">
@@ -121,7 +130,7 @@ export function DocumentGraphToolbar({
         </div>
 
         {/* Keyboard-accessible node directory */}
-        <Popover>
+        <Popover open={directoryOpen} onOpenChange={setDirectoryOpen}>
           <PopoverTrigger asChild>
             <Button
               type="button"
@@ -144,7 +153,10 @@ export function DocumentGraphToolbar({
                     <CommandItem
                       key={node.id}
                       value={`${node.id} ${node.title}`}
-                      onSelect={() => onSelectNode(node.id)}
+                      onSelect={() => {
+                        setDirectoryOpen(false);
+                        onSelectNode(node.id);
+                      }}
                       className={cn(
                         "flex items-center justify-between gap-2",
                         selectedNodeId === node.id && "bg-accent",
@@ -167,68 +179,25 @@ export function DocumentGraphToolbar({
         </Popover>
 
         <div className="flex items-center gap-0.5 rounded-md border bg-background p-0.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-6"
-                aria-label="Zoom in"
-                onClick={onZoomIn}
-              >
-                <ZoomInIcon className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Zoom in</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-6"
-                aria-label="Zoom out"
-                onClick={onZoomOut}
-              >
-                <ZoomOutIcon className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Zoom out</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-6"
-                aria-label="Fit graph to screen"
-                onClick={onFit}
-              >
-                <LocateFixedIcon className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Fit to screen</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-6"
-                aria-label="Reset layout"
-                onClick={onResetLayout}
-              >
-                <RotateCcwIcon className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Reset layout</TooltipContent>
-          </Tooltip>
+          {viewActions.map(({ label, icon: Icon, onClick }) => (
+            <Tooltip key={label}>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6"
+                  aria-label={label}
+                  onClick={onClick}
+                >
+                  <Icon className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+          ))}
         </div>
       </div>
     </div>
   );
-}
+});

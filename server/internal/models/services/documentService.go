@@ -26,6 +26,9 @@ const (
 	defaultDocumentSearchLimit = 20
 	maxDocumentSearchLimit     = 50
 	maxSearchMatchedHeadings   = 5
+	// Bounds relatedDocuments per search hit so hub documents can't inflate
+	// REST and MCP payloads.
+	maxSearchRelatedDocuments = 8
 )
 
 var (
@@ -282,7 +285,8 @@ func (s *DocumentService) Search(opts models.DocumentSearchOptions) ([]models.Do
 		for i, row := range rows {
 			hitIDs[i] = row.Document.ID
 		}
-		neighborsByDoc, err = s.DocumentLinkRepo.LoadNeighborsForDocuments(hitIDs, opts.Filters.IncludeOutdated)
+		// One extra row per hit reveals whether the list was truncated.
+		neighborsByDoc, err = s.DocumentLinkRepo.LoadNeighborsForDocuments(hitIDs, opts.Filters.IncludeOutdated, maxSearchRelatedDocuments+1)
 		if err != nil {
 			return nil, err
 		}
@@ -298,12 +302,17 @@ func (s *DocumentService) Search(opts models.DocumentSearchOptions) ([]models.Do
 		if related == nil {
 			related = []models.DocumentGraphNeighborRef{}
 		}
+		truncated := len(related) > maxSearchRelatedDocuments
+		if truncated {
+			related = related[:maxSearchRelatedDocuments]
+		}
 		results[i] = models.DocumentSearchResult{
 			Document:         row.Document,
 			Score:            row.Score,
 			Snippet:          row.Snippet,
 			MatchedHeadings:  matched,
 			RelatedDocuments: related,
+			RelatedTruncated: truncated,
 		}
 	}
 	return results, nil
@@ -802,7 +811,7 @@ func (s *DocumentService) UpdateFromMCP(docID int, input MCPDocumentUpdate) (*mo
 				return existingBody, existingMarkdown, false, nil
 			}
 			newMD := appendMarkdownText(existingMarkdown, extra)
-			newBody := plate.AppendMarkdown(existingBody, extra)
+			newBody := plate.AppendMarkdown(plate.BodyOrMarkdown(existingBody, existingMarkdown), extra)
 			return newBody, newMD, true, nil
 		}
 	}

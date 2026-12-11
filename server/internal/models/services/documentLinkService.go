@@ -14,12 +14,15 @@ import (
 const maxDocumentLinkLabelLen = 120
 
 var (
-	ErrInvalidDocumentLinkType     = errors.New("linkType must be one of 'sequence', 'parent_child', 'references', or 'relates_to'")
-	ErrSelfDocumentLink            = errors.New("cannot link a document to itself")
-	ErrDocumentLinkProjectMismatch = repos.ErrDocumentLinkProjectMismatch
-	ErrDocumentLinkCycle           = repos.ErrDocumentLinkCycle
-	ErrInvalidDocumentLinkLabel    = errors.New("link label must be at most 120 characters")
-	ErrInvalidDocumentLinkID       = errors.New("linkId must be a positive integer")
+	ErrInvalidDocumentLinkType       = errors.New("linkType must be one of 'sequence', 'parent_child', 'references', or 'relates_to'")
+	ErrManualReferenceLinkNotAllowed = errors.New("'references' links are managed automatically from document content (/document/{id} links and [[Title]] wiki-links); use 'sequence', 'parent_child', or 'relates_to'")
+	ErrSelfDocumentLink              = errors.New("cannot link a document to itself")
+	ErrDocumentLinkProjectMismatch   = repos.ErrDocumentLinkProjectMismatch
+	ErrDocumentLinkCycle             = repos.ErrDocumentLinkCycle
+	ErrSequenceLinkAlreadyExists     = repos.ErrSequenceLinkAlreadyExists
+	ErrInvalidDocumentLinkLabel      = errors.New("link label must be at most 120 characters")
+	ErrInvalidDocumentLinkID         = errors.New("linkId must be a positive integer")
+	ErrInvalidLinkTargetID           = errors.New("toDocumentId must be a positive integer")
 )
 
 type DocumentLinkService struct {
@@ -63,9 +66,15 @@ func normalizeDocumentLinkTypes(raw []string) ([]string, error) {
 	return out, nil
 }
 
+// CreateLink creates a manual link, or updates the label of an identical
+// existing one (created=false). 'references' links are derived from content
+// and can't be created by hand.
 func (s *DocumentLinkService) CreateLink(fromDocID, toDocID int, linkType, label string) (*models.DocumentLink, bool, error) {
-	if fromDocID <= 0 || toDocID <= 0 {
+	if fromDocID <= 0 {
 		return nil, false, ErrInvalidDocumentID
+	}
+	if toDocID <= 0 {
+		return nil, false, ErrInvalidLinkTargetID
 	}
 	if fromDocID == toDocID {
 		return nil, false, ErrSelfDocumentLink
@@ -73,6 +82,9 @@ func (s *DocumentLinkService) CreateLink(fromDocID, toDocID int, linkType, label
 	cleanType := strings.TrimSpace(linkType)
 	if !IsValidDocumentLinkType(cleanType) {
 		return nil, false, ErrInvalidDocumentLinkType
+	}
+	if cleanType == models.DocumentLinkReferences {
+		return nil, false, ErrManualReferenceLinkNotAllowed
 	}
 	cleanLabel := strings.TrimSpace(label)
 	if utf8.RuneCountInString(cleanLabel) > maxDocumentLinkLabelLen {

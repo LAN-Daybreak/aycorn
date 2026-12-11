@@ -334,3 +334,52 @@ erDiagram
 		t.Fatalf("expected 1 table and 2 mermaid blocks, got tables=%d mermaid=%d", tables, mermaidBlocks)
 	}
 }
+
+func TestIsSafeLinkURLRejectsOpenRedirects(t *testing.T) {
+	cases := map[string]bool{
+		"/document/42#intro":    true,
+		"https://example.com/x": true,
+		"//evil.example/x":      false,
+		`/\evil.example/x`:      false,
+		`/a\b`:                  false,
+		"/%5cevil.example/x":    false,
+		"/%5Cevil.example/x":    false,
+		"/%2fevil.example/x":    false,
+		"/%2Fevil.example/x":    false,
+		"/docs/a%2Fb":           true,
+		"javascript:alert(1)":   false,
+	}
+	for raw, want := range cases {
+		if got := isSafeLinkURL(raw); got != want {
+			t.Errorf("isSafeLinkURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+	if body := FromMarkdown(`[a](/\evil.example/x)`); strings.Contains(body, `"url"`) {
+		t.Fatalf("backslash link survived as a link node: %s", body)
+	}
+}
+
+func TestAppendLinkListItem(t *testing.T) {
+	// Empty body: rebuilt from Markdown so existing content is kept; the link
+	// joins the trailing list tightly and keeps a title with Markdown syntax.
+	body, md := AppendLinkListItem("[]", "# Doc\n\nIntro.\n\n- one\n", `A [b] \ c`, "/document/7")
+	if md != "# Doc\n\nIntro.\n\n- one\n- [A \\[b\\] \\\\ c](/document/7)" {
+		t.Fatalf("markdown = %q", md)
+	}
+	if !strings.Contains(body, `"Intro."`) || !strings.Contains(body, `"one"`) {
+		t.Fatalf("existing content dropped from body: %s", body)
+	}
+	if !strings.Contains(body, `{"children":[{"text":"A [b] \\ c"}],"type":"a","url":"/document/7"}`) {
+		t.Fatalf("link node missing or mangled: %s", body)
+	}
+	// The Markdown round-trips to a real link with the exact title.
+	if got := FromMarkdown(md); !strings.Contains(got, `"text":"A [b] \\ c"}],"type":"a"`) {
+		t.Fatalf("markdown line does not parse back to the link: %s", got)
+	}
+
+	// Non-list content gets a blank line before the new list.
+	_, md = AppendLinkListItem(`[{"type":"p","children":[{"text":"x"}]}]`, "x", "T", "/document/1")
+	if md != "x\n\n- [T](/document/1)" {
+		t.Fatalf("markdown after paragraph = %q", md)
+	}
+}

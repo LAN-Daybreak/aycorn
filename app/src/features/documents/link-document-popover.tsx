@@ -7,6 +7,7 @@ import {
   FileIcon,
   FileTextIcon,
   Link2Icon,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TruncatedText } from "@/components/truncated-text";
@@ -42,99 +43,32 @@ type LinkRelationChoice =
   | "parent_document"
   | "relates_to";
 
+/** `reverse` links target -> this document instead of this -> target. */
 const RELATION_OPTIONS: {
   id: LinkRelationChoice;
   label: string;
   short: string;
-  icon: typeof ArrowRightIcon;
-}[] = [
-  {
-    id: "next_in_chain",
-    label: "Next in chain",
-    short: "Next",
-    icon: ArrowRightIcon,
-  },
-  {
-    id: "prev_in_chain",
-    label: "Previous in chain",
-    short: "Previous",
-    icon: ArrowLeftIcon,
-  },
-  {
-    id: "sub_document",
-    label: "Sub-document",
-    short: "Sub-doc",
-    icon: CornerDownRightIcon,
-  },
-  {
-    id: "parent_document",
-    label: "Parent document",
-    short: "Parent",
-    icon: CornerLeftUpIcon,
-  },
-  {
-    id: "relates_to",
-    label: "Relates to",
-    short: "Related",
-    icon: Link2Icon,
-  },
-];
-
-const resolveLinkPayload = (
-  choice: LinkRelationChoice,
-  sourceDocumentId: number,
-  targetDocumentId: number,
-): {
-  fromDocumentId: number;
-  toDocumentId: number;
+  icon: LucideIcon;
   linkType: DocumentLinkType;
-} => {
-  switch (choice) {
-    case "next_in_chain":
-      return {
-        fromDocumentId: sourceDocumentId,
-        toDocumentId: targetDocumentId,
-        linkType: "sequence",
-      };
-    case "prev_in_chain":
-      return {
-        fromDocumentId: targetDocumentId,
-        toDocumentId: sourceDocumentId,
-        linkType: "sequence",
-      };
-    case "sub_document":
-      return {
-        fromDocumentId: sourceDocumentId,
-        toDocumentId: targetDocumentId,
-        linkType: "parent_child",
-      };
-    case "parent_document":
-      return {
-        fromDocumentId: targetDocumentId,
-        toDocumentId: sourceDocumentId,
-        linkType: "parent_child",
-      };
-    case "relates_to":
-      return {
-        fromDocumentId: sourceDocumentId,
-        toDocumentId: targetDocumentId,
-        linkType: "relates_to",
-      };
-  }
-};
+  reverse: boolean;
+}[] = [
+  { id: "next_in_chain", label: "Next in chain", short: "Next", icon: ArrowRightIcon, linkType: "sequence", reverse: false },
+  { id: "prev_in_chain", label: "Previous in chain", short: "Previous", icon: ArrowLeftIcon, linkType: "sequence", reverse: true },
+  { id: "sub_document", label: "Sub-document", short: "Sub-doc", icon: CornerDownRightIcon, linkType: "parent_child", reverse: false },
+  { id: "parent_document", label: "Parent document", short: "Parent", icon: CornerLeftUpIcon, linkType: "parent_child", reverse: true },
+  { id: "relates_to", label: "Relates to", short: "Related", icon: Link2Icon, linkType: "relates_to", reverse: false },
+];
 
 export function LinkDocumentPopover({
   projectId,
   documentId,
   trigger,
   align = "end",
-  onLinked,
 }: {
   projectId: number;
   documentId: number;
   trigger: ReactNode;
   align?: "start" | "center" | "end";
-  onLinked?: (target: DocumentSummary) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [relation, setRelation] = useState<LinkRelationChoice>("relates_to");
@@ -152,16 +86,20 @@ export function LinkDocumentPopover({
   );
 
   const handleSelect = (target: DocumentSummary) => {
-    const payload = resolveLinkPayload(relation, documentId, target.id);
-    const chosenLabel =
-      RELATION_OPTIONS.find((o) => o.id === relation)?.label ?? "Linked";
-    createLink.mutate(payload, {
+    const option =
+      RELATION_OPTIONS.find((o) => o.id === relation) ?? RELATION_OPTIONS[0];
+    const [fromDocumentId, toDocumentId] = option.reverse
+      ? [target.id, documentId]
+      : [documentId, target.id];
+    createLink.mutate(
+      { fromDocumentId, toDocumentId, linkType: option.linkType },
+      {
       onSuccess: () => {
-        toast(`Linked "${target.title}" (${chosenLabel})`);
+        toast(`Linked "${target.title}" (${option.label})`);
         setOpen(false);
-        onLinked?.(target);
       },
-    });
+      },
+    );
   };
 
   return (

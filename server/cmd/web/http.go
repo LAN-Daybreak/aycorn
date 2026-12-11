@@ -182,7 +182,10 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrDocumentLinkProjectMismatch),
 		errors.Is(err, services.ErrDocumentLinkCycle),
 		errors.Is(err, services.ErrInvalidDocumentLinkLabel),
-		errors.Is(err, services.ErrInvalidDocumentLinkID):
+		errors.Is(err, services.ErrInvalidDocumentLinkID),
+		errors.Is(err, services.ErrInvalidLinkTargetID),
+		errors.Is(err, services.ErrManualReferenceLinkNotAllowed),
+		errors.Is(err, services.ErrSequenceLinkAlreadyExists):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):

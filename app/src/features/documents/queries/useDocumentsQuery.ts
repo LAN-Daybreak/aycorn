@@ -22,7 +22,6 @@ const normalizeFilters = (filters: DocumentFilters) => ({
 const normalizeGraphFilters = (filters: DocumentGraphQueryFilters) => ({
   includeOutdated: filters.includeOutdated,
   tagIds: [...filters.tagIds].sort((a, b) => a - b),
-  linkTypes: [...filters.linkTypes].sort(),
   taskId: filters.taskId ?? 0,
 });
 

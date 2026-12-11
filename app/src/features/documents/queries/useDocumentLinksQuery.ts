@@ -16,9 +16,6 @@ const buildGraphQueryString = (filters: DocumentGraphQueryFilters): string => {
       [...filters.tagIds].sort((a, b) => a - b).join(","),
     );
   }
-  if (filters.linkTypes.length > 0) {
-    params.set("linkTypes", [...filters.linkTypes].sort().join(","));
-  }
   if (filters.taskId && filters.taskId > 0) {
     params.set("taskId", String(filters.taskId));
   }
@@ -39,6 +36,10 @@ export function useProjectDocumentGraphQuery(
         { signal, errorMessage: "Failed to load document graph" },
       ),
     enabled: enabled && projectId > 0,
+    // Keep the current graph on screen while a tag/outdated filter refetches,
+    // but never show another project's graph.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === projectId ? previous : undefined,
   });
 }
 

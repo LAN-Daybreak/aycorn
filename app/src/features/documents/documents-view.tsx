@@ -1,10 +1,6 @@
-import { Fragment, useMemo, useRef, useState } from "react";
-import { FileTextIcon, PlusIcon, UploadIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { UploadIcon } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { ItemGroup, ItemSeparator } from "@/components/ui/item";
-import { Skeleton } from "@/components/ui/skeleton";
 import { DocumentEditorDrawer } from "@/features/documents/document-editor-drawer";
 import {
   ACCEPTED_DOCUMENT_IMPORT_ACCEPT,
@@ -15,8 +11,8 @@ import {
   type DocumentSummary,
 } from "@/features/documents/document-types";
 import { DocumentsBulkActionsToolbar } from "@/features/documents/documents-bulk-actions-toolbar";
-import { DocumentsListRow } from "@/features/documents/documents-list-row";
 import { DocumentsSearchResults } from "@/features/documents/documents-search-results";
+import { DocumentsListContent } from "@/features/documents/documents-view/documents-list-content";
 import { DocumentsViewToolbar } from "@/features/documents/documents-view/documents-view-toolbar";
 import { DocumentGraphView } from "@/features/documents/graph/document-graph-view";
 import { useDocumentMutations } from "@/features/documents/queries/useDocumentMutations";
@@ -46,11 +42,14 @@ export function DocumentsView({ projectId }: { projectId: number }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const openDocument = (documentId: number, isNew = false) => {
+  // Stable so the memoized graph inspector doesn't re-render every frame.
+  const openDocument = useCallback((documentId: number, isNew = false) => {
     setActiveDocId(documentId);
     setFocusTitleOnOpen(isNew);
     setDrawerOpen(true);
-  };
+  }, []);
+  const openImportPicker = () => fileInputRef.current?.click();
+  const resetFilters = useCallback(() => setFilters(EMPTY_DOCUMENT_FILTERS), []);
 
   const { importing, isDragOver, handleFileInputChange, dropZoneProps } =
     useDocumentImport({ projectId, containerRef, onImportedOne: openDocument });
@@ -91,6 +90,12 @@ export function DocumentsView({ projectId }: { projectId: number }) {
   );
 
   const selection = useSharedSelection();
+  const { clearSelection } = selection;
+  // Search results replace the selectable list, so a selection made before
+  // searching would otherwise linger invisibly behind them.
+  useEffect(() => {
+    if (isSearchActive) clearSelection();
+  }, [isSearchActive, clearSelection]);
   const selectedDocuments = useMemo(
     () =>
       displayMode === "list" && !isSearchActive
@@ -102,7 +107,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
   const handleDisplayModeChange = (nextMode: DocumentsDisplayMode) => {
     setDisplayMode(nextMode);
     if (nextMode === "graph") {
-      selection.clearSelection();
+      clearSelection();
     }
   };
 
@@ -185,7 +190,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
         tags={tags}
         importing={importing}
         creating={create.isPending}
-        onImport={() => fileInputRef.current?.click()}
+        onImport={openImportPicker}
         onCreate={() => void handleCreateDocument()}
       />
 
@@ -197,7 +202,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
             filters={filters}
             highlightedNodeIds={highlightedNodeIds}
             onOpenEditor={openDocument}
-            onResetFilters={() => setFilters(EMPTY_DOCUMENT_FILTERS)}
+            onResetFilters={resetFilters}
           />
         ) : isSearchActive ? (
           <DocumentsSearchResults
@@ -206,79 +211,24 @@ export function DocumentsView({ projectId }: { projectId: number }) {
             isPending={isSearchPending}
             isError={isSearchError}
             onRetry={() => void refetchSearch()}
-            onResetFilters={() => setFilters(EMPTY_DOCUMENT_FILTERS)}
+            onResetFilters={resetFilters}
             onOpenDocument={(id) => openDocument(id)}
           />
-        ) : isPending ? (
-          <div className="flex flex-col gap-2 py-2">
-            <Skeleton className="h-14 w-full rounded-md" />
-            <Skeleton className="h-14 w-full rounded-md" />
-            <Skeleton className="h-14 w-full rounded-md" />
-          </div>
-        ) : isError ? (
-          <Empty>
-            <EmptyDescription>Failed to load documents.</EmptyDescription>
-            <Button variant="outline" size="sm" onClick={() => void refetch()}>
-              Retry
-            </Button>
-          </Empty>
-        ) : documents.length > 0 ? (
-          <ItemGroup className="h-fit box-border rounded-md border p-1">
-            {documents.map((doc, idx) => (
-              <Fragment key={doc.id}>
-                <DocumentsListRow
-                  doc={doc}
-                  onOpen={(d) => openDocument(d.id)}
-                  onToggleOutdated={handleToggleOutdated}
-                  onDelete={handleDeleteDocument}
-                  deleting={deleteDocument.isPending}
-                />
-                {idx < documents.length - 1 && <ItemSeparator />}
-              </Fragment>
-            ))}
-          </ItemGroup>
-        ) : hasActiveFilters ? (
-          <Empty>
-            <FileTextIcon className="size-8 text-muted-foreground/60" />
-            <EmptyDescription>
-              No documents match the current filters.
-            </EmptyDescription>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setFilters(EMPTY_DOCUMENT_FILTERS)}
-            >
-              Reset filters
-            </Button>
-          </Empty>
         ) : (
-          <Empty>
-            <FileTextIcon className="size-8 text-muted-foreground/60" />
-            <EmptyDescription>
-              No documents yet. Create a Markdown doc or drag &amp; drop .md /
-              .pdf files here.
-            </EmptyDescription>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <UploadIcon className="size-4" />
-                Import files
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleCreateDocument()}
-              >
-                <PlusIcon className="size-4" />
-                New Document
-              </Button>
-            </div>
-          </Empty>
+          <DocumentsListContent
+            documents={documents}
+            isPending={isPending}
+            isError={isError}
+            hasActiveFilters={hasActiveFilters}
+            deleting={deleteDocument.isPending}
+            onRetry={() => void refetch()}
+            onResetFilters={resetFilters}
+            onOpen={(d) => openDocument(d.id)}
+            onToggleOutdated={handleToggleOutdated}
+            onDelete={handleDeleteDocument}
+            onImport={openImportPicker}
+            onCreate={() => void handleCreateDocument()}
+          />
         )}
       </div>
 
@@ -300,7 +250,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
         projectId={projectId}
         selectedDocuments={selectedDocuments}
         tags={tags}
-        onClear={selection.clearSelection}
+        onClear={clearSelection}
       />
     </div>
   );

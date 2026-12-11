@@ -1,10 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Value } from "platejs";
-import { toast } from "sonner";
 import {
   getAuthEpoch,
   isAuthSessionCurrent,
-  isUnauthorizedError,
 } from "@/features/auth/auth-session";
 import {
   normalizeWireDocument,
@@ -15,13 +13,8 @@ import {
 import { documentKeys } from "@/features/documents/queries/useDocumentsQuery";
 import type { BulkResult } from "@/types/types";
 import { apiJson, apiVoid } from "@/utils/api";
+import { showErrorToast } from "@/utils/error-toast";
 import { bulkResultToast } from "@/utils/bulk-result-toast";
-
-const showErrorToast = (err: unknown, fallback: string) => {
-  if (isUnauthorizedError(err)) return;
-  const message = err instanceof Error && err.message ? err.message : fallback;
-  toast.error(message);
-};
 
 /**
  * Document mutations. Single-document writes invalidate the list of the

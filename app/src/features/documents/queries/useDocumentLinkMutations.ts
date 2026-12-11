@@ -1,9 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import {
   getAuthEpoch,
   isAuthSessionCurrent,
-  isUnauthorizedError,
 } from "@/features/auth/auth-session";
 import {
   normalizeWireDocument,
@@ -14,12 +12,7 @@ import {
 } from "@/features/documents/document-types";
 import { documentKeys } from "@/features/documents/queries/useDocumentsQuery";
 import { apiJson, apiVoid } from "@/utils/api";
-
-const showErrorToast = (err: unknown, fallback: string) => {
-  if (isUnauthorizedError(err)) return;
-  const message = err instanceof Error && err.message ? err.message : fallback;
-  toast.error(message);
-};
+import { showErrorToast } from "@/utils/error-toast";
 
 export function useDocumentLinkMutations(projectId: number) {
   const queryClient = useQueryClient();

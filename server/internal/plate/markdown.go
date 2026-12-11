@@ -73,6 +73,69 @@ func AppendMarkdown(existingBodyJSON, extraMarkdown string) string {
 	return string(encoded)
 }
 
+// BodyOrMarkdown returns bodyJSON, or a body rebuilt from markdown when the
+// stored body is empty ("" or "[]"), e.g. imported or seeded documents. Append
+// helpers start from it so they never drop content that exists only as Markdown.
+func BodyOrMarkdown(bodyJSON, markdown string) string {
+	trimmed := strings.TrimSpace(bodyJSON)
+	if trimmed == "" || trimmed == "[]" {
+		return FromMarkdown(markdown)
+	}
+	return trimmed
+}
+
+// AppendLinkListItem appends a bulleted link to `url` labelled `title` to a
+// document's Plate body and Markdown. The link node is built directly (not
+// parsed from Markdown) so titles containing `[`, `]` or `\` stay clickable.
+// An empty body is first rebuilt from the Markdown so existing content is kept.
+// The Markdown line joins a trailing bullet list tightly.
+func AppendLinkListItem(bodyJSON, markdown, title, url string) (newBody, newMarkdown string) {
+	base := BodyOrMarkdown(bodyJSON, markdown)
+	var nodes []any
+	if err := json.Unmarshal([]byte(base), &nodes); err != nil {
+		nodes = nil
+	}
+	item := map[string]any{
+		"type":          "p",
+		"indent":        float64(1),
+		"listStyleType": "disc",
+		"children": []any{
+			map[string]any{"text": ""},
+			map[string]any{
+				"type":     "a",
+				"url":      url,
+				"children": []any{map[string]any{"text": title}},
+			},
+			map[string]any{"text": ""},
+		},
+	}
+	encoded, err := json.Marshal(append(nodes, item))
+	if err != nil {
+		encoded = []byte(base)
+	}
+
+	line, _ := renderBlock(item, 0)
+	existing := strings.TrimRight(markdown, "\r\n \t")
+	switch {
+	case strings.TrimSpace(existing) == "":
+		newMarkdown = line
+	case endsWithBulletItem(existing):
+		newMarkdown = existing + "\n" + line
+	default:
+		newMarkdown = existing + "\n\n" + line
+	}
+	return string(encoded), newMarkdown
+}
+
+func endsWithBulletItem(markdown string) bool {
+	last := markdown
+	if idx := strings.LastIndexByte(markdown, '\n'); idx >= 0 {
+		last = markdown[idx+1:]
+	}
+	last = strings.TrimLeft(last, " \t")
+	return strings.HasPrefix(last, "- ") || strings.HasPrefix(last, "* ") || strings.HasPrefix(last, "+ ")
+}
+
 func renderBlock(node map[string]any, depth int) (string, bool) {
 	nodeType, _ := node["type"].(string)
 	indent := 0
@@ -422,7 +485,8 @@ func childMaps(node map[string]any) []map[string]any {
 
 func isSafeLinkURL(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+	// Browsers treat `\` as `/`, so `/\evil.example` would navigate off-site.
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n\\") {
 		return false
 	}
 	u, err := url.Parse(trimmed)
@@ -434,8 +498,14 @@ func isSafeLinkURL(raw string) bool {
 		return true
 	case "":
 		// Allow safe single-slash root-relative internal links (e.g. /document/42#intro)
-		// while rejecting protocol-relative URLs (//evil.example) and bare schemes.
-		return u.Host == "" && strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "//")
+		// while rejecting protocol-relative URLs (//evil.example), their encoded
+		// forms (/%2Fevil.example, /%5Cevil.example) and bare schemes.
+		lower := strings.ToLower(trimmed)
+		return u.Host == "" &&
+			strings.HasPrefix(trimmed, "/") &&
+			!strings.HasPrefix(trimmed, "//") &&
+			!strings.HasPrefix(lower, "/%2f") &&
+			!strings.HasPrefix(lower, "/%5c")
 	default:
 		return false
 	}
@@ -546,11 +616,13 @@ var (
 	reOrderedList  = regexp.MustCompile(`^(\s*)\d+\.\s+(.*)$`)
 	reBulletList   = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
 	reTodoList     = regexp.MustCompile(`^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$`)
-	reHeading       = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
-	reBlockImage    = regexp.MustCompile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)$")
-	reTableSepCell  = regexp.MustCompile(`^:?-{1,}:?$`)
-	reYAMLKeyLine   = regexp.MustCompile(`^[A-Za-z0-9_.-]+\s*:`)
-	reInlineToken   = regexp.MustCompile("`([^`]+)`|\\[([^\\]]+)\\]\\(([^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*")
+	reHeading      = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
+	reBlockImage   = regexp.MustCompile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)$")
+	reTableSepCell = regexp.MustCompile(`^:?-{1,}:?$`)
+	reYAMLKeyLine  = regexp.MustCompile(`^[A-Za-z0-9_.-]+\s*:`)
+	// Link labels may contain backslash-escaped characters (e.g. `\]`), which
+	// ToMarkdown emits for titles containing Markdown syntax.
+	reInlineToken = regexp.MustCompile("`([^`]+)`|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\(([^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*")
 )
 
 // parseYAMLFrontmatter detects a leading YAML frontmatter block (`---\n...\n---`)

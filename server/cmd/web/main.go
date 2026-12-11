@@ -251,7 +251,16 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 			return nil, "", err
 		}
 	}
+	versionBefore, err := goose.GetDBVersion(db)
+	if err != nil {
+		db.Close()
+		return nil, "", err
+	}
 	if err := goose.Up(db, "sql"); err != nil {
+		db.Close()
+		return nil, "", err
+	}
+	if err := backfillAfterMigrate(db, versionBefore); err != nil {
 		db.Close()
 		return nil, "", err
 	}
@@ -260,6 +269,22 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 		return nil, "", err
 	}
 	return db, dbPath, nil
+}
+
+// documentLinksMigration introduced document_link, whose auto-managed
+// 'references' rows are derived from content that SQL alone can't parse.
+const documentLinksMigration = 20
+
+// backfillAfterMigrate runs one-time data backfills for migrations that were
+// just applied (versionBefore is the schema version before goose.Up).
+func backfillAfterMigrate(db *sql.DB, versionBefore int64) error {
+	if versionBefore >= documentLinksMigration {
+		return nil
+	}
+	if err := repos.SyncAllDocumentReferences(db); err != nil {
+		return fmt.Errorf("backfill document references: %w", err)
+	}
+	return nil
 }
 
 func main() {

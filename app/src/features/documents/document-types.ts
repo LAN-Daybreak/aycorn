@@ -1,4 +1,5 @@
 import type { Value } from "platejs";
+import type { DocumentHeading } from "@/features/editor/document-headings";
 
 export type DocumentKind = "markdown" | "pdf";
 
@@ -68,14 +69,7 @@ export type DocumentGraph = {
 export type DocumentGraphQueryFilters = {
   includeOutdated: boolean;
   tagIds: number[];
-  linkTypes: DocumentLinkType[];
   taskId?: number;
-};
-
-export type DocumentHeading = {
-  level: number;
-  text: string;
-  slug: string;
 };
 
 export type DocumentGraphNeighborRef = {
@@ -94,6 +88,7 @@ export type DocumentSearchResult = {
   snippet: string;
   matchedHeadings: DocumentHeading[];
   relatedDocuments: DocumentGraphNeighborRef[];
+  relatedTruncated: boolean;
 };
 
 export type DocumentTag = {

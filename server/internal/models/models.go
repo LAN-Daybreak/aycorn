@@ -250,6 +250,7 @@ type DocumentSearchResult struct {
 	Snippet          string                     `json:"snippet"`
 	MatchedHeadings  []plate.Heading            `json:"matchedHeadings"`
 	RelatedDocuments []DocumentGraphNeighborRef `json:"relatedDocuments"`
+	RelatedTruncated bool                       `json:"relatedTruncated"`
 }
 
 const (

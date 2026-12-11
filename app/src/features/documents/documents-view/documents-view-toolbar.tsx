@@ -57,7 +57,9 @@ export function DocumentsViewToolbar({
             <button
               type="button"
               aria-label="Clear search"
-              onClick={() => onFiltersChange((prev) => ({ ...prev, search: "" }))}
+              onClick={() =>
+                onFiltersChange((prev) => ({ ...prev, search: "" }))
+              }
               className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <XIcon className="size-3.5" />

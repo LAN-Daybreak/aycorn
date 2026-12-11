@@ -554,3 +554,6 @@ CREATE TABLE document_link (
 
 CREATE INDEX idx_document_link_from ON document_link(fromDocument);
 CREATE INDEX idx_document_link_to ON document_link(toDocument);
+-- Sequences are strict doubly-linked chains: one next and one previous per document.
+CREATE UNIQUE INDEX idx_document_link_sequence_from ON document_link(fromDocument) WHERE linkType = 'sequence';
+CREATE UNIQUE INDEX idx_document_link_sequence_to ON document_link(toDocument) WHERE linkType = 'sequence';
