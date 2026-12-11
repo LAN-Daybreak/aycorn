@@ -158,6 +158,7 @@ const insertUploadedImage = (
 
 export function RichEditor({
   taskId,
+  onUploadImage,
   initialValue = DEFAULT_VALUE,
   onDebounceChange,
   onEditorReady,
@@ -165,6 +166,7 @@ export function RichEditor({
   className = "",
 }: {
   taskId?: number;
+  onUploadImage?: (file: File) => Promise<{ url: string }>;
   initialValue?: Value;
   onDebounceChange?: (value: Value) => void;
   onEditorReady?: (editor: PlateEditor) => void;
@@ -192,11 +194,16 @@ export function RichEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedSelectionRef = useRef<TRange | null>(null);
   const taskIdRef = useRef(taskId);
+  const onUploadImageRef = useRef(onUploadImage);
   const uploadMutateAsyncRef = useRef(upload.mutateAsync);
 
   useEffect(() => {
     taskIdRef.current = taskId;
   }, [taskId]);
+
+  useEffect(() => {
+    onUploadImageRef.current = onUploadImage;
+  }, [onUploadImage]);
 
   useEffect(() => {
     uploadMutateAsyncRef.current = upload.mutateAsync;
@@ -234,8 +241,9 @@ export function RichEditor({
   const uploadImageFiles = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
+      const customUpload = onUploadImageRef.current;
       const activeTaskId = taskIdRef.current;
-      if (!activeTaskId || activeTaskId <= 0) {
+      if (!customUpload && (!activeTaskId || activeTaskId <= 0)) {
         toast.error("Task is still being created — please try again in a moment.");
         return;
       }
@@ -271,7 +279,9 @@ export function RichEditor({
         for (const file of validFiles) {
           try {
             const [uploaded, width] = await Promise.all([
-              uploadMutateAsyncRef.current({ taskId: activeTaskId, file }),
+              customUpload
+                ? customUpload(file)
+                : uploadMutateAsyncRef.current({ taskId: activeTaskId!, file }),
               readImageWidth(file),
             ]);
             if (!isMountedRef.current) return;
@@ -283,7 +293,7 @@ export function RichEditor({
             );
             savedSelectionRef.current = editor.selection;
           } catch {
-            // useAttachmentMutation.onError already surfaces the server error toast.
+            // Upload mutation onError already surfaces the server error toast.
           }
         }
       } finally {
@@ -305,7 +315,7 @@ export function RichEditor({
     editor.tf.focus();
   }, [editor]);
 
-  const hasImageUpload = taskId !== undefined;
+  const hasImageUpload = taskId !== undefined || onUploadImage !== undefined;
 
   useEffect(() => {
     const input = fileInputRef.current;

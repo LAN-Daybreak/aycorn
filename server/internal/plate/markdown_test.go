@@ -124,3 +124,105 @@ func TestEmptyAndInvalidBody(t *testing.T) {
 		t.Fatalf("expected empty string, got %q", got)
 	}
 }
+
+func TestGFMTableImageAndMermaidRoundTrip(t *testing.T) {
+	// Representative complex proposal fixture: GFM tables with alignment,
+	// Mermaid flowchart with subgraphs/<br/>/cylinders, SQL & C# code blocks,
+	// blockquotes, nested lists, and safe vs unsafe images.
+	input := strings.Join([]string{
+		"# Platform Architecture Proposal",
+		"",
+		"| Tier | Topology | Notes |",
+		"| :--- | :---: | ---: |",
+		"| **Base** | `crm-base-01` | Shared pool with RLS |",
+		"| **Enterprise** | `crm-ent-slug` | Dedicated silo |",
+		"",
+		"```mermaid",
+		"flowchart TB",
+		`    subgraph Edge["Edge Layer"]`,
+		`        GW["API Gateway<br/>Per-Tenant Limits"]`,
+		`        DB[("control_plane_db<br/>Pooled + RLS")]`,
+		"    end",
+		`    GW -->|"JWT"| DB`,
+		"```",
+		"",
+		"```sql",
+		"SELECT id, title FROM document WHERE isOutdated = 0;",
+		"```",
+		"",
+		"```csharp",
+		"var id = Guid.CreateVersion7();",
+		"```",
+		"",
+		"![Architecture diagram](/api/document/attachment/7)",
+		"![External image](https://example.com/diagram.png)",
+		"![Unsafe image](javascript:alert(1))",
+		"",
+		"> **Decision:** Keep schema identical across all tiers.",
+		"",
+		"1. Service isolation axis",
+		"   - Scheduler owns `scheduler_db`",
+		"   - CRM Core owns customer shards",
+	}, "\n")
+
+	plateJSON := FromMarkdown(input)
+	var nodes []map[string]any
+	if err := json.Unmarshal([]byte(plateJSON), &nodes); err != nil {
+		t.Fatalf("FromMarkdown produced invalid JSON: %v", err)
+	}
+
+	// Verify table, mermaid/sql/csharp code blocks, and safe images exist while unsafe image URL is stripped.
+	if strings.Contains(plateJSON, "javascript:alert") {
+		t.Fatalf("unsafe image URL leaked into Plate JSON: %s", plateJSON)
+	}
+
+	var hasTable, hasMermaid, hasSQL, hasCSharp, hasLocalImg, hasHTTPSImg bool
+	for _, n := range nodes {
+		switch n["type"] {
+		case "table":
+			rows := childMaps(n)
+			if len(rows) == 3 {
+				hasTable = true
+			}
+		case "code_block":
+			switch n["lang"] {
+			case "mermaid":
+				hasMermaid = true
+			case "sql":
+				hasSQL = true
+			case "csharp":
+				hasCSharp = true
+			}
+		case "img":
+			switch n["url"] {
+			case "/api/document/attachment/7":
+				hasLocalImg = true
+			case "https://example.com/diagram.png":
+				hasHTTPSImg = true
+			}
+		}
+	}
+	if !hasTable || !hasMermaid || !hasSQL || !hasCSharp || !hasLocalImg || !hasHTTPSImg {
+		t.Fatalf("missing parsed nodes: table=%v mermaid=%v sql=%v csharp=%v localImg=%v httpsImg=%v\nJSON=%s",
+			hasTable, hasMermaid, hasSQL, hasCSharp, hasLocalImg, hasHTTPSImg, plateJSON)
+	}
+
+	roundTripped, lossy := ToMarkdownWithMeta(plateJSON)
+	if !lossy {
+		t.Fatal("expected lossy=true because document contains img nodes")
+	}
+	for _, want := range []string{
+		"| Tier | Topology | Notes |",
+		"| **Base** | `crm-base-01` | Shared pool with RLS |",
+		"```mermaid\nflowchart TB",
+		`DB[("control_plane_db<br/>Pooled + RLS")]`,
+		"```sql\nSELECT id, title FROM document WHERE isOutdated = 0;\n```",
+		"```csharp\nvar id = Guid.CreateVersion7();\n```",
+		"![Architecture diagram](/api/document/attachment/7)",
+		"![External image](https://example.com/diagram.png)",
+	} {
+		if !strings.Contains(roundTripped, want) {
+			t.Errorf("roundTripped markdown missing %q in:\n%s", want, roundTripped)
+		}
+	}
+}

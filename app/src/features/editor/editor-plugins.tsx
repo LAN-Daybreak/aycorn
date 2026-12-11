@@ -110,16 +110,30 @@ import { AutoformatKit } from "@/features/editor/plugins/autoformat-kit";
 
 const lowlight = createLowlight(common);
 
-const normalizeLocalAttachmentUrl = (src: string | null): string | null => {
+const LOCAL_ATTACHMENT_PREFIXES = [
+  "/api/attachment/",
+  "/api/document/attachment/",
+] as const;
+
+const isLocalAttachmentPath = (pathname: string): boolean =>
+  LOCAL_ATTACHMENT_PREFIXES.some((prefix) => pathname.startsWith(prefix)) &&
+  !pathname.includes("..");
+
+export const normalizeLocalAttachmentUrl = (src: string | null): string | null => {
   if (!src) return null;
-  if (src.startsWith("/api/attachment/")) return src;
+  const trimmed = src.trim();
+  if (!trimmed) return null;
+  if (isLocalAttachmentPath(trimmed)) return trimmed;
   try {
-    const parsed = new URL(src, window.location.origin);
+    const parsed = new URL(trimmed, window.location.origin);
     if (
       parsed.origin === window.location.origin &&
-      parsed.pathname.startsWith("/api/attachment/")
+      isLocalAttachmentPath(parsed.pathname)
     ) {
       return parsed.pathname;
+    }
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.href;
     }
   } catch {
     return null;

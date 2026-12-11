@@ -132,7 +132,34 @@ func renderBlock(node map[string]any, depth int) (string, bool) {
 		for _, child := range childMaps(node) {
 			codeLines = append(codeLines, renderPlainText(child))
 		}
-		return "```" + lang + "\n" + strings.Join(codeLines, "\n") + "\n```", false
+		codeBody := strings.Join(codeLines, "\n")
+		fence := "```"
+		for strings.Contains(codeBody, fence) {
+			fence += "`"
+		}
+		return fence + lang + "\n" + codeBody + "\n" + fence, false
+	case "table":
+		return renderTable(node)
+	case "img":
+		src, _ := node["url"].(string)
+		alt, _ := node["alt"].(string)
+		if alt == "" {
+			if capNodes, ok := node["caption"].([]any); ok {
+				var parts []string
+				for _, item := range capNodes {
+					if m, ok := item.(map[string]any); ok {
+						if txt := strings.TrimSpace(renderPlainText(m)); txt != "" {
+							parts = append(parts, txt)
+						}
+					}
+				}
+				alt = strings.Join(parts, " ")
+			}
+		}
+		if src != "" && isSafeImageURL(src) {
+			return "![" + escapeMarkdownText(alt) + "](" + src + ")", true
+		}
+		return "", true
 	case "ul", "ol":
 		lossy := false
 		var items []string
@@ -161,6 +188,86 @@ func renderBlock(node map[string]any, depth int) (string, bool) {
 		s, _ := renderInlineChildren(node)
 		return s, true
 	}
+}
+
+func renderTable(node map[string]any) (string, bool) {
+	// Plate tables carry layout/header metadata that plain Markdown replacement
+	// cannot round-trip without losing formatting, so flag lossy=true.
+	lossy := true
+
+	rawRows := childMaps(node)
+	if len(rawRows) == 0 {
+		return "", lossy
+	}
+
+	var rows [][]string
+	maxCols := 0
+	for _, tr := range rawRows {
+		cells := childMaps(tr)
+		if len(cells) == 0 {
+			continue
+		}
+		row := make([]string, 0, len(cells))
+		for _, cell := range cells {
+			if v, ok := cell["colSpan"].(float64); ok && v > 1 {
+				lossy = true
+			}
+			if v, ok := cell["rowSpan"].(float64); ok && v > 1 {
+				lossy = true
+			}
+			cellBlocks := childMaps(cell)
+			var parts []string
+			if len(cellBlocks) > 0 {
+				for _, b := range cellBlocks {
+					txt, l := renderInlineChildren(b)
+					if l {
+						lossy = true
+					}
+					parts = append(parts, txt)
+				}
+			} else {
+				txt, l := renderInlineChildren(cell)
+				if l {
+					lossy = true
+				}
+				parts = append(parts, txt)
+			}
+			cellText := strings.Join(parts, "<br/>")
+			cellText = strings.ReplaceAll(cellText, "\n", "<br/>")
+			cellText = strings.ReplaceAll(cellText, "|", `\|`)
+			row = append(row, strings.TrimSpace(cellText))
+		}
+		if len(row) > maxCols {
+			maxCols = len(row)
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 || maxCols == 0 {
+		return "", lossy
+	}
+
+	formatRow := func(cols []string) string {
+		padded := make([]string, maxCols)
+		for i := 0; i < maxCols; i++ {
+			if i < len(cols) {
+				padded[i] = cols[i]
+			}
+		}
+		return "| " + strings.Join(padded, " | ") + " |"
+	}
+
+	sep := make([]string, maxCols)
+	for i := range sep {
+		sep[i] = "---"
+	}
+
+	out := make([]string, 0, len(rows)+1)
+	out = append(out, formatRow(rows[0]))
+	out = append(out, "| "+strings.Join(sep, " | ")+" |")
+	for _, row := range rows[1:] {
+		out = append(out, formatRow(row))
+	}
+	return strings.Join(out, "\n"), lossy
 }
 
 func renderListItem(node map[string]any, depth int) (string, bool) {
@@ -326,12 +433,115 @@ func isSafeLinkURL(raw string) bool {
 	}
 }
 
+func isSafeImageURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "/api/attachment/") || strings.HasPrefix(trimmed, "/api/document/attachment/") {
+		return !strings.Contains(trimmed, "..")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.Host != ""
+	default:
+		return false
+	}
+}
+
+func parseFenceOpen(trimmed string) (fenceChar byte, fenceLen int, lang string, ok bool) {
+	if len(trimmed) < 3 {
+		return 0, 0, "", false
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, "", false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, "", false
+	}
+	info := strings.TrimSpace(trimmed[n:])
+	if ch == '`' && strings.ContainsRune(info, '`') {
+		return 0, 0, "", false
+	}
+	if fields := strings.Fields(info); len(fields) > 0 {
+		lang = fields[0]
+	}
+	return ch, n, lang, true
+}
+
+func isFenceClose(trimmed string, fenceChar byte, minLen int) bool {
+	if len(trimmed) < minLen {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != fenceChar {
+			return false
+		}
+	}
+	return true
+}
+
+func splitTableRow(line string) []string {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "|") {
+		trimmed = trimmed[1:]
+	}
+	if strings.HasSuffix(trimmed, "|") && !isEscapedAt(trimmed, len(trimmed)-1) {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	var cells []string
+	var cur strings.Builder
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] == '\\' && i+1 < len(trimmed) && trimmed[i+1] == '|' {
+			cur.WriteByte('|')
+			i++
+			continue
+		}
+		if trimmed[i] == '|' {
+			cells = append(cells, strings.TrimSpace(cur.String()))
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(trimmed[i])
+	}
+	cells = append(cells, strings.TrimSpace(cur.String()))
+	return cells
+}
+
+func isTableSeparatorLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if !strings.Contains(trimmed, "-") || !strings.Contains(trimmed, "|") {
+		return false
+	}
+	cells := splitTableRow(trimmed)
+	if len(cells) == 0 {
+		return false
+	}
+	for _, cell := range cells {
+		if !reTableSepCell.MatchString(cell) {
+			return false
+		}
+	}
+	return true
+}
+
 var (
-	reOrderedList = regexp.MustCompile(`^(\s*)\d+\.\s+(.*)$`)
-	reBulletList  = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
-	reTodoList    = regexp.MustCompile(`^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$`)
-	reHeading     = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
-	reInlineToken = regexp.MustCompile("`([^`]+)`|\\[([^\\]]+)\\]\\(([^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*")
+	reOrderedList  = regexp.MustCompile(`^(\s*)\d+\.\s+(.*)$`)
+	reBulletList   = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
+	reTodoList     = regexp.MustCompile(`^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$`)
+	reHeading      = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
+	reBlockImage   = regexp.MustCompile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)$")
+	reTableSepCell = regexp.MustCompile(`^:?-{1,}:?$`)
+	reInlineToken  = regexp.MustCompile("`([^`]+)`|\\[([^\\]]+)\\]\\(([^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*")
 )
 
 // FromMarkdown converts Markdown text into a valid Plate.js JSON document
@@ -353,12 +563,11 @@ func FromMarkdown(md string) string {
 			continue
 		}
 
-		// Fenced code block.
-		if strings.HasPrefix(trimmed, "```") {
-			lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
+		// Fenced code block (``` or ~~~).
+		if fenceChar, fenceLen, lang, ok := parseFenceOpen(trimmed); ok {
 			var codeLines []map[string]any
 			for i++; i < len(lines); i++ {
-				if strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
+				if isFenceClose(strings.TrimSpace(lines[i]), fenceChar, fenceLen) {
 					break
 				}
 				codeLines = append(codeLines, map[string]any{
@@ -380,6 +589,83 @@ func FromMarkdown(md string) string {
 				block["lang"] = lang
 			}
 			nodes = append(nodes, block)
+			continue
+		}
+
+		// GFM table (header row + separator row + 0..N body rows).
+		if strings.Contains(trimmed, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1]) {
+			headerCells := splitTableRow(line)
+			colCount := len(headerCells)
+			headerRow := make([]map[string]any, 0, colCount)
+			for _, cell := range headerCells {
+				headerRow = append(headerRow, map[string]any{
+					"type":     "th",
+					"children": []map[string]any{{"type": "p", "children": parseInline(cell)}},
+				})
+			}
+			tableRows := []map[string]any{
+				{"type": "tr", "children": headerRow},
+			}
+			i += 2
+			for i < len(lines) {
+				rowTrimmed := strings.TrimSpace(lines[i])
+				if rowTrimmed == "" || !strings.Contains(rowTrimmed, "|") {
+					i--
+					break
+				}
+				if _, _, _, isFence := parseFenceOpen(rowTrimmed); isFence {
+					i--
+					break
+				}
+				if strings.HasPrefix(rowTrimmed, "#") || strings.HasPrefix(rowTrimmed, ">") {
+					i--
+					break
+				}
+				cells := splitTableRow(lines[i])
+				rowCells := make([]map[string]any, 0, max(colCount, len(cells)))
+				for c := 0; c < max(colCount, len(cells)); c++ {
+					text := ""
+					if c < len(cells) {
+						text = cells[c]
+					}
+					rowCells = append(rowCells, map[string]any{
+						"type":     "td",
+						"children": []map[string]any{{"type": "p", "children": parseInline(text)}},
+					})
+				}
+				tableRows = append(tableRows, map[string]any{
+					"type":     "tr",
+					"children": rowCells,
+				})
+				i++
+			}
+			nodes = append(nodes, map[string]any{
+				"type":     "table",
+				"children": tableRows,
+			})
+			continue
+		}
+
+		// Standalone Markdown image block: ![alt](url).
+		if m := reBlockImage.FindStringSubmatch(trimmed); m != nil {
+			alt := unescapeMarkdownText(m[1])
+			src := m[2]
+			if isSafeImageURL(src) {
+				imgNode := map[string]any{
+					"type":     "img",
+					"url":      src,
+					"children": []map[string]any{{"text": ""}},
+				}
+				if alt != "" {
+					imgNode["alt"] = alt
+				}
+				nodes = append(nodes, imgNode)
+			} else if alt != "" {
+				nodes = append(nodes, map[string]any{
+					"type":     "p",
+					"children": []map[string]any{{"text": alt}},
+				})
+			}
 			continue
 		}
 

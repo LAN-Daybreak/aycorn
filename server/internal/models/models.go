@@ -187,3 +187,52 @@ type Attachment struct {
 	Data        []byte
 	TimeCreated string
 }
+
+type DocumentTag struct {
+	ID      int    `json:"id"`
+	Project int    `json:"project"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+}
+
+type DocumentSummary struct {
+	ID           int           `json:"id"`
+	Project      int           `json:"project"`
+	Title        string        `json:"title"`
+	Kind         string        `json:"kind"`
+	FileName     string        `json:"fileName"`
+	Mime         string        `json:"mime"`
+	FileSize     int           `json:"fileSize"`
+	IsOutdated   bool          `json:"isOutdated"`
+	Tags         []DocumentTag `json:"tags"`
+	TimeCreated  string        `json:"timeCreated"`
+	TimeModified string        `json:"timeModified"`
+}
+
+type Document struct {
+	DocumentSummary
+	Body     string `json:"body"`
+	Markdown string `json:"markdown"`
+}
+
+type DocumentFilters struct {
+	Search          string
+	TagIDs          []int
+	Kind            string
+	IncludeOutdated bool
+}
+
+type DocumentDownload struct {
+	FileName string
+	Mime     string
+	Data     []byte
+}
+
+type DocumentAttachment struct {
+	ID          int
+	DocumentID  int
+	Mime        string
+	Size        int
+	Data        []byte
+	TimeCreated string
+}

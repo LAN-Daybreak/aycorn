@@ -1,0 +1,78 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  normalizeWireDocument,
+  type DocumentDetail,
+  type DocumentFilters,
+  type DocumentSummary,
+  type DocumentTag,
+  type WireDocument,
+} from "@/features/documents/document-types";
+import { apiArray, apiJson } from "@/utils/api";
+
+const normalizeFilters = (filters: DocumentFilters) => ({
+  search: filters.search.trim(),
+  tagIds: [...filters.tagIds].sort((a, b) => a - b),
+  kind: filters.kind,
+  includeOutdated: filters.includeOutdated,
+});
+
+export const documentKeys = {
+  allForProject: (projectId: number) => ["documents", projectId] as const,
+  list: (projectId: number, filters: DocumentFilters) =>
+    ["documents", projectId, normalizeFilters(filters)] as const,
+  detail: (documentId: number) => ["document", documentId] as const,
+  tags: (projectId: number) => ["document-tags", projectId] as const,
+};
+
+const buildDocumentsQueryString = (filters: DocumentFilters): string => {
+  const norm = normalizeFilters(filters);
+  const params = new URLSearchParams();
+  if (norm.search) params.set("search", norm.search);
+  if (norm.tagIds.length > 0) params.set("tagIds", norm.tagIds.join(","));
+  if (norm.kind) params.set("kind", norm.kind);
+  if (norm.includeOutdated) params.set("includeOutdated", "true");
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+};
+
+export function useProjectDocumentsQuery(
+  projectId: number,
+  filters: DocumentFilters,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: documentKeys.list(projectId, filters),
+    queryFn: ({ signal }) =>
+      apiArray<DocumentSummary>(
+        `/api/project/${projectId}/documents${buildDocumentsQueryString(filters)}`,
+        { signal, errorMessage: "Failed to load documents" },
+      ),
+    enabled: enabled && projectId > 0,
+  });
+}
+
+export function useDocumentQuery(documentId: number, enabled = true) {
+  return useQuery({
+    queryKey: documentKeys.detail(documentId),
+    queryFn: async ({ signal }): Promise<DocumentDetail> => {
+      const wire = await apiJson<WireDocument>(`/api/document/${documentId}`, {
+        signal,
+        errorMessage: "Failed to load document",
+      });
+      return normalizeWireDocument(wire);
+    },
+    enabled: enabled && documentId > 0,
+  });
+}
+
+export function useProjectDocumentTagsQuery(projectId: number, enabled = true) {
+  return useQuery({
+    queryKey: documentKeys.tags(projectId),
+    queryFn: ({ signal }) =>
+      apiArray<DocumentTag>(`/api/project/${projectId}/document-tags`, {
+        signal,
+        errorMessage: "Failed to load document tags",
+      }),
+    enabled: enabled && projectId > 0,
+  });
+}

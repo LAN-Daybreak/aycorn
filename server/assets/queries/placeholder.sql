@@ -144,3 +144,18 @@ WHERE EXISTS (
     INNER JOIN checklist c ON c.id = t.checklist
     WHERE c.project = project.id
 );
+
+-- Seed sample project documents and tags (migration 00017).
+INSERT INTO document_tag (id, project, name, color) VALUES
+(1, 1, 'Architecture', 'blue'),
+(2, 1, 'Spec',         'purple'),
+(3, 1, 'Legacy',       'amber');
+
+INSERT INTO document (id, project, title, kind, body, markdown, fileName, mime, fileSize, isOutdated, timeCreated, timeModified) VALUES
+(1, 1, 'Redesign Architecture', 'markdown', '[]', '# Redesign Architecture' || char(10) || char(10) || 'Overview of the new frontend and API architecture.', 'redesign-architecture.md', 'text/markdown', 75, 0, '2025-01-06T10:00:00Z', '2025-01-06T10:00:00Z'),
+(2, 1, 'Old Wireframe Notes',   'markdown', '[]', '# Old Wireframe Notes' || char(10) || char(10) || 'Superseded by v2 redesign.', 'old-wireframe-notes.md', 'text/markdown', 49, 1, '2025-01-04T08:00:00Z', '2025-01-04T08:00:00Z');
+
+INSERT INTO document_tag_assignment (document, tag) VALUES
+(1, 1),
+(1, 2),
+(2, 3);

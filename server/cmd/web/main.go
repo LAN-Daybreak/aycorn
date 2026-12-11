@@ -130,6 +130,7 @@ type app struct {
 	taskTypeCategoryService *services.OrderedGroupService
 	taskRelationshipService *services.TaskRelationshipService
 	attachmentService       *services.AttachmentService
+	documentService         *services.DocumentService
 }
 
 func newApp(db *sql.DB) *app {
@@ -146,6 +147,7 @@ func newApp(db *sql.DB) *app {
 	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
 	attachmentRepo := &repos.AttachmentRepo{DB: db}
+	documentRepo := &repos.DocumentRepo{DB: db}
 
 	return &app{
 		db:              db,
@@ -194,6 +196,10 @@ func newApp(db *sql.DB) *app {
 		attachmentService: &services.AttachmentService{
 			AttachmentRepo: attachmentRepo,
 			TaskRepo:       taskRepo,
+		},
+		documentService: &services.DocumentService{
+			DocumentRepo: documentRepo,
+			ProjectRepo:  projectRepo,
 		},
 	}
 }
