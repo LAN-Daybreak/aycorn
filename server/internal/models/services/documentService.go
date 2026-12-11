@@ -17,10 +17,14 @@ import (
 )
 
 const (
-	MaxDocumentImportBytes = 24 << 20 // 24 MiB file inside 25 MiB multipart limit
-	maxDocumentTagNameLen  = 64
-	maxDocumentTitleLen    = 255
-	defaultDocumentTitle   = "Untitled Document"
+	MaxDocumentImportBytes     = 24 << 20 // 24 MiB file inside 25 MiB multipart limit
+	maxDocumentTagNameLen      = 64
+	maxDocumentTitleLen        = 255
+	defaultDocumentTitle       = "Untitled Document"
+	DefaultDocumentSearchLimit = 20
+	MaxDocumentSearchLimit     = 50
+	MaxDocumentListLimit       = 200
+	maxSearchMatchedHeadings   = 5
 )
 
 var (
@@ -40,6 +44,9 @@ var (
 	ErrDocumentTaskProjectMismatch = repos.ErrDocumentTaskProjectMismatch
 	ErrInvalidLinkedFilter         = errors.New("linked filter must be 'all', 'linked', or 'unlinked'")
 	ErrInvalidDocumentID           = errors.New("documentId must be a positive integer")
+	ErrConflictingMarkdownUpdate   = errors.New("specify either markdown or append_markdown, not both")
+	ErrConflictingTagUpdate        = errors.New("specify either tags or add_tags/remove_tags, not both")
+	ErrInvalidTaskID               = errors.New("task IDs must be positive integers")
 )
 
 type DocumentService struct {
@@ -150,20 +157,136 @@ func (s *DocumentService) validateProjectTagIDs(projectID int, tagIDs []int) ([]
 	return deduped, nil
 }
 
-func (s *DocumentService) ListByProject(projectID int, filters models.DocumentFilters) ([]models.DocumentSummary, error) {
-	if err := s.verifyProjectExists(projectID); err != nil {
-		return nil, err
-	}
+func validateDocumentFilters(filters models.DocumentFilters) error {
 	if filters.Kind != "" && filters.Kind != "markdown" && filters.Kind != "pdf" {
-		return nil, ErrInvalidDocumentKind
+		return ErrInvalidDocumentKind
 	}
 	switch filters.Linked {
 	case "", "all", "linked", "unlinked":
 	default:
-		return nil, ErrInvalidLinkedFilter
+		return ErrInvalidLinkedFilter
+	}
+	return nil
+}
+
+func normalizeFilterTagNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(names))
+	out := make([]string, 0, len(names))
+	for _, raw := range names {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
+	}
+	return out
+}
+
+func normalizeTagNames(names []string) ([]string, error) {
+	if len(names) == 0 {
+		return []string{}, nil
+	}
+	if err := checkBulkLimit(len(names)); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(names))
+	out := make([]string, 0, len(names))
+	for _, raw := range names {
+		clean, err := normalizeTagName(raw)
+		if err != nil {
+			return nil, err
+		}
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
+	}
+	return out, nil
+}
+
+func (s *DocumentService) ListByProject(projectID int, filters models.DocumentFilters) ([]models.DocumentSummary, error) {
+	filters.ProjectID = projectID
+	return s.ListAll(filters, 0)
+}
+
+func (s *DocumentService) ListAll(filters models.DocumentFilters, limit int) ([]models.DocumentSummary, error) {
+	if filters.ProjectID > 0 {
+		if err := s.verifyProjectExists(filters.ProjectID); err != nil {
+			return nil, err
+		}
+	}
+	if err := validateDocumentFilters(filters); err != nil {
+		return nil, err
 	}
 	filters.TagIDs = dedupeInts(filters.TagIDs)
-	return s.DocumentRepo.ListByProject(projectID, filters)
+	filters.TagNames = normalizeFilterTagNames(filters.TagNames)
+	if limit > MaxDocumentListLimit {
+		limit = MaxDocumentListLimit
+	}
+	return s.DocumentRepo.ListAll(filters, limit)
+}
+
+func (s *DocumentService) Search(opts models.DocumentSearchOptions) ([]models.DocumentSearchResult, error) {
+	if opts.ProjectID > 0 {
+		if err := s.verifyProjectExists(opts.ProjectID); err != nil {
+			return nil, err
+		}
+	}
+	if opts.Kind != "" && opts.Kind != "markdown" && opts.Kind != "pdf" {
+		return nil, ErrInvalidDocumentKind
+	}
+	if opts.Limit <= 0 {
+		opts.Limit = DefaultDocumentSearchLimit
+	}
+	if opts.Limit > MaxDocumentSearchLimit {
+		opts.Limit = MaxDocumentSearchLimit
+	}
+	opts.TagIDs = dedupeInts(opts.TagIDs)
+	opts.TagNames = normalizeFilterTagNames(opts.TagNames)
+	if strings.TrimSpace(opts.Query) == "" {
+		return []models.DocumentSearchResult{}, nil
+	}
+
+	rows, terms, err := s.DocumentRepo.Search(opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(terms) == 0 {
+		terms = []string{strings.TrimSpace(opts.Query)}
+	}
+
+	results := make([]models.DocumentSearchResult, len(rows))
+	for i, row := range rows {
+		matched := []models.DocumentHeading{}
+		if row.Document.Kind == "markdown" {
+			plateHeadings := plate.MatchHeadings(row.Markdown, terms, maxSearchMatchedHeadings)
+			matched = make([]models.DocumentHeading, len(plateHeadings))
+			for j, h := range plateHeadings {
+				matched[j] = models.DocumentHeading{
+					Level: h.Level,
+					Text:  h.Text,
+					Slug:  h.Slug,
+				}
+			}
+		}
+		results[i] = models.DocumentSearchResult{
+			Document:        row.Document,
+			Score:           row.Score,
+			Snippet:         row.Snippet,
+			MatchedHeadings: matched,
+		}
+	}
+	return results, nil
 }
 
 func (s *DocumentService) ListByTask(taskID int) ([]models.DocumentSummary, error) {
@@ -505,11 +628,206 @@ func (s *DocumentService) validateBulkAddTags(docIDs, tagIDs []int) error {
 	}
 }
 
+// MCPDocumentUpdate captures optional fields for an atomic MCP document update.
+type MCPDocumentUpdate struct {
+	Title          *string
+	Markdown       *string
+	AppendMarkdown *string
+	Tags           *[]string
+	AddTags        []string
+	RemoveTags     []string
+	IsOutdated     *bool
+}
+
+func validateMarkdownText(md string) error {
+	if !utf8.ValidString(md) || strings.IndexByte(md, 0) >= 0 {
+		return ErrInvalidMarkdownEncoding
+	}
+	return nil
+}
+
+func appendMarkdownText(existing, extra string) string {
+	if extra == "" {
+		return existing
+	}
+	if strings.TrimSpace(existing) == "" {
+		return extra
+	}
+	return strings.TrimRight(existing, "\r\n") + "\n\n" + strings.TrimLeft(extra, "\r\n")
+}
+
+func (s *DocumentService) ResolveOrCreateTagsByName(projectID int, names []string) ([]int, error) {
+	if err := s.verifyProjectExists(projectID); err != nil {
+		return nil, err
+	}
+	cleanNames, err := normalizeTagNames(names)
+	if err != nil {
+		return nil, err
+	}
+	if len(cleanNames) == 0 {
+		return []int{}, nil
+	}
+	return s.DocumentRepo.ResolveOrCreateTagsByName(projectID, cleanNames)
+}
+
+func (s *DocumentService) CreateFromMarkdown(projectID int, title, markdown, fileName string, tagNames []string, isOutdated bool, taskIDs []int) (*models.Document, error) {
+	if err := s.verifyProjectExists(projectID); err != nil {
+		return nil, err
+	}
+	cleanTitle, err := normalizeDocumentTitle(title, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := validateMarkdownText(markdown); err != nil {
+		return nil, err
+	}
+	cleanTags, err := normalizeTagNames(tagNames)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBulkLimit(len(taskIDs)); err != nil {
+		return nil, err
+	}
+	cleanTaskIDs := dedupeInts(taskIDs)
+	for _, tid := range cleanTaskIDs {
+		if tid <= 0 {
+			return nil, ErrInvalidTaskID
+		}
+	}
+
+	resolvedFileName := markdownFileName(cleanTitle)
+	if strings.TrimSpace(fileName) != "" {
+		resolvedFileName = sanitizeDownloadFilename(fileName, cleanTitle, ".md")
+	}
+
+	nowTime := time.Now().UTC()
+	now := timefmt.Format(&nowTime).(string)
+	doc := models.Document{
+		DocumentSummary: models.DocumentSummary{
+			Project:      projectID,
+			Title:        cleanTitle,
+			Kind:         "markdown",
+			FileName:     resolvedFileName,
+			Mime:         "text/markdown",
+			FileSize:     len(markdown),
+			IsOutdated:   isOutdated,
+			TimeCreated:  now,
+			TimeModified: now,
+		},
+		Body:     plate.FromMarkdown(markdown),
+		Markdown: markdown,
+	}
+
+	id, err := s.DocumentRepo.CreateFromMarkdown(doc, cleanTags, cleanTaskIDs)
+	if err != nil {
+		return nil, err
+	}
+	return s.DocumentRepo.GetByID(id)
+}
+
+func (s *DocumentService) UpdateFromMCP(docID int, input MCPDocumentUpdate) (*models.Document, error) {
+	if docID <= 0 {
+		return nil, ErrInvalidDocumentID
+	}
+	if input.Markdown != nil && input.AppendMarkdown != nil {
+		return nil, ErrConflictingMarkdownUpdate
+	}
+	if input.Tags != nil && (len(input.AddTags) > 0 || len(input.RemoveTags) > 0) {
+		return nil, ErrConflictingTagUpdate
+	}
+
+	var update repos.DocumentAtomicUpdate
+	update.IsOutdated = input.IsOutdated
+
+	if input.Title != nil {
+		cleanTitle, err := normalizeDocumentTitle(*input.Title, "")
+		if err != nil {
+			return nil, err
+		}
+		update.Title = &cleanTitle
+		update.FileNameFn = func(kind string) *string {
+			if kind != "markdown" {
+				return nil
+			}
+			fn := markdownFileName(cleanTitle)
+			return &fn
+		}
+	}
+
+	if input.Markdown != nil {
+		if err := validateMarkdownText(*input.Markdown); err != nil {
+			return nil, err
+		}
+		md := *input.Markdown
+		update.ContentFn = func(kind, existingBody, existingMarkdown string) (string, string, bool, error) {
+			if kind != "markdown" {
+				return "", "", false, ErrDocumentNotMarkdown
+			}
+			newBody := plate.FromMarkdown(md)
+			if newBody == existingBody && md == existingMarkdown {
+				return existingBody, existingMarkdown, false, nil
+			}
+			return newBody, md, true, nil
+		}
+	} else if input.AppendMarkdown != nil {
+		if err := validateMarkdownText(*input.AppendMarkdown); err != nil {
+			return nil, err
+		}
+		extra := *input.AppendMarkdown
+		update.ContentFn = func(kind, existingBody, existingMarkdown string) (string, string, bool, error) {
+			if kind != "markdown" {
+				return "", "", false, ErrDocumentNotMarkdown
+			}
+			if extra == "" {
+				return existingBody, existingMarkdown, false, nil
+			}
+			newMD := appendMarkdownText(existingMarkdown, extra)
+			newBody := plate.AppendMarkdown(existingBody, extra)
+			return newBody, newMD, true, nil
+		}
+	}
+
+	if input.Tags != nil {
+		cleanTags, err := normalizeTagNames(*input.Tags)
+		if err != nil {
+			return nil, err
+		}
+		update.ReplaceTags = &cleanTags
+	} else {
+		if len(input.AddTags) > 0 {
+			cleanAdd, err := normalizeTagNames(input.AddTags)
+			if err != nil {
+				return nil, err
+			}
+			update.AddTags = cleanAdd
+		}
+		if len(input.RemoveTags) > 0 {
+			cleanRemove, err := normalizeTagNames(input.RemoveTags)
+			if err != nil {
+				return nil, err
+			}
+			update.RemoveTags = cleanRemove
+		}
+	}
+
+	if err := s.DocumentRepo.UpdateAtomic(docID, update); err != nil {
+		return nil, err
+	}
+	return s.DocumentRepo.GetByID(docID)
+}
+
 func (s *DocumentService) ListTagsByProject(projectID int) ([]models.DocumentTag, error) {
 	if err := s.verifyProjectExists(projectID); err != nil {
 		return nil, err
 	}
 	return s.DocumentRepo.ListTagsByProject(projectID)
+}
+
+func (s *DocumentService) ListAllTags(projectID int) ([]models.DocumentTag, error) {
+	if projectID > 0 {
+		return s.ListTagsByProject(projectID)
+	}
+	return s.DocumentRepo.ListAllTags()
 }
 
 func normalizeTagName(name string) (string, error) {

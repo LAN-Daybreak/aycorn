@@ -222,12 +222,37 @@ type Document struct {
 }
 
 type DocumentFilters struct {
+	ProjectID       int
 	Search          string
 	TagIDs          []int
+	TagNames        []string
 	Kind            string
 	IncludeOutdated bool
 	Linked          string
 	TaskID          int
+}
+
+type DocumentHeading struct {
+	Level int    `json:"level"`
+	Text  string `json:"text"`
+	Slug  string `json:"slug"`
+}
+
+type DocumentSearchOptions struct {
+	Query           string
+	ProjectID       int
+	TagIDs          []int
+	TagNames        []string
+	Kind            string
+	IncludeOutdated bool
+	Limit           int
+}
+
+type DocumentSearchResult struct {
+	Document        DocumentSummary   `json:"document"`
+	Score           float64           `json:"score"`
+	Snippet         string            `json:"snippet"`
+	MatchedHeadings []DocumentHeading `json:"matchedHeadings"`
 }
 
 type DocumentDownload struct {
