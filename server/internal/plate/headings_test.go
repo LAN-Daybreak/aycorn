@@ -186,3 +186,25 @@ func TestExtractHeadingsCommonMarkFenceRules(t *testing.T) {
 		t.Fatalf("fence rules mismatch:\n got: %+v\nwant: %+v", got, want)
 	}
 }
+
+func TestExtractHeadingsSkipsYAMLFrontmatter(t *testing.T) {
+	md := strings.Join([]string{
+		"---",
+		"name: poteto-mode",
+		"# YAML comment that is not a Markdown heading",
+		"description: concise responses",
+		"---",
+		"",
+		"# Poteto mode",
+		"",
+		"## Non-negotiables",
+	}, "\n")
+	got := ExtractHeadings(md)
+	want := []Heading{
+		{Level: 1, Text: "Poteto mode", Slug: "poteto-mode"},
+		{Level: 2, Text: "Non-negotiables", Slug: "non-negotiables"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("frontmatter headings mismatch:\n got: %+v\nwant: %+v", got, want)
+	}
+}
