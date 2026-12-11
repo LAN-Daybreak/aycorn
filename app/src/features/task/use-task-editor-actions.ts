@@ -1,11 +1,12 @@
 import { useContext, useRef, useState } from "react";
-import type { Value } from "platejs";
+import type { TRange, Value } from "platejs";
 import type { PlateEditor } from "platejs/react";
 import { serializeMd } from "@platejs/markdown";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/utils/clipboard";
 import { TaskContext } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
+import { insertDocumentLinkIntoEditor } from "@/features/editor/transforms";
 import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import { extractPlainText } from "@/features/task/task-utils";
 import type { Task } from "@/types/types";
@@ -81,6 +82,16 @@ export function useTaskEditorActions(projectId: number) {
     if (editorRef.current) persistBody(editorRef.current.children);
   };
 
+  const insertDocumentLink = (
+    url: string,
+    label: string,
+    savedSelection?: TRange | null,
+  ) => {
+    if (!editorRef.current) return;
+    insertDocumentLinkIntoEditor(editorRef.current, url, label, savedSelection);
+    setTask({ ...task, Body: persistBody(editorRef.current.children) });
+  };
+
   return {
     task,
     deleteTask,
@@ -92,5 +103,6 @@ export function useTaskEditorActions(projectId: number) {
     handleEditorReady,
     resetEditor,
     commitPendingBody,
+    insertDocumentLink,
   };
 }

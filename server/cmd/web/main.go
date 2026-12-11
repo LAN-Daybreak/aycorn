@@ -200,6 +200,7 @@ func newApp(db *sql.DB) *app {
 		documentService: &services.DocumentService{
 			DocumentRepo: documentRepo,
 			ProjectRepo:  projectRepo,
+			TaskRepo:     taskRepo,
 		},
 	}
 }

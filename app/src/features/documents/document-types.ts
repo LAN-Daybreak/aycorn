@@ -2,11 +2,18 @@ import type { Value } from "platejs";
 
 export type DocumentKind = "markdown" | "pdf";
 
+export type DocumentLinkedFilter = "all" | "linked" | "unlinked";
+
 export type DocumentTag = {
   id: number;
   project: number;
   name: string;
   color: string;
+};
+
+export type DocumentLinkedTask = {
+  id: number;
+  name: string;
 };
 
 export type DocumentSummary = {
@@ -19,6 +26,7 @@ export type DocumentSummary = {
   fileSize: number;
   isOutdated: boolean;
   tags: DocumentTag[];
+  linkedTasks: DocumentLinkedTask[];
   timeCreated: string;
   timeModified: string;
 };
@@ -38,6 +46,8 @@ export type DocumentFilters = {
   tagIds: number[];
   kind: "" | DocumentKind;
   includeOutdated: boolean;
+  linked: DocumentLinkedFilter;
+  taskId?: number;
 };
 
 export const EMPTY_DOCUMENT_FILTERS: DocumentFilters = {
@@ -45,6 +55,7 @@ export const EMPTY_DOCUMENT_FILTERS: DocumentFilters = {
   tagIds: [],
   kind: "",
   includeOutdated: false,
+  linked: "all",
 };
 
 export const ACCEPTED_DOCUMENT_IMPORT_ACCEPT = ".md,.markdown,.pdf";
@@ -70,6 +81,7 @@ export const normalizeWireDocument = (wire: WireDocument): DocumentDetail => ({
   fileSize: wire.fileSize,
   isOutdated: wire.isOutdated,
   tags: Array.isArray(wire.tags) ? wire.tags : [],
+  linkedTasks: Array.isArray(wire.linkedTasks) ? wire.linkedTasks : [],
   timeCreated: wire.timeCreated,
   timeModified: wire.timeModified,
   body: parseDocumentBody(wire.body),
@@ -102,5 +114,7 @@ export const countActiveDocumentFilters = (filters: DocumentFilters): number => 
   if (filters.tagIds.length > 0) count += 1;
   if (filters.kind !== "") count += 1;
   if (filters.includeOutdated) count += 1;
+  if (filters.linked !== "all") count += 1;
+  if (filters.taskId && filters.taskId > 0) count += 1;
   return count;
 };

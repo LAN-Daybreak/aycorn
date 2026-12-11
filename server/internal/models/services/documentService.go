@@ -34,14 +34,18 @@ var (
 	ErrDocumentFileTooLarge    = errors.New("document exceeds maximum size of 24 MiB")
 	ErrInvalidTagName          = errors.New("tag name must be between 1 and 64 characters")
 	ErrInvalidTagColor         = errors.New("tag color is not in the allowed palette")
-	ErrInvalidTagIDs           = errors.New("one or more tag IDs do not belong to this project")
-	ErrEmptyTagChanges         = errors.New("addTagIds or removeTagIds must not be empty")
-	ErrDuplicateDocumentTag    = repos.ErrDuplicateDocumentTag
+	ErrInvalidTagIDs               = errors.New("one or more tag IDs do not belong to this project")
+	ErrEmptyTagChanges             = errors.New("addTagIds or removeTagIds must not be empty")
+	ErrDuplicateDocumentTag        = repos.ErrDuplicateDocumentTag
+	ErrDocumentTaskProjectMismatch = errors.New("document and task must belong to the same project")
+	ErrInvalidLinkedFilter         = errors.New("linked filter must be 'all', 'linked', or 'unlinked'")
+	ErrInvalidDocumentID           = errors.New("documentId must be a positive integer")
 )
 
 type DocumentService struct {
 	DocumentRepo *repos.DocumentRepo
 	ProjectRepo  *repos.ProjectRepo
+	TaskRepo     *repos.TaskRepo
 }
 
 func validateDocumentBodyJSON(body string) error {
@@ -153,8 +157,57 @@ func (s *DocumentService) ListByProject(projectID int, filters models.DocumentFi
 	if filters.Kind != "" && filters.Kind != "markdown" && filters.Kind != "pdf" {
 		return nil, ErrInvalidDocumentKind
 	}
+	switch filters.Linked {
+	case "", "all", "linked", "unlinked":
+	default:
+		return nil, ErrInvalidLinkedFilter
+	}
 	filters.TagIDs = dedupeInts(filters.TagIDs)
 	return s.DocumentRepo.ListByProject(projectID, filters)
+}
+
+func (s *DocumentService) ListByTask(taskID int) ([]models.DocumentSummary, error) {
+	if _, err := s.TaskRepo.ProjectIDForTask(taskID); err != nil {
+		return nil, err
+	}
+	return s.DocumentRepo.ListByTask(taskID)
+}
+
+// LinkTask links an existing document to a task in the same project.
+// Returns the hydrated DocumentSummary and whether a new link row was inserted.
+func (s *DocumentService) LinkTask(taskID, docID int) (*models.DocumentSummary, bool, error) {
+	if docID <= 0 {
+		return nil, false, ErrInvalidDocumentID
+	}
+	taskProjectID, err := s.TaskRepo.ProjectIDForTask(taskID)
+	if err != nil {
+		return nil, false, err
+	}
+	docMeta, err := s.DocumentRepo.GetMetaByID(docID)
+	if err != nil {
+		return nil, false, err
+	}
+	if docMeta.Project != taskProjectID {
+		return nil, false, ErrDocumentTaskProjectMismatch
+	}
+	nowTime := time.Now().UTC()
+	now := timefmt.Format(&nowTime).(string)
+	created, err := s.DocumentRepo.LinkTask(taskID, docID, now)
+	if err != nil {
+		return nil, false, err
+	}
+	summary, err := s.DocumentRepo.GetSummaryByID(docID)
+	if err != nil {
+		return nil, false, err
+	}
+	return summary, created, nil
+}
+
+func (s *DocumentService) UnlinkTask(taskID, docID int) error {
+	if docID <= 0 {
+		return ErrInvalidDocumentID
+	}
+	return s.DocumentRepo.UnlinkTask(taskID, docID)
 }
 
 func (s *DocumentService) GetByID(id int) (*models.Document, error) {
@@ -223,27 +276,24 @@ func (s *DocumentService) Create(projectID int, title, body, markdown string, ta
 	return s.DocumentRepo.GetByID(id)
 }
 
-func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte, titleOverride, bodyOverride string, tagIDs []int) (*models.Document, error) {
-	if err := s.verifyProjectExists(projectID); err != nil {
-		return nil, err
-	}
+func (s *DocumentService) prepareImportedDocument(projectID int, fileName string, data []byte, titleOverride, bodyOverride string, tagIDs []int) (models.Document, []byte, []int, error) {
 	if len(data) == 0 {
-		return nil, ErrEmptyDocumentFile
+		return models.Document{}, nil, nil, ErrEmptyDocumentFile
 	}
 	if len(data) > MaxDocumentImportBytes {
-		return nil, ErrDocumentFileTooLarge
+		return models.Document{}, nil, nil, ErrDocumentFileTooLarge
 	}
 
 	validTags, err := s.validateProjectTagIDs(projectID, tagIDs)
 	if err != nil {
-		return nil, err
+		return models.Document{}, nil, nil, err
 	}
 
 	baseName := filepath.Base(strings.TrimSpace(fileName))
 	ext := strings.ToLower(filepath.Ext(baseName))
 	title, err := normalizeDocumentTitle(titleOverride, titleFromFilename(baseName))
 	if err != nil {
-		return nil, err
+		return models.Document{}, nil, nil, err
 	}
 
 	nowTime := time.Now().UTC()
@@ -255,14 +305,14 @@ func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte
 	switch ext {
 	case ".md", ".markdown":
 		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-			return nil, ErrInvalidMarkdownEncoding
+			return models.Document{}, nil, nil, ErrInvalidMarkdownEncoding
 		}
 		// Strip UTF-8 BOM if present.
 		rawText := strings.TrimPrefix(string(data), "\xef\xbb\xbf")
 		cleanBody := strings.TrimSpace(bodyOverride)
 		if cleanBody != "" {
 			if err := validateDocumentBodyJSON(cleanBody); err != nil {
-				return nil, err
+				return models.Document{}, nil, nil, err
 			}
 		} else {
 			cleanBody = plate.FromMarkdown(rawText)
@@ -284,7 +334,7 @@ func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte
 		}
 	case ".pdf":
 		if !bytes.HasPrefix(data, []byte("%PDF-")) || http.DetectContentType(data) != "application/pdf" {
-			return nil, ErrUnsupportedDocumentFile
+			return models.Document{}, nil, nil, ErrUnsupportedDocumentFile
 		}
 		doc = models.Document{
 			DocumentSummary: models.DocumentSummary{
@@ -303,10 +353,37 @@ func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte
 		}
 		blob = data
 	default:
-		return nil, ErrUnsupportedDocumentFile
+		return models.Document{}, nil, nil, ErrUnsupportedDocumentFile
 	}
 
+	return doc, blob, validTags, nil
+}
+
+func (s *DocumentService) ImportFile(projectID int, fileName string, data []byte, titleOverride, bodyOverride string, tagIDs []int) (*models.Document, error) {
+	if err := s.verifyProjectExists(projectID); err != nil {
+		return nil, err
+	}
+	doc, blob, validTags, err := s.prepareImportedDocument(projectID, fileName, data, titleOverride, bodyOverride, tagIDs)
+	if err != nil {
+		return nil, err
+	}
 	id, err := s.DocumentRepo.Create(doc, blob, validTags)
+	if err != nil {
+		return nil, err
+	}
+	return s.DocumentRepo.GetByID(id)
+}
+
+func (s *DocumentService) ImportFileForTask(taskID int, fileName string, data []byte, titleOverride, bodyOverride string, tagIDs []int) (*models.Document, error) {
+	projectID, err := s.TaskRepo.ProjectIDForTask(taskID)
+	if err != nil {
+		return nil, err
+	}
+	doc, blob, validTags, err := s.prepareImportedDocument(projectID, fileName, data, titleOverride, bodyOverride, tagIDs)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.DocumentRepo.CreateAndLinkToTask(doc, blob, validTags, taskID)
 	if err != nil {
 		return nil, err
 	}

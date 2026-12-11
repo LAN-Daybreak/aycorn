@@ -21,6 +21,7 @@ import type { PlateEditor } from "platejs/react";
 import { toast } from "sonner";
 
 import { Editor, EditorContainer } from "@/components/ui/editor";
+import { EditorDocumentSectionPickerContext } from "@/features/editor/document-section-picker-context";
 import {
   BASE_EDITOR_PLUGINS,
   DESKTOP_EDITOR_PLUGINS,
@@ -40,12 +41,18 @@ import { cn } from "@/lib/utils";
 const DEFAULT_VALUE = [{ type: "p", children: [{ text: "" }] }];
 const IMAGE_EXTENSION_RE =
   /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|heif|avif|tiff?)$/i;
+const MARKDOWN_EXTENSION_RE = /\.(md|markdown)$/i;
 
 const isAcceptedImageMime = (mime: string): boolean =>
   (ACCEPTED_IMAGE_MIME_TYPES as readonly string[]).includes(mime);
 
 const isImageLikeFile = (file: File): boolean =>
   file.type.startsWith("image/") || IMAGE_EXTENSION_RE.test(file.name);
+
+const isMarkdownDocumentFile = (file: File): boolean =>
+  MARKDOWN_EXTENSION_RE.test(file.name) ||
+  file.type === "text/markdown" ||
+  file.type === "text/x-markdown";
 
 const extractImageFiles = (dataTransfer: DataTransfer | null): File[] => {
   if (!dataTransfer) return [];
@@ -69,11 +76,21 @@ const extractImageFiles = (dataTransfer: DataTransfer | null): File[] => {
   return files;
 };
 
-const hasDraggedFiles = (dataTransfer: DataTransfer | null): boolean => {
+const extractMarkdownFiles = (dataTransfer: DataTransfer | null): File[] => {
+  if (!dataTransfer?.files || dataTransfer.files.length === 0) return [];
+  return Array.from(dataTransfer.files).filter(isMarkdownDocumentFile);
+};
+
+const hasDraggedFiles = (
+  dataTransfer: DataTransfer | null,
+  acceptDocuments: boolean,
+): boolean => {
   if (!dataTransfer) return false;
   if (dataTransfer.items && dataTransfer.items.length > 0) {
     for (const item of Array.from(dataTransfer.items)) {
-      if (item.kind === "file" && (!item.type || item.type.startsWith("image/"))) {
+      if (item.kind !== "file") continue;
+      if (acceptDocuments) return true;
+      if (!item.type || item.type.startsWith("image/")) {
         return true;
       }
     }
@@ -159,6 +176,8 @@ const insertUploadedImage = (
 export function RichEditor({
   taskId,
   onUploadImage,
+  onDropDocumentFiles,
+  onOpenDocumentSectionPicker,
   initialValue = DEFAULT_VALUE,
   onDebounceChange,
   onEditorReady,
@@ -167,6 +186,8 @@ export function RichEditor({
 }: {
   taskId?: number;
   onUploadImage?: (file: File) => Promise<{ url: string }>;
+  onDropDocumentFiles?: (files: File[]) => void;
+  onOpenDocumentSectionPicker?: (savedSelection: TRange | null) => void;
   initialValue?: Value;
   onDebounceChange?: (value: Value) => void;
   onEditorReady?: (editor: PlateEditor) => void;
@@ -344,8 +365,11 @@ export function RichEditor({
   };
 
   const handleDragOverCapture = (e: DragEvent<HTMLDivElement>) => {
-    if (!hasImageUpload) return;
-    if (!hasDraggedFiles(e.dataTransfer)) return;
+    const acceptsFiles = hasImageUpload || onDropDocumentFiles !== undefined;
+    if (!acceptsFiles) return;
+    if (!hasDraggedFiles(e.dataTransfer, onDropDocumentFiles !== undefined)) {
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     if (!isDragOver) setIsDragOver(true);
@@ -359,20 +383,36 @@ export function RichEditor({
 
   const handleDropCapture = (e: DragEvent<HTMLDivElement>) => {
     setIsDragOver(false);
-    if (!hasImageUpload) return;
+    const acceptsFiles = hasImageUpload || onDropDocumentFiles !== undefined;
+    if (!acceptsFiles) return;
     const rawFiles = e.dataTransfer?.files;
     if (!rawFiles || rawFiles.length === 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const imageFiles = extractImageFiles(e.dataTransfer);
-    if (imageFiles.length === 0) {
-      toast.error(
-        "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
-      );
+
+    const markdownFiles = onDropDocumentFiles
+      ? extractMarkdownFiles(e.dataTransfer)
+      : [];
+    const imageFiles = hasImageUpload ? extractImageFiles(e.dataTransfer) : [];
+
+    if (markdownFiles.length > 0 || imageFiles.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (markdownFiles.length > 0 && onDropDocumentFiles) {
+        onDropDocumentFiles(markdownFiles);
+      }
+      if (imageFiles.length > 0) {
+        savedSelectionRef.current = editor.selection;
+        void uploadImageFiles(imageFiles);
+      }
       return;
     }
-    savedSelectionRef.current = editor.selection;
-    void uploadImageFiles(imageFiles);
+
+    e.preventDefault();
+    e.stopPropagation();
+    toast.error(
+      onDropDocumentFiles
+        ? "Unsupported file type. Drop .md files to attach as documents, or PNG/JPEG/GIF/WebP images."
+        : "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
+    );
   };
 
   const imageUploadContextValue = useMemo(
@@ -380,37 +420,55 @@ export function RichEditor({
     [hasImageUpload, openImagePicker],
   );
 
+  const openDocumentSectionPicker = useCallback(() => {
+    if (!onOpenDocumentSectionPicker) return;
+    savedSelectionRef.current = editor.selection;
+    onOpenDocumentSectionPicker(editor.selection);
+  }, [editor, onOpenDocumentSectionPicker]);
+
+  const docSectionPickerContextValue = useMemo(
+    () => ({
+      hasDocumentLinkPicker: onOpenDocumentSectionPicker !== undefined,
+      openDocumentSectionPicker,
+    }),
+    [onOpenDocumentSectionPicker, openDocumentSectionPicker],
+  );
+
   return (
     <EditorImageUploadContext.Provider value={imageUploadContextValue}>
-      {hasImageUpload && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ACCEPTED_IMAGE_ACCEPT}
-          multiple
-          aria-label="Upload image"
-          tabIndex={-1}
-          className="sr-only"
-          onChange={handleFileInputChange}
-        />
-      )}
-      <Plate editor={editor} onChange={({ value }) => setValue(value)}>
-        <EditorContainer
-          className={cn(
-            "h-auto transition-colors",
-            isDragOver && "rounded-md bg-accent/30 ring-2 ring-ring/60",
-          )}
-          onPasteCapture={handlePasteCapture}
-          onDragOverCapture={handleDragOverCapture}
-          onDragLeave={handleDragLeave}
-          onDropCapture={handleDropCapture}
-        >
-          <Editor
-            placeholder="Type or press '/' for commands..."
-            className={cn("h-auto min-h-64 pb-16", className)}
+      <EditorDocumentSectionPickerContext.Provider
+        value={docSectionPickerContextValue}
+      >
+        {hasImageUpload && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPTED_IMAGE_ACCEPT}
+            multiple
+            aria-label="Upload image"
+            tabIndex={-1}
+            className="sr-only"
+            onChange={handleFileInputChange}
           />
-        </EditorContainer>
-      </Plate>
+        )}
+        <Plate editor={editor} onChange={({ value }) => setValue(value)}>
+          <EditorContainer
+            className={cn(
+              "h-auto transition-colors",
+              isDragOver && "rounded-md bg-accent/30 ring-2 ring-ring/60",
+            )}
+            onPasteCapture={handlePasteCapture}
+            onDragOverCapture={handleDragOverCapture}
+            onDragLeave={handleDragLeave}
+            onDropCapture={handleDropCapture}
+          >
+            <Editor
+              placeholder="Type or press '/' for commands..."
+              className={cn("h-auto min-h-64 pb-16", className)}
+            />
+          </EditorContainer>
+        </Plate>
+      </EditorDocumentSectionPickerContext.Provider>
     </EditorImageUploadContext.Provider>
   );
 }

@@ -499,3 +499,15 @@ CREATE TABLE document_attachment (
 );
 
 CREATE INDEX idx_document_attachment_document ON document_attachment(document);
+
+-- Added in migration 00018: links between tasks and project documents.
+CREATE TABLE task_document (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task        INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+    document    INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    timeCreated TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE(task, document)
+);
+
+CREATE INDEX idx_task_document_task ON task_document(task);
+CREATE INDEX idx_task_document_document ON task_document(document);

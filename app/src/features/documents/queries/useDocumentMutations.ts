@@ -35,10 +35,14 @@ export function useDocumentMutations(projectId: number) {
   const isCurrent = (context: { authEpoch: number } | undefined) =>
     context !== undefined && isAuthSessionCurrent(queryClient, context.authEpoch);
 
-  const invalidateProjectDocs = (docProjectId: number) =>
+  const invalidateProjectDocs = (docProjectId: number) => {
     void queryClient.invalidateQueries({
       queryKey: documentKeys.allForProject(docProjectId),
     });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.allTaskDocuments,
+    });
+  };
 
   const storeSavedDocument = (
     doc: DocumentDetail,
@@ -267,6 +271,9 @@ export function useDocumentTagMutations(projectId: number) {
     });
     void queryClient.invalidateQueries({
       queryKey: ["document"],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: documentKeys.allTaskDocuments,
     });
   };
 

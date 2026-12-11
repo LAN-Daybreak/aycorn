@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
-import { LinkIcon } from "lucide-react";
+import { FileTextIcon, LinkIcon } from "lucide-react";
 import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import {
   Command,
@@ -32,6 +32,7 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (typeId: number, direction: "from" | "to") => void;
+  onSelectDocument?: () => void;
   trigger: React.ReactNode;
 };
 
@@ -39,6 +40,7 @@ export function SelectRelationshipTypeAndDirection({
   open,
   onOpenChange,
   onSelect,
+  onSelectDocument,
   trigger,
 }: Props) {
   const { data: relationshipTypes = [] } = useTaskRelationshipTypesQuery();
@@ -101,6 +103,20 @@ export function SelectRelationshipTypeAndDirection({
                 ])}
               </CommandGroup>
             ))}
+            {onSelectDocument && (
+              <CommandGroup heading="Documents">
+                <CommandItem
+                  value="Document"
+                  onSelect={onSelectDocument}
+                  className="flex items-center gap-2"
+                >
+                  <Badge variant="outline" className={stageBadgeClass("blue")}>
+                    <FileTextIcon className="size-3" />
+                    Document
+                  </Badge>
+                </CommandItem>
+              </CommandGroup>
+            )}
             <CommandEmpty>No relationship types found.</CommandEmpty>
           </CommandList>
         </Command>

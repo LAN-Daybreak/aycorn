@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/tooltip";
 import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
 import { DocumentDrawerActions } from "@/features/documents/document-editor-drawer/document-drawer-actions";
+import { DocumentLinkContext } from "@/features/documents/document-link-context";
+import { DocumentLinkedTasksSection } from "@/features/documents/document-linked-tasks-section";
 import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
 import { useDocumentQuery } from "@/features/documents/queries/useDocumentsQuery";
 import {
@@ -96,6 +98,14 @@ export function DocumentEditorDrawer({
   const initialBody = useMemo(
     () => (doc?.kind === "markdown" ? resolveDocumentInitialBody(doc) : []),
     [doc],
+  );
+
+  const documentLinkContextValue = useMemo(
+    () => ({
+      activeDocumentId: doc?.id,
+      activeDocumentTitle: doc?.title,
+    }),
+    [doc?.id, doc?.title],
   );
 
   const handleToggleOutdated = () => {
@@ -225,6 +235,11 @@ export function DocumentEditorDrawer({
                       updateMetadata.mutate({ documentId: doc.id, tagIds })
                     }
                   />
+                  <DocumentLinkedTasksSection
+                    projectId={doc.project}
+                    documentId={doc.id}
+                    linkedTasks={doc.linkedTasks}
+                  />
                 </div>
 
                 <Separator />
@@ -237,14 +252,18 @@ export function DocumentEditorDrawer({
                   />
                 ) : (
                   <div data-vaul-no-drag>
-                    <RichEditor
-                      key={`${doc.id}-${open}`}
-                      onUploadImage={handleUploadImage}
-                      onDebounceChange={handleEditorValueChange}
-                      onEditorReady={handleEditorReady}
-                      debounceDuration={300}
-                      initialValue={initialBody}
-                    />
+                    <DocumentLinkContext.Provider
+                      value={documentLinkContextValue}
+                    >
+                      <RichEditor
+                        key={`${doc.id}-${open}`}
+                        onUploadImage={handleUploadImage}
+                        onDebounceChange={handleEditorValueChange}
+                        onEditorReady={handleEditorReady}
+                        debounceDuration={300}
+                        initialValue={initialBody}
+                      />
+                    </DocumentLinkContext.Provider>
                   </div>
                 )}
               </div>
