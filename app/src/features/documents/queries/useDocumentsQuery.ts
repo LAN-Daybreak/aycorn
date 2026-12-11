@@ -14,14 +14,19 @@ const normalizeFilters = (filters: DocumentFilters) => ({
   tagIds: [...filters.tagIds].sort((a, b) => a - b),
   kind: filters.kind,
   includeOutdated: filters.includeOutdated,
+  linked: filters.linked,
+  taskId: filters.taskId && filters.taskId > 0 ? filters.taskId : 0,
 });
 
 export const documentKeys = {
+  all: ["documents"] as const,
   allForProject: (projectId: number) => ["documents", projectId] as const,
   list: (projectId: number, filters: DocumentFilters) =>
     ["documents", projectId, normalizeFilters(filters)] as const,
   detail: (documentId: number) => ["document", documentId] as const,
   tags: (projectId: number) => ["document-tags", projectId] as const,
+  allTaskDocuments: ["taskDocuments"] as const,
+  taskDocuments: (taskId: number) => ["taskDocuments", taskId] as const,
 };
 
 const buildDocumentsQueryString = (filters: DocumentFilters): string => {
@@ -31,6 +36,8 @@ const buildDocumentsQueryString = (filters: DocumentFilters): string => {
   if (norm.tagIds.length > 0) params.set("tagIds", norm.tagIds.join(","));
   if (norm.kind) params.set("kind", norm.kind);
   if (norm.includeOutdated) params.set("includeOutdated", "true");
+  if (norm.linked !== "all") params.set("linked", norm.linked);
+  if (norm.taskId > 0) params.set("taskId", String(norm.taskId));
   const qs = params.toString();
   return qs ? `?${qs}` : "";
 };
@@ -48,6 +55,18 @@ export function useProjectDocumentsQuery(
         { signal, errorMessage: "Failed to load documents" },
       ),
     enabled: enabled && projectId > 0,
+  });
+}
+
+export function useTaskDocumentsQuery(taskId: number, enabled = true) {
+  return useQuery({
+    queryKey: documentKeys.taskDocuments(taskId),
+    queryFn: ({ signal }) =>
+      apiArray<DocumentSummary>(`/api/task/${taskId}/documents`, {
+        signal,
+        errorMessage: "Failed to load linked documents",
+      }),
+    enabled: enabled && taskId > 0,
   });
 }
 

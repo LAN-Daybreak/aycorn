@@ -195,18 +195,24 @@ type DocumentTag struct {
 	Color   string `json:"color"`
 }
 
+type DocumentLinkedTask struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
 type DocumentSummary struct {
-	ID           int           `json:"id"`
-	Project      int           `json:"project"`
-	Title        string        `json:"title"`
-	Kind         string        `json:"kind"`
-	FileName     string        `json:"fileName"`
-	Mime         string        `json:"mime"`
-	FileSize     int           `json:"fileSize"`
-	IsOutdated   bool          `json:"isOutdated"`
-	Tags         []DocumentTag `json:"tags"`
-	TimeCreated  string        `json:"timeCreated"`
-	TimeModified string        `json:"timeModified"`
+	ID           int                  `json:"id"`
+	Project      int                  `json:"project"`
+	Title        string               `json:"title"`
+	Kind         string               `json:"kind"`
+	FileName     string               `json:"fileName"`
+	Mime         string               `json:"mime"`
+	FileSize     int                  `json:"fileSize"`
+	IsOutdated   bool                 `json:"isOutdated"`
+	Tags         []DocumentTag        `json:"tags"`
+	LinkedTasks  []DocumentLinkedTask `json:"linkedTasks"`
+	TimeCreated  string               `json:"timeCreated"`
+	TimeModified string               `json:"timeModified"`
 }
 
 type Document struct {
@@ -220,6 +226,8 @@ type DocumentFilters struct {
 	TagIDs          []int
 	Kind            string
 	IncludeOutdated bool
+	Linked          string
+	TaskID          int
 }
 
 type DocumentDownload struct {

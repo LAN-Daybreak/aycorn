@@ -159,3 +159,9 @@ INSERT INTO document_tag_assignment (document, tag) VALUES
 (1, 1),
 (1, 2),
 (2, 3);
+
+-- Seed sample task-document links (migration 00018).
+INSERT INTO task_document (task, document, timeCreated) VALUES
+(1, 1, '2025-01-06T10:15:00Z'),
+(2, 1, '2025-01-06T10:35:00Z'),
+(1, 2, '2025-01-06T10:20:00Z');

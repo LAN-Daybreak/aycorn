@@ -12,6 +12,7 @@ import {
   type NodeEntry,
   type Path,
   type TElement,
+  type TRange,
   KEYS,
   PathApi,
 } from "platejs";
@@ -188,4 +189,38 @@ export const getBlockType = (block: TElement) => {
   }
 
   return block.type;
+};
+
+export const insertDocumentLinkIntoEditor = (
+  editor: PlateEditor,
+  url: string,
+  label: string,
+  savedSelection?: TRange | null,
+) => {
+  editor.tf.withoutNormalizing(() => {
+    if (
+      savedSelection &&
+      editor.api.hasPath(savedSelection.anchor.path) &&
+      editor.api.hasPath(savedSelection.focus.path)
+    ) {
+      editor.tf.select(savedSelection);
+    }
+    const linkNode = {
+      type: editor.getType(KEYS.link),
+      url,
+      children: [{ text: label }],
+    };
+    if (editor.selection) {
+      editor.tf.insertNodes([linkNode, { text: " " }], { select: true });
+    } else {
+      editor.tf.insertNodes(
+        {
+          type: editor.getType(KEYS.p),
+          children: [linkNode, { text: " " }],
+        },
+        { at: [editor.children.length], select: true },
+      );
+    }
+  });
+  editor.tf.focus();
 };

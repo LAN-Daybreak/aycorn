@@ -61,7 +61,7 @@ func withBodyLimit(next http.Handler) http.Handler {
 				limit = documentBodyLimit
 			} else if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/project/") && strings.HasSuffix(r.URL.Path, "/documents") {
 				limit = documentBodyLimit
-			} else if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/project/") && strings.HasSuffix(r.URL.Path, "/documents/import") {
+			} else if r.Method == http.MethodPost && (strings.HasPrefix(r.URL.Path, "/api/project/") || strings.HasPrefix(r.URL.Path, "/api/task/")) && strings.HasSuffix(r.URL.Path, "/documents/import") {
 				limit = documentImportBodyLimit
 			} else if r.Method == http.MethodPost && (strings.HasPrefix(r.URL.Path, "/api/task/") || strings.HasPrefix(r.URL.Path, "/api/document/")) && strings.HasSuffix(r.URL.Path, "/attachment") {
 				limit = attachmentUploadBodyLimit
@@ -170,7 +170,10 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidTagName),
 		errors.Is(err, services.ErrInvalidTagColor),
 		errors.Is(err, services.ErrInvalidTagIDs),
-		errors.Is(err, services.ErrEmptyTagChanges):
+		errors.Is(err, services.ErrEmptyTagChanges),
+		errors.Is(err, services.ErrDocumentTaskProjectMismatch),
+		errors.Is(err, services.ErrInvalidLinkedFilter),
+		errors.Is(err, services.ErrInvalidDocumentID):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):

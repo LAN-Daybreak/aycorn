@@ -89,11 +89,23 @@ func (app *app) getProjectDocuments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var taskID int
+	if raw := strings.TrimSpace(q.Get("taskId")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			http.Error(w, "taskId must be a positive integer", http.StatusBadRequest)
+			return
+		}
+		taskID = parsed
+	}
+
 	filters := models.DocumentFilters{
 		Search:          q.Get("search"),
 		TagIDs:          tagIDs,
 		Kind:            strings.TrimSpace(q.Get("kind")),
 		IncludeOutdated: includeOutdated,
+		Linked:          strings.TrimSpace(q.Get("linked")),
+		TaskID:          taskID,
 	}
 
 	docs, err := app.documentService.ListByProject(projectID, filters)
@@ -130,20 +142,22 @@ func (app *app) postProjectDocument(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, doc)
 }
 
-func (app *app) postProjectDocumentImport(w http.ResponseWriter, r *http.Request) {
-	defer r.Body.Close()
-	projectID, ok := pathInt(w, r, "projectId")
-	if !ok {
-		return
-	}
+type parsedDocumentImport struct {
+	fileName      string
+	data          []byte
+	titleOverride string
+	bodyOverride  string
+	tagIDs        []int
+}
 
+func parseDocumentImportForm(w http.ResponseWriter, r *http.Request) (*parsedDocumentImport, bool) {
 	if err := r.ParseMultipartForm(services.MaxDocumentImportBytes); err != nil {
 		if isMaxBytesError(err) {
 			writeMaxBytesError(w)
-			return
+			return nil, false
 		}
 		http.Error(w, "Invalid multipart form", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
@@ -152,29 +166,121 @@ func (app *app) postProjectDocumentImport(w http.ResponseWriter, r *http.Request
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "Missing file field", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	defer file.Close()
 
 	data, err := io.ReadAll(io.LimitReader(file, services.MaxDocumentImportBytes+1))
 	if err != nil {
 		respondDecodeErr(w, err)
-		return
+		return nil, false
 	}
 
 	tagIDs, err := parseTagIDsForm(r.FormValue("tagIds"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+
+	return &parsedDocumentImport{
+		fileName:      header.Filename,
+		data:          data,
+		titleOverride: r.FormValue("title"),
+		bodyOverride:  r.FormValue("body"),
+		tagIDs:        tagIDs,
+	}, true
+}
+
+func (app *app) postProjectDocumentImport(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	projectID, ok := pathInt(w, r, "projectId")
+	if !ok {
+		return
+	}
+
+	imp, ok := parseDocumentImportForm(w, r)
+	if !ok {
 		return
 	}
 
 	doc, err := app.documentService.ImportFile(
 		projectID,
-		header.Filename,
-		data,
-		r.FormValue("title"),
-		r.FormValue("body"),
-		tagIDs,
+		imp.fileName,
+		imp.data,
+		imp.titleOverride,
+		imp.bodyOverride,
+		imp.tagIDs,
+	)
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, doc)
+}
+
+func (app *app) getTaskDocuments(w http.ResponseWriter, r *http.Request) {
+	taskID, ok := pathInt(w, r, "taskId")
+	if !ok {
+		return
+	}
+	docs, err := app.documentService.ListByTask(taskID)
+	respondOK(w, docs, err)
+}
+
+func (app *app) postTaskDocument(w http.ResponseWriter, r *http.Request) {
+	taskID, ok := pathInt(w, r, "taskId")
+	if !ok {
+		return
+	}
+	var req struct {
+		DocumentID int `json:"documentId"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	summary, created, err := app.documentService.LinkTask(taskID, req.DocumentID)
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, summary)
+}
+
+func (app *app) deleteTaskDocument(w http.ResponseWriter, r *http.Request) {
+	taskID, ok := pathInt(w, r, "taskId")
+	if !ok {
+		return
+	}
+	docID, ok := pathInt(w, r, "documentId")
+	if !ok {
+		return
+	}
+	respondStatus(w, http.StatusNoContent, app.documentService.UnlinkTask(taskID, docID))
+}
+
+func (app *app) postTaskDocumentImport(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	taskID, ok := pathInt(w, r, "taskId")
+	if !ok {
+		return
+	}
+
+	imp, ok := parseDocumentImportForm(w, r)
+	if !ok {
+		return
+	}
+
+	doc, err := app.documentService.ImportFileForTask(
+		taskID,
+		imp.fileName,
+		imp.data,
+		imp.titleOverride,
+		imp.bodyOverride,
+		imp.tagIDs,
 	)
 	if err != nil {
 		respondErr(w, err)

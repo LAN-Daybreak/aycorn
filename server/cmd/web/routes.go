@@ -132,7 +132,26 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/tasks", app.getUpcomingTasks)
 	mux.HandleFunc("GET /api/tasks/facets", app.getTaskFacets)
 	mux.HandleFunc("GET /api/task/{taskId}", app.getTask)
-	mux.HandleFunc("GET /api/task/body/{taskId}", app.getTaskBody)
+	// Dispatch 4-segment GET /api/task/{a}/{b} routes together because Go's
+	// ServeMux considers "/body/{taskId}", "/relationships/{taskId}", and
+	// "/{taskId}/documents" overlapping patterns.
+	mux.HandleFunc("GET /api/task/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
+		first := r.PathValue("first")
+		second := r.PathValue("second")
+		switch {
+		case first == "body":
+			r.SetPathValue("taskId", second)
+			app.getTaskBody(w, r)
+		case first == "relationships":
+			r.SetPathValue("taskId", second)
+			app.getTaskRelationships(w, r)
+		case second == "documents":
+			r.SetPathValue("taskId", first)
+			app.getTaskDocuments(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	mux.HandleFunc("PUT /api/task/body/{taskId}", app.putTaskBody)
 	mux.HandleFunc("POST /api/task", app.postTask)
 	mux.HandleFunc("PUT /api/task", app.putTask)
@@ -142,8 +161,10 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/task/bulk/copy", app.bulkCopyTasks)
 	mux.HandleFunc("DELETE /api/task/{taskId}", app.deleteTask)
 	mux.HandleFunc("POST /api/task/{taskId}/attachment", app.postTaskAttachment)
+	mux.HandleFunc("POST /api/task/{taskId}/documents", app.postTaskDocument)
+	mux.HandleFunc("POST /api/task/{taskId}/documents/import", app.postTaskDocumentImport)
+	mux.HandleFunc("DELETE /api/task/{taskId}/documents/{documentId}", app.deleteTaskDocument)
 	mux.HandleFunc("GET /api/attachment/{id}", app.getAttachment)
-	mux.HandleFunc("GET /api/task/relationships/{taskId}", app.getTaskRelationships)
 
 	mux.HandleFunc("GET /api/task-relationship-type", app.getAllTaskRelationshipTypes)
 	mux.HandleFunc("POST /api/task-relationship-type", app.postTaskRelationshipType)

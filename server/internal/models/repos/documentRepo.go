@@ -37,6 +37,7 @@ func scanDocumentSummary(s rowScanner, d *models.DocumentSummary) error {
 	}
 	d.IsOutdated = outdated != 0
 	d.Tags = []models.DocumentTag{}
+	d.LinkedTasks = []models.DocumentLinkedTask{}
 	return nil
 }
 
@@ -60,6 +61,7 @@ func scanDocumentDetail(s rowScanner, d *models.Document) error {
 	}
 	d.IsOutdated = outdated != 0
 	d.Tags = []models.DocumentTag{}
+	d.LinkedTasks = []models.DocumentLinkedTask{}
 	return nil
 }
 
@@ -86,6 +88,11 @@ func boolToInt(b bool) int {
 type docTagRow struct {
 	docID int
 	tag   models.DocumentTag
+}
+
+type docLinkedTaskRow struct {
+	docID int
+	task  models.DocumentLinkedTask
 }
 
 func (repo *DocumentRepo) loadTagsForDocuments(q sqlQuerier, docIDs []int) (map[int][]models.DocumentTag, error) {
@@ -115,6 +122,60 @@ func (repo *DocumentRepo) loadTagsForDocuments(q sqlQuerier, docIDs []int) (map[
 	return result, nil
 }
 
+func (repo *DocumentRepo) loadLinkedTasksForDocuments(q sqlQuerier, docIDs []int) (map[int][]models.DocumentLinkedTask, error) {
+	result := make(map[int][]models.DocumentLinkedTask, len(docIDs))
+	if len(docIDs) == 0 {
+		return result, nil
+	}
+	placeholders, args := intIdPlaceholders(docIDs)
+	rows, err := queryRows(
+		q,
+		func(s rowScanner, r *docLinkedTaskRow) error {
+			return s.Scan(&r.docID, &r.task.ID, &r.task.Name)
+		},
+		`SELECT td.document, t.id, t.name
+		   FROM task_document td
+		   INNER JOIN task t ON t.id = td.task
+		  WHERE td.document IN (`+placeholders+`)
+		  ORDER BY t.id ASC;`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.docID] = append(result[row.docID], row.task)
+	}
+	return result, nil
+}
+
+func (repo *DocumentRepo) hydrateSummaries(q sqlQuerier, docs []models.DocumentSummary) error {
+	if len(docs) == 0 {
+		return nil
+	}
+	docIDs := make([]int, len(docs))
+	for i := range docs {
+		docIDs[i] = docs[i].ID
+	}
+	tagsByDoc, err := repo.loadTagsForDocuments(q, docIDs)
+	if err != nil {
+		return err
+	}
+	tasksByDoc, err := repo.loadLinkedTasksForDocuments(q, docIDs)
+	if err != nil {
+		return err
+	}
+	for i := range docs {
+		if tags, ok := tagsByDoc[docs[i].ID]; ok {
+			docs[i].Tags = tags
+		}
+		if tasks, ok := tasksByDoc[docs[i].ID]; ok {
+			docs[i].LinkedTasks = tasks
+		}
+	}
+	return nil
+}
+
 func (repo *DocumentRepo) ListByProject(projectID int, filters models.DocumentFilters) ([]models.DocumentSummary, error) {
 	query := `SELECT ` + documentSummaryColumns + ` FROM document WHERE project = ?`
 	args := []any{projectID}
@@ -136,6 +197,16 @@ func (repo *DocumentRepo) ListByProject(projectID int, filters models.DocumentFi
 		query += ` AND EXISTS (SELECT 1 FROM document_tag_assignment dta WHERE dta.document = document.id AND dta.tag IN (` + placeholders + `))`
 		args = append(args, tagArgs...)
 	}
+	switch filters.Linked {
+	case "linked":
+		query += ` AND EXISTS (SELECT 1 FROM task_document td WHERE td.document = document.id)`
+	case "unlinked":
+		query += ` AND NOT EXISTS (SELECT 1 FROM task_document td WHERE td.document = document.id)`
+	}
+	if filters.TaskID > 0 {
+		query += ` AND EXISTS (SELECT 1 FROM task_document td WHERE td.document = document.id AND td.task = ?)`
+		args = append(args, filters.TaskID)
+	}
 
 	query += ` ORDER BY timeModified DESC, id DESC;`
 
@@ -143,22 +214,28 @@ func (repo *DocumentRepo) ListByProject(projectID int, filters models.DocumentFi
 	if err != nil {
 		return nil, err
 	}
-	if len(docs) == 0 {
-		return docs, nil
+	if err := repo.hydrateSummaries(repo.DB, docs); err != nil {
+		return nil, err
 	}
+	return docs, nil
+}
 
-	docIDs := make([]int, len(docs))
-	for i := range docs {
-		docIDs[i] = docs[i].ID
-	}
-	tagsByDoc, err := repo.loadTagsForDocuments(repo.DB, docIDs)
+func (repo *DocumentRepo) ListByTask(taskID int) ([]models.DocumentSummary, error) {
+	docs, err := queryRows(
+		repo.DB,
+		scanDocumentSummary,
+		`SELECT d.id, d.project, d.title, d.kind, d.fileName, d.mime, d.fileSize, d.isOutdated, d.timeCreated, d.timeModified
+		   FROM task_document td
+		   INNER JOIN document d ON d.id = td.document
+		  WHERE td.task = ?
+		  ORDER BY td.timeCreated DESC, d.timeModified DESC, d.id DESC;`,
+		taskID,
+	)
 	if err != nil {
 		return nil, err
 	}
-	for i := range docs {
-		if tags, ok := tagsByDoc[docs[i].ID]; ok {
-			docs[i].Tags = tags
-		}
+	if err := repo.hydrateSummaries(repo.DB, docs); err != nil {
+		return nil, err
 	}
 	return docs, nil
 }
@@ -180,7 +257,26 @@ func (repo *DocumentRepo) GetByID(id int) (*models.Document, error) {
 	if tags, ok := tagsByDoc[id]; ok {
 		doc.Tags = tags
 	}
+	tasksByDoc, err := repo.loadLinkedTasksForDocuments(repo.DB, []int{id})
+	if err != nil {
+		return nil, err
+	}
+	if tasks, ok := tasksByDoc[id]; ok {
+		doc.LinkedTasks = tasks
+	}
 	return doc, nil
+}
+
+func (repo *DocumentRepo) GetSummaryByID(id int) (*models.DocumentSummary, error) {
+	doc, err := repo.GetMetaByID(id)
+	if err != nil {
+		return nil, err
+	}
+	docs := []models.DocumentSummary{*doc}
+	if err := repo.hydrateSummaries(repo.DB, docs); err != nil {
+		return nil, err
+	}
+	return &docs[0], nil
 }
 
 func (repo *DocumentRepo) GetMetaByID(id int) (*models.DocumentSummary, error) {
@@ -207,52 +303,104 @@ func (repo *DocumentRepo) GetDownloadByID(id int) (*models.DocumentDownload, err
 	)
 }
 
+func insertDocumentInTx(tx *sql.Tx, doc models.Document, fileData []byte, tagIDs []int) (int, error) {
+	var blobArg any
+	if len(fileData) > 0 {
+		blobArg = fileData
+	}
+	id, err := execInsertID(
+		tx,
+		`INSERT INTO document (project, title, kind, body, markdown, fileName, mime, fileSize, fileData, isOutdated, timeCreated, timeModified)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+		doc.Project,
+		doc.Title,
+		doc.Kind,
+		doc.Body,
+		doc.Markdown,
+		doc.FileName,
+		doc.Mime,
+		doc.FileSize,
+		blobArg,
+		boolToInt(doc.IsOutdated),
+		doc.TimeCreated,
+		doc.TimeModified,
+	)
+	if err != nil {
+		return 0, err
+	}
+	createdID := int(id)
+
+	if len(tagIDs) > 0 {
+		placeholders, tagArgs := intIdPlaceholders(tagIDs)
+		args := append([]any{createdID, doc.Project}, tagArgs...)
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO document_tag_assignment (document, tag)
+			 SELECT ?, id FROM document_tag WHERE project = ? AND id IN (`+placeholders+`);`,
+			args...,
+		); err != nil {
+			return 0, err
+		}
+	}
+	return createdID, nil
+}
+
 func (repo *DocumentRepo) Create(doc models.Document, fileData []byte, tagIDs []int) (int, error) {
 	var createdID int
 	err := withTx(repo.DB, func(tx *sql.Tx) error {
-		var blobArg any
-		if len(fileData) > 0 {
-			blobArg = fileData
-		}
-		id, err := execInsertID(
-			tx,
-			`INSERT INTO document (project, title, kind, body, markdown, fileName, mime, fileSize, fileData, isOutdated, timeCreated, timeModified)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-			doc.Project,
-			doc.Title,
-			doc.Kind,
-			doc.Body,
-			doc.Markdown,
-			doc.FileName,
-			doc.Mime,
-			doc.FileSize,
-			blobArg,
-			boolToInt(doc.IsOutdated),
-			doc.TimeCreated,
-			doc.TimeModified,
-		)
-		if err != nil {
-			return err
-		}
-		createdID = int(id)
-
-		if len(tagIDs) > 0 {
-			placeholders, tagArgs := intIdPlaceholders(tagIDs)
-			args := append([]any{createdID, doc.Project}, tagArgs...)
-			if _, err := tx.Exec(
-				`INSERT OR IGNORE INTO document_tag_assignment (document, tag)
-				 SELECT ?, id FROM document_tag WHERE project = ? AND id IN (`+placeholders+`);`,
-				args...,
-			); err != nil {
-				return err
-			}
-		}
-		return nil
+		var err error
+		createdID, err = insertDocumentInTx(tx, doc, fileData, tagIDs)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return createdID, nil
+}
+
+// CreateAndLinkToTask atomically creates the document and inserts its
+// task_document link inside a single SQLite transaction, re-verifying the
+// task's project inside the transaction so an orphan document can never remain.
+func (repo *DocumentRepo) CreateAndLinkToTask(doc models.Document, fileData []byte, tagIDs []int, taskID int) (int, error) {
+	var createdID int
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		taskProjectID, err := taskProjectIDInTx(tx, taskID)
+		if err != nil {
+			return err
+		}
+		doc.Project = taskProjectID
+		createdID, err = insertDocumentInTx(tx, doc, fileData, tagIDs)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(
+			`INSERT INTO task_document (task, document, timeCreated) VALUES (?, ?, ?);`,
+			taskID, createdID, doc.TimeCreated,
+		)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return createdID, nil
+}
+
+// LinkTask inserts a task_document link idempotently via ON CONFLICT DO NOTHING
+// and reports whether a new row was created.
+func (repo *DocumentRepo) LinkTask(taskID, docID int, timeCreated string) (bool, error) {
+	return execModified(
+		repo.DB,
+		`INSERT INTO task_document (task, document, timeCreated) VALUES (?, ?, ?)
+		 ON CONFLICT(task, document) DO NOTHING;`,
+		taskID, docID, timeCreated,
+	)
+}
+
+func (repo *DocumentRepo) UnlinkTask(taskID, docID int) error {
+	return execMustAffect(
+		repo.DB,
+		`DELETE FROM task_document WHERE task = ? AND document = ?;`,
+		taskID, docID,
+	)
 }
 
 func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title, fileName *string, isOutdated *bool, tagIDs *[]int) error {

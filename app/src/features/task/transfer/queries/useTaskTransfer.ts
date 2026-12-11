@@ -41,6 +41,9 @@ export function useTaskTransferMutation() {
     queryClient.invalidateQueries({ queryKey: ["taskFacets"] });
     queryClient.invalidateQueries({ queryKey: ["projectChecklists"] });
     queryClient.invalidateQueries({ queryKey: ["allTasksForRelationship"] });
+    queryClient.invalidateQueries({ queryKey: ["documents"] });
+    queryClient.invalidateQueries({ queryKey: ["document"] });
+    queryClient.invalidateQueries({ queryKey: ["taskDocuments"] });
     for (const id of ids) {
       queryClient.invalidateQueries({ queryKey: ["task", id] });
       queryClient.invalidateQueries({ queryKey: ["taskRelationships", id] });

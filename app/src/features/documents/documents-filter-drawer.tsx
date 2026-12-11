@@ -9,6 +9,7 @@ import {
   EMPTY_DOCUMENT_FILTERS,
   type DocumentFilters,
   type DocumentKind,
+  type DocumentLinkedFilter,
   type DocumentTag,
 } from "@/features/documents/document-types";
 import { stageSwatchClass } from "@/features/stage/stage-palette";
@@ -19,6 +20,12 @@ const KIND_OPTIONS: { value: "" | DocumentKind; label: string }[] = [
   { value: "", label: "All" },
   { value: "markdown", label: "Markdown (.md)" },
   { value: "pdf", label: "PDF (.pdf)" },
+];
+
+const LINKED_OPTIONS: { value: DocumentLinkedFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "linked", label: "Linked to tasks" },
+  { value: "unlinked", label: "Unlinked" },
 ];
 
 export function DocumentsFilterDrawer({
@@ -105,6 +112,29 @@ export function DocumentsFilterDrawer({
                   variant={active ? "default" : "outline"}
                   aria-pressed={active}
                   onClick={() => onChange({ ...filters, kind: option.value })}
+                >
+                  {option.label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <Label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Task links
+          </Label>
+          <div className="flex flex-wrap gap-1.5">
+            {LINKED_OPTIONS.map((option) => {
+              const active = filters.linked === option.value;
+              return (
+                <Button
+                  key={option.value}
+                  type="button"
+                  size="sm"
+                  variant={active ? "default" : "outline"}
+                  aria-pressed={active}
+                  onClick={() => onChange({ ...filters, linked: option.value })}
                 >
                   {option.label}
                 </Button>

@@ -34,6 +34,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { DocumentLinkedTasksBadges } from "@/features/documents/document-linked-tasks-badges";
 import { DocumentTagBadge } from "@/features/documents/document-tag-badge";
 import {
   formatFileSize,
@@ -95,25 +96,32 @@ export function DocumentsListRow({
           />
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpen(doc)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
-        >
-          <ItemMedia className="shrink-0">
-            {doc.kind === "pdf" ? (
-              <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-muted-foreground">
-                <FileIcon className="size-4" />
-              </div>
-            ) : (
-              <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-foreground">
-                <FileTextIcon className="size-4" />
-              </div>
-            )}
-          </ItemMedia>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <button
+            type="button"
+            onClick={() => onOpen(doc)}
+            aria-label={`Open ${doc.title || "Untitled Document"}`}
+            className="shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+          >
+            <ItemMedia className="shrink-0">
+              {doc.kind === "pdf" ? (
+                <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-muted-foreground">
+                  <FileIcon className="size-4" />
+                </div>
+              ) : (
+                <div className="flex size-8 items-center justify-center rounded-md border bg-muted/60 text-foreground">
+                  <FileTextIcon className="size-4" />
+                </div>
+              )}
+            </ItemMedia>
+          </button>
 
           <ItemContent className="min-w-0 flex-1 gap-1">
-            <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => onOpen(doc)}
+              className="flex items-center gap-2 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+            >
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="truncate font-medium text-sm text-foreground">
@@ -138,12 +146,13 @@ export function DocumentsListRow({
                   Outdated
                 </Badge>
               )}
-            </div>
+            </button>
 
             <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-1.5">
               {doc.tags.map((tag) => (
                 <DocumentTagBadge key={tag.id} tag={tag} />
               ))}
+              <DocumentLinkedTasksBadges linkedTasks={doc.linkedTasks ?? []} />
               {doc.fileName && (
                 <span className="truncate text-xs text-muted-foreground">
                   {doc.fileName} · {formatFileSize(doc.fileSize)}
@@ -151,7 +160,7 @@ export function DocumentsListRow({
               )}
             </ItemDescription>
           </ItemContent>
-        </button>
+        </div>
 
         <ItemActions className="shrink-0 items-center gap-2">
           <RelativeTimeWithTooltip
