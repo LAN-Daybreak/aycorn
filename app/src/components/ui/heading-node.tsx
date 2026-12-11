@@ -9,9 +9,10 @@ import { toast } from "sonner";
 
 import {
   buildDocumentLinkHref,
-  computeHeadingSlugMap,
-} from "@/features/documents/document-headings";
-import { useDocumentLinkContext } from "@/features/documents/document-link-context";
+  getHeadingSlugMap,
+  headingDomId,
+} from "@/features/editor/document-headings";
+import { useDocumentLinkContext } from "@/features/editor/document-link-context";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/utils/clipboard";
 
@@ -39,7 +40,7 @@ export function HeadingElement({
   const slug = useEditorSelector(
     (editor) => {
       if (!activeDocumentId) return undefined;
-      return computeHeadingSlugMap(editor.children).get(props.element);
+      return getHeadingSlugMap(editor.children).get(props.element);
     },
     [activeDocumentId, props.element],
   );
@@ -73,7 +74,9 @@ export function HeadingElement({
       {...selectableProps}
       attributes={{
         ...props.attributes,
-        ...(slug ? { id: slug, "data-heading-slug": slug } : {}),
+        ...(slug
+          ? { id: headingDomId(slug), "data-heading-slug": slug }
+          : {}),
       }}
       className={cn(headingVariants({ variant }), selectableProps.className)}
     >

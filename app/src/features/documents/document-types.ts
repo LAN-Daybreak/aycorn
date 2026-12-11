@@ -47,7 +47,6 @@ export type DocumentFilters = {
   kind: "" | DocumentKind;
   includeOutdated: boolean;
   linked: DocumentLinkedFilter;
-  taskId?: number;
 };
 
 export const EMPTY_DOCUMENT_FILTERS: DocumentFilters = {
@@ -115,6 +114,5 @@ export const countActiveDocumentFilters = (filters: DocumentFilters): number => 
   if (filters.kind !== "") count += 1;
   if (filters.includeOutdated) count += 1;
   if (filters.linked !== "all") count += 1;
-  if (filters.taskId && filters.taskId > 0) count += 1;
   return count;
 };

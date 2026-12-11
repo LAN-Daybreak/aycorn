@@ -1,7 +1,9 @@
 import { useMemo, useRef, type ChangeEvent, type ReactNode } from "react";
 import { FileIcon, FileTextIcon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
+import { TruncatedText } from "@/components/truncated-text";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Command,
   CommandEmpty,
@@ -15,23 +17,17 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { importDocumentFiles } from "@/features/documents/document-import";
 import {
   ACCEPTED_DOCUMENT_IMPORT_ACCEPT,
   EMPTY_DOCUMENT_FILTERS,
-  MAX_DOCUMENT_IMPORT_BYTES,
   type DocumentSummary,
 } from "@/features/documents/document-types";
 import { useProjectDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
 import { useTaskDocumentMutations } from "@/features/documents/queries/useTaskDocumentMutations";
-import { deserializeMarkdownToPlate } from "@/features/editor/markdown-utils";
 import { stageBadgeClass } from "@/features/stage/stage-palette";
 import { cn } from "@/lib/utils";
-
-const MARKDOWN_EXT_RE = /\.(md|markdown)$/i;
-const PDF_EXT_RE = /\.pdf$/i;
-const MAX_CLIENT_CONVERTED_MARKDOWN_BYTES = 8 * 1024 * 1024;
 
 /**
  * Searchable picker for linking an existing project document (or importing a
@@ -73,36 +69,12 @@ export function SelectProjectDocumentPopover({
     e.target.value = "";
     if (!file || taskId <= 0) return;
 
-    if (!MARKDOWN_EXT_RE.test(file.name) && !PDF_EXT_RE.test(file.name)) {
-      toast.error(
-        `Unsupported file "${file.name}". Only .md, .markdown, and .pdf files can be imported.`,
-      );
-      return;
-    }
-    if (file.size === 0) {
-      toast.error(`File "${file.name}" is empty.`);
-      return;
-    }
-    if (file.size > MAX_DOCUMENT_IMPORT_BYTES) {
-      toast.error(`File "${file.name}" exceeds the 24 MiB limit.`);
-      return;
-    }
-
-    const loadingToast = toast.loading(`Importing "${file.name}"...`);
-    try {
-      const body =
-        MARKDOWN_EXT_RE.test(file.name) &&
-        file.size <= MAX_CLIENT_CONVERTED_MARKDOWN_BYTES
-          ? deserializeMarkdownToPlate(await file.text())
-          : undefined;
-      const created = await importForTask.mutateAsync({ taskId, file, body });
-      toast(`Attached "${created.title}" to task — also visible in Documents`);
-      onOpenChange(false);
-    } catch {
-      // Mutation onError already shows toast.
-    } finally {
-      toast.dismiss(loadingToast);
-    }
+    const [attached] = await importDocumentFiles([file], (f, body) =>
+      importForTask.mutateAsync({ taskId, file: f, body }),
+    );
+    if (!attached) return;
+    toast(`Attached "${attached.title}" to task — also visible in Documents`);
+    onOpenChange(false);
   };
 
   return (
@@ -136,7 +108,7 @@ export function SelectProjectDocumentPopover({
                       {availableDocs.map((doc) => (
                         <CommandItem
                           key={doc.id}
-                          value={`${doc.title} ${doc.fileName} ${doc.tags.map((t) => t.name).join(" ")}`}
+                          value={`${doc.id} ${doc.title} ${doc.fileName} ${doc.tags.map((t) => t.name).join(" ")}`}
                           onSelect={() => {
                             onSelectDocument(doc);
                             onOpenChange(false);
@@ -148,9 +120,11 @@ export function SelectProjectDocumentPopover({
                           ) : (
                             <FileTextIcon className="size-4 shrink-0 text-foreground" />
                           )}
-                          <span className="truncate flex-1 text-sm">
-                            {doc.title || "Untitled Document"}
-                          </span>
+                          <TruncatedText
+                            text={doc.title}
+                            fallback="Untitled Document"
+                            className="flex-1 text-sm"
+                          />
                           {doc.isOutdated && (
                             <Badge
                               variant="secondary"
@@ -168,20 +142,22 @@ export function SelectProjectDocumentPopover({
                   )}
                 </>
               )}
-              <Separator />
-              <CommandGroup>
-                <CommandItem
-                  value="__import_document_file__"
-                  onSelect={() => fileInputRef.current?.click()}
-                  disabled={importForTask.isPending}
-                  className="flex items-center gap-2 text-primary"
-                >
-                  <UploadIcon className="size-4 shrink-0" />
-                  <span>Import .md or .pdf file...</span>
-                </CommandItem>
-              </CommandGroup>
             </CommandList>
           </Command>
+          {/* Outside the filtered list so it stays available while searching. */}
+          <div className="border-t p-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start text-primary"
+              disabled={importForTask.isPending}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <UploadIcon className="size-4 shrink-0" />
+              Import .md or .pdf file...
+            </Button>
+          </div>
         </PopoverContent>
       </Popover>
     </>

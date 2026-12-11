@@ -6,7 +6,11 @@ import { toast } from "sonner";
 import { copyToClipboard } from "@/utils/clipboard";
 import { TaskContext } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
-import { insertDocumentLinkIntoEditor } from "@/features/editor/transforms";
+import {
+  insertDocumentLinkIntoEditor,
+  restoreEditorSelection,
+  type InsertDocumentLinkOptions,
+} from "@/features/editor/transforms";
 import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
 import { extractPlainText } from "@/features/task/task-utils";
 import type { Task } from "@/types/types";
@@ -82,14 +86,24 @@ export function useTaskEditorActions(projectId: number) {
     if (editorRef.current) persistBody(editorRef.current.children);
   };
 
+  /** Returns false when the task editor isn't mounted yet (nothing inserted). */
   const insertDocumentLink = (
     url: string,
     label: string,
-    savedSelection?: TRange | null,
-  ) => {
-    if (!editorRef.current) return;
-    insertDocumentLinkIntoEditor(editorRef.current, url, label, savedSelection);
+    options?: InsertDocumentLinkOptions,
+  ): boolean => {
+    if (!editorRef.current) return false;
+    insertDocumentLinkIntoEditor(editorRef.current, url, label, options);
     setTask({ ...task, Body: persistBody(editorRef.current.children) });
+    return true;
+  };
+
+  /** Returns focus to the editor (at `savedSelection` when still valid). */
+  const focusEditor = (savedSelection: TRange | null = null) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    restoreEditorSelection(editor, savedSelection);
+    editor.tf.focus();
   };
 
   return {
@@ -104,5 +118,6 @@ export function useTaskEditorActions(projectId: number) {
     resetEditor,
     commitPendingBody,
     insertDocumentLink,
+    focusEditor,
   };
 }

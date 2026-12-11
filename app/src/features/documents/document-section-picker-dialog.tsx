@@ -6,6 +6,7 @@ import {
   FileTextIcon,
   HashIcon,
 } from "lucide-react";
+import { TruncatedText } from "@/components/truncated-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +29,7 @@ import {
   buildDocumentLinkHref,
   buildDocumentSectionLabel,
   extractDocumentHeadings,
-} from "@/features/documents/document-headings";
+} from "@/features/editor/document-headings";
 import type { DocumentSummary } from "@/features/documents/document-types";
 import {
   useDocumentQuery,
@@ -39,23 +40,33 @@ import { cn } from "@/lib/utils";
 
 /**
  * Searchable dialog for inserting a link to a task's linked document or any
- * heading section inside it into the task description.
+ * heading section inside it into the task description. On close, focus goes
+ * back to the editor through `onRestoreFocus`.
  */
 export function DocumentSectionPickerDialog({
   taskId,
   open,
   onOpenChange,
   onSelectLink,
+  onRestoreFocus,
 }: {
   taskId: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelectLink: (url: string, label: string) => void;
+  onRestoreFocus: () => void;
 }) {
   const [selectedDoc, setSelectedDoc] = useState<DocumentSummary | null>(null);
-  const { data: linkedDocs = [], isPending: docsPending } =
-    useTaskDocumentsQuery(taskId, open);
-  const { data: docDetail, isPending: detailPending } = useDocumentQuery(
+  const {
+    data: linkedDocs = [],
+    isPending: docsPending,
+    isError: docsError,
+  } = useTaskDocumentsQuery(taskId, open);
+  const {
+    data: docDetail,
+    isPending: detailPending,
+    isError: detailError,
+  } = useDocumentQuery(
     selectedDoc?.id ?? 0,
     open && selectedDoc !== null && selectedDoc.kind === "markdown",
   );
@@ -105,8 +116,12 @@ export function DocumentSectionPickerDialog({
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent
-        className="z-[60] max-w-lg p-0 gap-0 overflow-hidden"
+        className="max-w-lg p-0 gap-0 overflow-hidden"
         onOpenAutoFocus={(e) => e.stopPropagation()}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          onRestoreFocus();
+        }}
       >
         <DialogHeader className="border-b px-4 py-3">
           <div className="flex items-center gap-2 pr-6">
@@ -122,10 +137,15 @@ export function DocumentSectionPickerDialog({
               </Button>
             )}
             <div className="min-w-0">
-              <DialogTitle className="truncate text-base">
-                {selectedDoc
-                  ? selectedDoc.title || "Untitled Document"
-                  : "Link document section"}
+              <DialogTitle className="flex text-base">
+                {selectedDoc ? (
+                  <TruncatedText
+                    text={selectedDoc.title}
+                    fallback="Untitled Document"
+                  />
+                ) : (
+                  "Link document section"
+                )}
               </DialogTitle>
               <DialogDescription className="text-xs">
                 {selectedDoc
@@ -136,14 +156,19 @@ export function DocumentSectionPickerDialog({
           </div>
         </DialogHeader>
 
+        {/* Keyed so each step remounts and cmdk pre-selects its first item. */}
         {!selectedDoc ? (
-          <Command className="rounded-none border-0">
+          <Command key="documents" className="rounded-none border-0">
             <CommandInput placeholder="Search linked documents..." autoFocus />
             <CommandList className="max-h-72">
               {docsPending ? (
                 <div className="flex flex-col gap-2 p-3">
                   <Skeleton className="h-8 w-full" />
                   <Skeleton className="h-8 w-full" />
+                </div>
+              ) : docsError ? (
+                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  Failed to load linked documents.
                 </div>
               ) : linkedDocs.length === 0 ? (
                 <div className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -166,9 +191,11 @@ export function DocumentSectionPickerDialog({
                         ) : (
                           <FileTextIcon className="size-4 shrink-0 text-foreground" />
                         )}
-                        <span className="truncate flex-1 font-medium">
-                          {doc.title || "Untitled Document"}
-                        </span>
+                        <TruncatedText
+                          text={doc.title}
+                          fallback="Untitled Document"
+                          className="flex-1 font-medium"
+                        />
                         {doc.isOutdated && (
                           <Badge
                             variant="secondary"
@@ -188,7 +215,10 @@ export function DocumentSectionPickerDialog({
             </CommandList>
           </Command>
         ) : (
-          <Command className="rounded-none border-0">
+          <Command
+            key={`sections-${selectedDoc.id}`}
+            className="rounded-none border-0"
+          >
             <CommandInput placeholder="Search sections..." autoFocus />
             <CommandList className="max-h-72">
               <CommandEmpty>No matching sections.</CommandEmpty>
@@ -208,6 +238,10 @@ export function DocumentSectionPickerDialog({
                     <Skeleton className="h-7 w-full" />
                     <Skeleton className="h-7 w-4/5" />
                   </div>
+                ) : detailError ? (
+                  <div className="px-3 py-4 text-xs text-muted-foreground">
+                    Failed to load this document&apos;s sections.
+                  </div>
                 ) : headings.length === 0 ? (
                   <div className="px-3 py-4 text-xs text-muted-foreground">
                     This document has no headings yet.
@@ -226,7 +260,7 @@ export function DocumentSectionPickerDialog({
                       }}
                     >
                       <HashIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate flex-1">{heading.text}</span>
+                      <TruncatedText text={heading.text} className="flex-1" />
                       <span className="shrink-0 text-[10px] uppercase text-muted-foreground">
                         H{heading.level}
                       </span>

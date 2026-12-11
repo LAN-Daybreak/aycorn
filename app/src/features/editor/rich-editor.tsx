@@ -28,6 +28,7 @@ import {
 } from "@/features/editor/editor-plugins";
 import { EditorImageUploadContext } from "@/features/editor/image-upload-context";
 import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
+import { restoreEditorSelection } from "@/features/editor/transforms";
 import {
   ACCEPTED_IMAGE_ACCEPT,
   ACCEPTED_IMAGE_MIME_TYPES,
@@ -41,18 +42,12 @@ import { cn } from "@/lib/utils";
 const DEFAULT_VALUE = [{ type: "p", children: [{ text: "" }] }];
 const IMAGE_EXTENSION_RE =
   /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|heif|avif|tiff?)$/i;
-const MARKDOWN_EXTENSION_RE = /\.(md|markdown)$/i;
 
 const isAcceptedImageMime = (mime: string): boolean =>
   (ACCEPTED_IMAGE_MIME_TYPES as readonly string[]).includes(mime);
 
 const isImageLikeFile = (file: File): boolean =>
   file.type.startsWith("image/") || IMAGE_EXTENSION_RE.test(file.name);
-
-const isMarkdownDocumentFile = (file: File): boolean =>
-  MARKDOWN_EXTENSION_RE.test(file.name) ||
-  file.type === "text/markdown" ||
-  file.type === "text/x-markdown";
 
 const extractImageFiles = (dataTransfer: DataTransfer | null): File[] => {
   if (!dataTransfer) return [];
@@ -76,9 +71,9 @@ const extractImageFiles = (dataTransfer: DataTransfer | null): File[] => {
   return files;
 };
 
-const extractMarkdownFiles = (dataTransfer: DataTransfer | null): File[] => {
+const extractNonImageFiles = (dataTransfer: DataTransfer | null): File[] => {
   if (!dataTransfer?.files || dataTransfer.files.length === 0) return [];
-  return Array.from(dataTransfer.files).filter(isMarkdownDocumentFile);
+  return Array.from(dataTransfer.files).filter((file) => !isImageLikeFile(file));
 };
 
 const hasDraggedFiles = (
@@ -97,20 +92,6 @@ const hasDraggedFiles = (
     return false;
   }
   return Array.from(dataTransfer.types).includes("Files");
-};
-
-// Restores the caret saved before focus left the editor (e.g. the file picker).
-const restoreSelection = (
-  editor: PlateEditor,
-  savedSelection: TRange | null,
-) => {
-  if (
-    savedSelection &&
-    editor.api.hasPath(savedSelection.anchor.path) &&
-    editor.api.hasPath(savedSelection.focus.path)
-  ) {
-    editor.tf.select(savedSelection);
-  }
 };
 
 // Intrinsic pixel width, so small images aren't stretched to the editor width
@@ -140,7 +121,7 @@ const insertUploadedImage = (
   };
 
   editor.tf.withoutNormalizing(() => {
-    restoreSelection(editor, savedSelection);
+    restoreEditorSelection(editor, savedSelection);
 
     const currentBlock = editor.api.block();
     const shouldReplaceEmptyParagraph =
@@ -332,7 +313,7 @@ export function RichEditor({
   // The slash menu leaves focus on the drawer/page once the picker opens;
   // return it to the saved caret whether a file was chosen or not.
   const refocusEditor = useCallback(() => {
-    restoreSelection(editor, savedSelectionRef.current);
+    restoreEditorSelection(editor, savedSelectionRef.current);
     editor.tf.focus();
   }, [editor]);
 
@@ -381,37 +362,32 @@ export function RichEditor({
     }
   };
 
+  // Images upload into the editor; every other file goes to
+  // `onDropDocumentFiles`, whose owner validates it (one set of document
+  // rules for the whole task). The drop never reaches ancestors.
   const handleDropCapture = (e: DragEvent<HTMLDivElement>) => {
     setIsDragOver(false);
     const acceptsFiles = hasImageUpload || onDropDocumentFiles !== undefined;
     if (!acceptsFiles) return;
     const rawFiles = e.dataTransfer?.files;
     if (!rawFiles || rawFiles.length === 0) return;
-
-    const markdownFiles = onDropDocumentFiles
-      ? extractMarkdownFiles(e.dataTransfer)
-      : [];
-    const imageFiles = hasImageUpload ? extractImageFiles(e.dataTransfer) : [];
-
-    if (markdownFiles.length > 0 || imageFiles.length > 0) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (markdownFiles.length > 0 && onDropDocumentFiles) {
-        onDropDocumentFiles(markdownFiles);
-      }
-      if (imageFiles.length > 0) {
-        savedSelectionRef.current = editor.selection;
-        void uploadImageFiles(imageFiles);
-      }
-      return;
-    }
-
     e.preventDefault();
     e.stopPropagation();
+
+    const imageFiles = hasImageUpload ? extractImageFiles(e.dataTransfer) : [];
+    const otherFiles = extractNonImageFiles(e.dataTransfer);
+
+    if (imageFiles.length > 0) {
+      savedSelectionRef.current = editor.selection;
+      void uploadImageFiles(imageFiles);
+    }
+    if (otherFiles.length === 0) return;
+    if (onDropDocumentFiles) {
+      onDropDocumentFiles(otherFiles);
+      return;
+    }
     toast.error(
-      onDropDocumentFiles
-        ? "Unsupported file type. Drop .md files to attach as documents, or PNG/JPEG/GIF/WebP images."
-        : "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
+      "Unsupported file type. Allowed image types are PNG, JPEG, GIF, and WebP.",
     );
   };
 

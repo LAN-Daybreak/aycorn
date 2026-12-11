@@ -1,16 +1,24 @@
 import { Link } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/badge";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { DocumentLinkedTask } from "@/features/documents/document-types";
 
+const taskLabel = (task: DocumentLinkedTask) =>
+  `#${task.id} — ${task.name || "Untitled Task"}`;
+
 /**
- * Compact linked-task ticket pills rendered beside document tags:
- * - 1 task: clickable `#<id>` pill with `#<id> — <Task Name>` tooltip
- * - >1 tasks: clickable `#<firstId>` pill + `+<N>` badge with tooltip listing all tasks
+ * Compact linked-task pills rendered beside document tags: a `#<id>` link to
+ * the first task, plus a `+<N>` button opening a list of links to all of them.
+ * Clicks stop propagating so they don't reach the row's open/select handlers.
  */
 export function DocumentLinkedTasksBadges({
   linkedTasks,
@@ -23,7 +31,7 @@ export function DocumentLinkedTasksBadges({
   const restCount = linkedTasks.length - 1;
 
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="relative z-10 inline-flex items-center gap-1">
       <Tooltip>
         <TooltipTrigger asChild>
           <Link
@@ -40,31 +48,46 @@ export function DocumentLinkedTasksBadges({
             </Badge>
           </Link>
         </TooltipTrigger>
-        <TooltipContent>
-          #{first.id} — {first.name || "Untitled Task"}
-        </TooltipContent>
+        <TooltipContent>{taskLabel(first)}</TooltipContent>
       </Tooltip>
 
       {restCount > 0 && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={0} className="inline-flex items-center rounded-full">
-              <Badge variant="outline" className="font-mono text-xs">
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={`Show all ${linkedTasks.length} linked tasks`}
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Badge variant="outline" className="font-mono text-xs hover:bg-accent">
                 +{restCount}
               </Badge>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-xs">
-            <ul className="flex flex-col gap-0.5 text-xs">
-              {linkedTasks.map((t) => (
-                <li key={t.id} className="truncate">
-                  <span className="font-mono">#{t.id}</span> —{" "}
-                  {t.name || "Untitled Task"}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            className="w-72 p-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ul className="flex flex-col">
+              {linkedTasks.map((task) => (
+                <li key={task.id}>
+                  <Link
+                    to="/task/$taskId"
+                    params={{ taskId: String(task.id) }}
+                    className="block rounded-sm px-2 py-1.5 text-xs break-words hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="font-mono text-muted-foreground">
+                      #{task.id}
+                    </span>{" "}
+                    {task.name || "Untitled Task"}
+                  </Link>
                 </li>
               ))}
             </ul>
-          </TooltipContent>
-        </Tooltip>
+          </PopoverContent>
+        </Popover>
       )}
     </span>
   );

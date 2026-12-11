@@ -12,11 +12,13 @@ import {
 } from "@/features/documents/task-document-viewer-body";
 
 /**
- * Centered modal popup rendered as a sibling of TaskEditorDrawer when opening
- * a linked document from a non-full-screen task drawer.
+ * Centered modal rendered as a sibling of TaskEditorDrawer when opening a
+ * linked document from the task drawer. It stays at the shared `z-50` layer:
+ * mounting after the drawer already stacks it on top, and its own popovers,
+ * menus, tooltips and editor toolbars (also `z-50`, mounted later) stay above it.
  *
- * Pressing Escape or clicking the backdrop closes ONLY this dialog and flushes
- * pending document edits cleanly without dismissing the underlying Vaul drawer.
+ * Escape or a backdrop click closes only this dialog, after flushing pending
+ * document edits; focus then returns to whatever opened it.
  */
 export function TaskDocumentModal({
   projectId,
@@ -26,8 +28,10 @@ export function TaskDocumentModal({
   linkedDocuments,
   open,
   onOpenChange,
-  onSelectDocument,
+  onOpenDocument,
   onInsertLink,
+  onDropDocumentFiles,
+  onRestoreFocus,
 }: {
   projectId: number;
   documentId: number | null;
@@ -36,28 +40,48 @@ export function TaskDocumentModal({
   linkedDocuments: DocumentSummary[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSelectDocument: (documentId: number) => void;
-  onInsertLink?: (url: string, label: string) => void;
+  onOpenDocument: (documentId: number, headingSlug: string | null) => void;
+  onInsertLink?: (url: string, label: string) => boolean;
+  onDropDocumentFiles?: (files: File[]) => void;
+  /** Fallback focus target when the element that opened the modal is gone. */
+  onRestoreFocus: () => void;
 }) {
   const viewerRef = useRef<TaskDocumentViewerHandle>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      void viewerRef.current?.flushPendingSaves().finally(() => {
-        onOpenChange(false);
-      });
+    if (nextOpen) {
+      onOpenChange(true);
       return;
     }
-    onOpenChange(nextOpen);
+    const flush = viewerRef.current?.flushPendingSaves() ?? Promise.resolve();
+    void flush.finally(() => onOpenChange(false));
   };
 
   return (
     <Dialog open={open && documentId !== null} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="z-[60] flex h-[85dvh] w-[calc(100%-2rem)] max-w-4xl sm:max-w-4xl flex-col gap-0 overflow-hidden p-0 pointer-events-auto"
+        className="flex h-[85dvh] w-[calc(100%-2rem)] max-w-4xl sm:max-w-4xl flex-col gap-0 overflow-hidden p-0 pointer-events-auto"
+        onOpenAutoFocus={() => {
+          // Runs before Radix moves focus in, so this is still the opener.
+          openerRef.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          const opener = openerRef.current;
+          openerRef.current = null;
+          if (opener?.isConnected && opener !== document.body) {
+            opener.focus();
+          } else {
+            onRestoreFocus();
+          }
+        }}
         onEscapeKeyDown={(e) => {
-          // Ensure Escape closes only this modal and doesn't propagate to Vaul Drawer.
+          // Close only this modal; don't let Escape reach the Vaul drawer.
           e.stopPropagation();
         }}
         onPointerDownOutside={(e) => {
@@ -71,15 +95,17 @@ export function TaskDocumentModal({
 
         {documentId !== null && (
           <TaskDocumentViewerBody
+            key={documentId}
             ref={viewerRef}
             projectId={projectId}
             documentId={documentId}
             headingSlug={headingSlug}
             scrollNonce={scrollNonce}
             linkedDocuments={linkedDocuments}
-            onSelectDocument={onSelectDocument}
+            onOpenDocument={onOpenDocument}
             onInsertLink={onInsertLink}
-            onClose={() => handleOpenChange(false)}
+            onDropDocumentFiles={onDropDocumentFiles}
+            onClose={() => onOpenChange(false)}
           />
         )}
       </DialogContent>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Link2Icon, PlusIcon, XIcon } from "lucide-react";
+import { TruncatedText } from "@/components/truncated-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -149,9 +150,11 @@ export function DocumentLinkedTasksSection({
                         >
                           #{task.ID}
                         </Badge>
-                        <span className="truncate text-sm">
-                          {task.Name || "Untitled Task"}
-                        </span>
+                        <TruncatedText
+                          text={task.Name}
+                          fallback="Untitled Task"
+                          className="text-sm"
+                        />
                       </CommandItem>
                     ))}
                   </CommandGroup>

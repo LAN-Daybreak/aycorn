@@ -7,49 +7,27 @@ import {
   type Ref,
 } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ChevronDownIcon,
-  FileIcon,
-  FileTextIcon,
-  Link2Icon,
-  Maximize2Icon,
-  PlusIcon,
-  XIcon,
-} from "lucide-react";
 import { toast } from "sonner";
-import { EditableHeader } from "@/components/EditableHeader";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  buildDocumentLinkHref,
-  buildDocumentSectionLabel,
-  scrollToDocumentHeading,
-} from "@/features/documents/document-headings";
-import { DocumentLinkContext } from "@/features/documents/document-link-context";
+import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
 import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
-import { DocumentTagPicker } from "@/features/documents/document-tag-picker";
 import type { DocumentSummary } from "@/features/documents/document-types";
 import { useDocumentQuery } from "@/features/documents/queries/useDocumentsQuery";
+import { TaskDocumentViewerToolbar } from "@/features/documents/task-document-viewer-body/task-document-viewer-toolbar";
 import {
   resolveDocumentInitialBody,
   useDocumentEditorActions,
 } from "@/features/documents/use-document-editor-actions";
+import {
+  buildDocumentLinkHref,
+  buildDocumentSectionLabel,
+  scrollToDocumentHeadingWhenReady,
+} from "@/features/editor/document-headings";
+import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
-import { stageBadgeClass } from "@/features/stage/stage-palette";
-import { cn } from "@/lib/utils";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { copyToClipboard } from "@/utils/clipboard";
 
 export type TaskDocumentViewerHandle = {
@@ -58,27 +36,33 @@ export type TaskDocumentViewerHandle = {
 
 /**
  * Shared document viewer/editor rendered inside either the full-screen task
- * split pane or the drawer's centered modal.
+ * split pane or the drawer's centered modal. Hosts mount it with
+ * `key={documentId}`, so switching documents unmounts this instance and its
+ * editor hook flushes the outgoing document's pending body edits.
  */
 export function TaskDocumentViewerBody({
   ref,
   projectId,
   documentId,
   headingSlug,
-  scrollNonce = 0,
+  scrollNonce,
   linkedDocuments,
-  onSelectDocument,
+  onOpenDocument,
   onInsertLink,
+  onDropDocumentFiles,
   onClose,
 }: {
   ref?: Ref<TaskDocumentViewerHandle>;
   projectId: number;
   documentId: number;
   headingSlug: string | null;
-  scrollNonce?: number;
+  scrollNonce: number;
   linkedDocuments: DocumentSummary[];
-  onSelectDocument: (documentId: number) => void;
-  onInsertLink?: (url: string, label: string) => void;
+  /** Opens a document (or a section of one) in this viewer's host. */
+  onOpenDocument: (documentId: number, headingSlug: string | null) => void;
+  /** Inserts a link into the task description; false when nothing was inserted. */
+  onInsertLink?: (url: string, label: string) => boolean;
+  onDropDocumentFiles?: (files: File[]) => void;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -98,7 +82,6 @@ export function TaskDocumentViewerBody({
     updateMetadata,
     handleEditorValueChange,
     handleEditorReady,
-    resetEditor,
     commitTitle,
     flushPendingSaves,
     handleUploadImage,
@@ -107,9 +90,7 @@ export function TaskDocumentViewerBody({
   useImperativeHandle(
     ref,
     () => ({
-      flushPendingSaves: async () => {
-        await flushPendingSaves(titleRef.current);
-      },
+      flushPendingSaves: () => flushPendingSaves(titleRef.current),
     }),
     [flushPendingSaves],
   );
@@ -120,36 +101,22 @@ export function TaskDocumentViewerBody({
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    let cancelled = false;
-    const tryScroll = (attempt: number) => {
-      if (cancelled) return;
-      if (scrollToDocumentHeading(container, headingSlug)) return;
-      if (attempt < 6) {
-        window.setTimeout(() => tryScroll(attempt + 1), 60);
-      }
-    };
-    const raf = window.requestAnimationFrame(() => tryScroll(0));
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(raf);
-    };
-  }, [doc?.id, doc?.kind, editorReady, headingSlug, scrollNonce]);
+    return scrollToDocumentHeadingWhenReady(container, headingSlug);
+  }, [doc?.kind, editorReady, headingSlug, scrollNonce]);
 
   const initialBody = useMemo(
     () => (doc?.kind === "markdown" ? resolveDocumentInitialBody(doc) : []),
     [doc],
   );
 
-  const handleSwitchDocument = async (nextId: number) => {
-    if (nextId === documentId) return;
-    await flushPendingSaves(titleRef.current);
-    resetEditor();
-    onSelectDocument(nextId);
+  // The title only saves on blur, so flush it (and the body) before leaving.
+  const openDocument = async (nextId: number, slug: string | null) => {
+    if (nextId !== documentId) await flushPendingSaves(titleRef.current);
+    onOpenDocument(nextId, slug);
   };
 
-  const handleCloseClick = async () => {
+  const handleClose = async () => {
     await flushPendingSaves(titleRef.current);
-    resetEditor();
     onClose();
   };
 
@@ -177,181 +144,62 @@ export function TaskDocumentViewerBody({
     }
   };
 
-  const handleInsertDocLink = () => {
-    if (!doc || !onInsertLink) return;
-    onInsertLink(
-      buildDocumentLinkHref(doc.id),
-      buildDocumentSectionLabel(doc.title),
-    );
-    toast("Inserted document link into task");
+  const insertLink = (url: string, label: string, successMessage: string) => {
+    if (!onInsertLink) return;
+    if (onInsertLink(url, label)) {
+      toast(successMessage);
+    } else {
+      toast.error("The task description isn't ready yet — try again in a moment.");
+    }
   };
 
+  // Headings and links read this context, so keep it stable across the
+  // host's re-renders.
+  const openDocumentLink = useStableCallback(
+    (targetId: number, slug: string | null) => void openDocument(targetId, slug),
+  );
+  const insertSectionLink = useStableCallback(
+    (targetId: number, docTitle: string, headingText: string, slug: string) =>
+      insertLink(
+        buildDocumentLinkHref(targetId, slug),
+        buildDocumentSectionLabel(docTitle, headingText),
+        "Inserted section link into task",
+      ),
+  );
+  const canInsertLink = onInsertLink !== undefined;
   const viewerLinkContext = useMemo(
     () => ({
+      openDocumentLink,
       activeDocumentId: doc?.id,
       activeDocumentTitle: doc?.title,
-      onInsertSectionLink: onInsertLink
-        ? (
-            targetDocId: number,
-            docTitle: string,
-            headingText: string,
-            slug: string,
-          ) => {
-            onInsertLink(
-              buildDocumentLinkHref(targetDocId, slug),
-              buildDocumentSectionLabel(docTitle, headingText),
-            );
-            toast("Inserted section link into task");
-          }
-        : undefined,
+      onInsertSectionLink: canInsertLink ? insertSectionLink : undefined,
     }),
-    [doc?.id, doc?.title, onInsertLink],
+    [canInsertLink, doc?.id, doc?.title, insertSectionLink, openDocumentLink],
   );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      {/* Top action bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 sm:px-4">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {linkedDocuments.length > 1 ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="max-w-56 gap-1.5"
-                >
-                  {doc?.kind === "pdf" ? (
-                    <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <FileTextIcon className="size-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">
-                    {doc?.title || "Switch document"}
-                  </span>
-                  <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64">
-                {linkedDocuments.map((item) => (
-                  <DropdownMenuItem
-                    key={item.id}
-                    onSelect={() => void handleSwitchDocument(item.id)}
-                    className={cn(
-                      "flex items-center gap-2",
-                      item.id === documentId && "bg-accent font-medium",
-                    )}
-                  >
-                    {item.kind === "pdf" ? (
-                      <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <FileTextIcon className="size-3.5 shrink-0" />
-                    )}
-                    <span className="truncate flex-1">
-                      {item.title || "Untitled Document"}
-                    </span>
-                    {item.isOutdated && (
-                      <Badge
-                        variant="secondary"
-                        className={cn(
-                          "text-[10px]",
-                          stageBadgeClass("amber"),
-                        )}
-                      >
-                        Outdated
-                      </Badge>
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              {doc?.kind === "pdf" ? (
-                <FileIcon className="size-3.5 shrink-0" />
-              ) : (
-                <FileTextIcon className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate">Linked Document</span>
-            </span>
-          )}
-        </div>
+      <TaskDocumentViewerToolbar
+        doc={doc}
+        documentId={documentId}
+        linkedDocuments={linkedDocuments}
+        openingFullScreen={openingFullScreen}
+        onSwitchDocument={(nextId) => void openDocument(nextId, null)}
+        onInsertLink={
+          doc && onInsertLink
+            ? () =>
+                insertLink(
+                  buildDocumentLinkHref(doc.id),
+                  buildDocumentSectionLabel(doc.title),
+                  "Inserted document link into task",
+                )
+            : undefined
+        }
+        onCopyLink={() => void handleCopyLink()}
+        onOpenFullScreen={() => void handleOpenFullScreen()}
+        onClose={() => void handleClose()}
+      />
 
-        <div className="flex shrink-0 items-center gap-1">
-          {doc && onInsertLink && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  onClick={handleInsertDocLink}
-                >
-                  <PlusIcon className="size-3.5" />
-                  Insert link
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                Insert link to this document into the task description
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          {doc && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Copy document link"
-                  onClick={() => void handleCopyLink()}
-                >
-                  <Link2Icon className="size-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Copy link</TooltipContent>
-            </Tooltip>
-          )}
-
-          {doc && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Open full screen"
-                  disabled={openingFullScreen}
-                  onClick={() => void handleOpenFullScreen()}
-                >
-                  <Maximize2Icon className="size-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Open full screen</TooltipContent>
-            </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Close document"
-                onClick={() => void handleCloseClick()}
-              >
-                <XIcon className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Close</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
-
-      {/* Scrollable body */}
       <div
         ref={scrollContainerRef}
         className="flex-1 min-h-0 overflow-y-auto"
@@ -377,32 +225,15 @@ export function TaskDocumentViewerBody({
         ) : (
           <div className="flex flex-col">
             <div className="space-y-2.5 px-4 pt-4 pb-3 sm:px-6">
-              <EditableHeader
-                ref={titleRef}
-                value={doc.title}
-                placeholder="Untitled Document"
-                onBlur={() => commitTitle(titleRef.current)}
+              <DocumentDetailsHeader
+                doc={doc}
+                titleRef={titleRef}
+                onTitleBlur={() => commitTitle(titleRef.current)}
+                tagsBusy={updateMetadata.isPending}
+                onChangeTagIds={(tagIds) =>
+                  updateMetadata.mutate({ documentId: doc.id, tagIds })
+                }
               />
-
-              <div className="flex flex-wrap items-center gap-2">
-                {doc.isOutdated && (
-                  <Badge
-                    variant="secondary"
-                    className={stageBadgeClass("amber")}
-                  >
-                    Outdated
-                  </Badge>
-                )}
-
-                <DocumentTagPicker
-                  projectId={doc.project}
-                  selectedTags={doc.tags}
-                  busy={updateMetadata.isPending}
-                  onChangeTagIds={(tagIds) =>
-                    updateMetadata.mutate({ documentId: doc.id, tagIds })
-                  }
-                />
-              </div>
             </div>
 
             <Separator />
@@ -412,8 +243,8 @@ export function TaskDocumentViewerBody({
             ) : (
               <DocumentLinkContext.Provider value={viewerLinkContext}>
                 <RichEditor
-                  key={doc.id}
                   onUploadImage={handleUploadImage}
+                  onDropDocumentFiles={onDropDocumentFiles}
                   onDebounceChange={handleEditorValueChange}
                   onEditorReady={handleEditorReady}
                   debounceDuration={300}
