@@ -538,3 +538,22 @@ CREATE TRIGGER document_fts_au AFTER UPDATE OF title, fileName, markdown ON docu
     INSERT INTO document_fts(rowid, title, fileName, markdown)
     VALUES (new.id, new.title, new.fileName, new.markdown);
 END;
+
+-- Added in migration 00020: directed knowledge-graph links between project documents.
+CREATE TABLE document_link (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    fromDocument INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    toDocument   INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    linkType     TEXT    NOT NULL DEFAULT 'relates_to'
+                 CHECK (linkType IN ('sequence', 'parent_child', 'references', 'relates_to')),
+    label        TEXT    NOT NULL DEFAULT '',
+    timeCreated  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE(fromDocument, toDocument, linkType),
+    CHECK(fromDocument <> toDocument)
+);
+
+CREATE INDEX idx_document_link_from ON document_link(fromDocument);
+CREATE INDEX idx_document_link_to ON document_link(toDocument);
+-- Sequences are strict doubly-linked chains: one next and one previous per document.
+CREATE UNIQUE INDEX idx_document_link_sequence_from ON document_link(fromDocument) WHERE linkType = 'sequence';
+CREATE UNIQUE INDEX idx_document_link_sequence_to ON document_link(toDocument) WHERE linkType = 'sequence';

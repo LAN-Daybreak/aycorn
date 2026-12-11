@@ -593,6 +593,19 @@ func insertDocumentInTx(tx *sql.Tx, doc models.Document, fileData []byte, tagIDs
 			return 0, err
 		}
 	}
+	// Sync the new document's own references, plus any document whose
+	// [[Title]] wiki-link may now resolve to it.
+	sources, err := wikiReferrersInTx(tx, []string{doc.Title})
+	if err != nil {
+		return 0, err
+	}
+	if doc.Kind == "markdown" {
+		self := referenceSource{id: createdID, project: doc.Project, body: doc.Body, markdown: doc.Markdown}
+		sources = append([]referenceSource{self}, sources...)
+	}
+	if err := syncReferencesInTx(tx, sources, doc.TimeCreated); err != nil {
+		return 0, err
+	}
 	return createdID, nil
 }
 
@@ -680,7 +693,11 @@ func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title, fileName *str
 	return withTx(repo.DB, func(tx *sql.Tx) error {
 		setParts := []string{}
 		args := []any{}
+		var oldTitle string
 		if title != nil {
+			if err := tx.QueryRow(`SELECT title FROM document WHERE id = ?;`, id).Scan(&oldTitle); err != nil {
+				return err
+			}
 			setParts = append(setParts, "title = ?")
 			args = append(args, *title)
 		}
@@ -705,6 +722,11 @@ func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title, fileName *str
 		} else {
 			var exists int
 			if err := tx.QueryRow(`SELECT 1 FROM document WHERE id = ?;`, id).Scan(&exists); err != nil {
+				return err
+			}
+		}
+		if title != nil && *title != oldTitle {
+			if err := resyncWikiReferrersInTx(tx, oldTitle, *title); err != nil {
 				return err
 			}
 		}
@@ -737,24 +759,68 @@ func (repo *DocumentRepo) UpdateMetadata(id, projectID int, title, fileName *str
 	})
 }
 
-// UpdateBody writes a markdown document's content. An unchanged body and
-// markdown is a no-op, so saving without edits leaves timeModified alone.
+// UpdateBody writes a markdown document's content and atomically syncs its
+// outgoing inline references. An unchanged body and markdown is a no-op, so
+// saving without edits leaves timeModified alone.
 func (repo *DocumentRepo) UpdateBody(id int, body, markdown string) error {
-	_, err := execAffected(
-		repo.DB,
-		`UPDATE document SET body = ?1, markdown = ?2, fileSize = length(CAST(?2 AS BLOB))
-		  WHERE id = ?3 AND kind = 'markdown' AND (body <> ?1 OR markdown <> ?2);`,
-		body, markdown, id,
-	)
-	return err
+	return withTx(repo.DB, func(tx *sql.Tx) error {
+		var projectID int
+		if err := tx.QueryRow(`SELECT project FROM document WHERE id = ? AND kind = 'markdown';`, id).Scan(&projectID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		changed, err := execModified(
+			tx,
+			`UPDATE document SET body = ?1, markdown = ?2, fileSize = length(CAST(?2 AS BLOB))
+			  WHERE id = ?3 AND kind = 'markdown' AND (body <> ?1 OR markdown <> ?2);`,
+			body, markdown, id,
+		)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return nil
+		}
+		self := referenceSource{id: id, project: projectID, body: body, markdown: markdown}
+		return syncReferencesInTx(tx, []referenceSource{self}, "")
+	})
 }
 
 func (repo *DocumentRepo) Delete(id int) error {
-	return execMustAffect(repo.DB, `DELETE FROM document WHERE id = ?;`, id)
+	deleted, err := repo.BulkDelete([]int{id})
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
+// BulkDelete deletes documents (links cascade) and re-resolves [[Title]]
+// wiki-links that pointed at them, which may now resolve to a remaining
+// document with the same title.
 func (repo *DocumentRepo) BulkDelete(ids []int) (int, error) {
-	return deleteManyByID(repo.DB, "document", ids)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	deleted := 0
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		placeholders, args := intIdPlaceholders(ids)
+		titles, err := queryScalars[string](
+			tx,
+			`DELETE FROM document WHERE id IN (`+placeholders+`) RETURNING title;`,
+			args...,
+		)
+		if err != nil {
+			return err
+		}
+		deleted = len(titles)
+		return resyncWikiReferrersInTx(tx, titles...)
+	})
+	return deleted, err
 }
 
 func (repo *DocumentRepo) BulkSetOutdated(ids []int, isOutdated bool) (int, error) {
@@ -983,12 +1049,13 @@ func (repo *DocumentRepo) UpdateAtomic(id int, opts DocumentAtomicUpdate) error 
 		var (
 			project          int
 			kind             string
+			existingTitle    string
 			existingBody     string
 			existingMarkdown string
 		)
 		if err := tx.QueryRow(
-			`SELECT project, kind, body, markdown FROM document WHERE id = ?;`, id,
-		).Scan(&project, &kind, &existingBody, &existingMarkdown); err != nil {
+			`SELECT project, kind, title, body, markdown FROM document WHERE id = ?;`, id,
+		).Scan(&project, &kind, &existingTitle, &existingBody, &existingMarkdown); err != nil {
 			return err
 		}
 
@@ -1009,12 +1076,20 @@ func (repo *DocumentRepo) UpdateAtomic(id int, opts DocumentAtomicUpdate) error 
 			setParts = append(setParts, "isOutdated = ?")
 			args = append(args, boolToInt(*opts.IsOutdated))
 		}
+		var (
+			contentChanged bool
+			syncedBody     string
+			syncedMarkdown string
+		)
 		if opts.ContentFn != nil {
 			newBody, newMarkdown, changed, err := opts.ContentFn(kind, existingBody, existingMarkdown)
 			if err != nil {
 				return err
 			}
 			if changed {
+				contentChanged = true
+				syncedBody = newBody
+				syncedMarkdown = newMarkdown
 				setParts = append(setParts, "body = ?", "markdown = ?", "fileSize = length(CAST(? AS BLOB))")
 				args = append(args, newBody, newMarkdown, newMarkdown)
 			}
@@ -1029,6 +1104,21 @@ func (repo *DocumentRepo) UpdateAtomic(id int, opts DocumentAtomicUpdate) error 
 			); err != nil {
 				return err
 			}
+		}
+
+		var sources []referenceSource
+		if contentChanged && kind == "markdown" {
+			sources = append(sources, referenceSource{id: id, project: project, body: syncedBody, markdown: syncedMarkdown})
+		}
+		if opts.Title != nil && *opts.Title != existingTitle {
+			referrers, err := wikiReferrersInTx(tx, []string{existingTitle, *opts.Title})
+			if err != nil {
+				return err
+			}
+			sources = append(sources, referrers...)
+		}
+		if err := syncReferencesInTx(tx, sources, ""); err != nil {
+			return err
 		}
 
 		tagsTouched := opts.ReplaceTags != nil || len(opts.AddTags) > 0 || len(opts.RemoveTags) > 0
