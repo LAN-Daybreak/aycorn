@@ -58,8 +58,6 @@ import {
   TrailingBlockPlugin,
 } from "platejs";
 import { createPlatePlugin, ParagraphPlugin } from "platejs/react";
-import { DndProvider } from "react-dnd";
-import { HTML5Backend } from "react-dnd-html5-backend";
 import remarkEmoji from "remark-emoji";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -287,10 +285,7 @@ export const DESKTOP_EDITOR_PLUGINS = [
   }),
   DndPlugin.configure({
     options: { enableScroller: true },
-    render: {
-      aboveNodes: BlockDraggable,
-      aboveSlate: ({ children }) => <DndProvider backend={HTML5Backend}>{children}</DndProvider>,
-    },
+    render: { aboveNodes: BlockDraggable },
   }),
   ExitBreakPlugin.configure({
     shortcuts: {
