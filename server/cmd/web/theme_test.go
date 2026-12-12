@@ -116,10 +116,10 @@ func TestUserThemePersistenceAndIsolation(t *testing.T) {
 	}
 }
 
-// TestMigration00020PreservesExistingData verifies that upgrading a populated
-// v19 database to v20 (user.theme) preserves every existing user, session,
+// TestMigration00021PreservesExistingData verifies that upgrading a populated
+// v19 database to v21 (user.theme) preserves every existing user, session,
 // project, task, document, tag, and link without data loss or FK violations.
-func TestMigration00020PreservesExistingData(t *testing.T) {
+func TestMigration00021PreservesExistingData(t *testing.T) {
 	db := testdb.Open(t, 19)
 
 	// Populate representative pre-migration rows across core tables.
@@ -145,7 +145,7 @@ func TestMigration00020PreservesExistingData(t *testing.T) {
 	testdb.MustExec(t, db, `INSERT INTO document_tag_assignment (document, tag) VALUES (1, 1);`)
 	testdb.MustExec(t, db, `INSERT INTO task_document (task, document) VALUES (1, 1);`)
 
-	// Upgrade to latest migrations (including 00020_user_theme.sql).
+	// Upgrade to latest migrations (including 00021_user_theme.sql).
 	goose.SetBaseFS(migrations.Files)
 	testdb.NoErr(t, goose.SetDialect("sqlite3"))
 	testdb.NoErr(t, goose.Up(db, "sql"))
@@ -155,7 +155,7 @@ func TestMigration00020PreservesExistingData(t *testing.T) {
 	testdb.NoErr(t, err)
 	defer fkRows.Close()
 	if fkRows.Next() {
-		t.Fatal("PRAGMA foreign_key_check reported violations after migration 00020")
+		t.Fatal("PRAGMA foreign_key_check reported violations after migration 00021")
 	}
 
 	// Verify all pre-existing users stayed intact and defaulted cleanly to "default".
