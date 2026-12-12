@@ -44,6 +44,7 @@ func respondAuthErr(w http.ResponseWriter, label string, err error) {
 	case errors.Is(err, services.ErrInvalidInput),
 		errors.Is(err, services.ErrPasswordTooLong),
 		errors.Is(err, services.ErrPasswordUnchanged),
+		errors.Is(err, services.ErrInvalidTheme),
 		errors.As(err, &policyErr):
 		writeAuthErr(w, http.StatusBadRequest, "bad_request", err.Error())
 	default:
@@ -134,4 +135,35 @@ func (app *app) postAuthPassword(w http.ResponseWriter, r *http.Request) {
 
 	app.setSessionCookie(w, r, newToken, maxAge)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (app *app) putAuthTheme(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r.Context())
+	if user == nil {
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
+		return
+	}
+
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+
+	var body struct {
+		Theme string `json:"theme"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isMaxBytesError(err) {
+			writeMaxBytesError(w)
+			return
+		}
+		writeAuthErr(w, http.StatusBadRequest, "bad_request", "Invalid theme payload.")
+		return
+	}
+
+	updated, err := app.authService.UpdateTheme(user.ID, body.Theme)
+	if err != nil {
+		respondAuthErr(w, "update theme", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, authUserResponse{User: updated})
 }
