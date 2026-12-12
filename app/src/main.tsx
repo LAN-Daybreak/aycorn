@@ -1,4 +1,6 @@
 import { createRoot } from "react-dom/client";
+import { DndProvider } from "react-dnd";
+import { HTML5Backend } from "react-dnd-html5-backend";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { ThemeProvider } from "next-themes";
 import { routeTree } from "@/routeTree.gen";
@@ -60,7 +62,10 @@ createRoot(document.getElementById("root")!).render(
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
     <QueryClientProvider client={queryClient}>
       <AuthGate>
-        <RouterProvider router={router} />
+        {/* Keep one HTML5 backend across task page and drawer editor remounts. */}
+        <DndProvider backend={HTML5Backend}>
+          <RouterProvider router={router} />
+        </DndProvider>
       </AuthGate>
     </QueryClientProvider>
   </ThemeProvider>,
