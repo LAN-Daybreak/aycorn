@@ -70,7 +70,9 @@ Goose runs embedded migrations from `internal/migrations/sql/` on every startup;
 - Add the next numbered file (`NNNNN_description.sql`) with `-- +goose Up` / `-- +goose Down`. Never edit, rename, or delete an applied migration.
 - Wrap any statement containing internal `;` (trigger bodies) in `-- +goose StatementBegin` / `-- +goose StatementEnd`.
 - Changing a `CHECK` or column definition means a table rebuild: create the new table, copy data with explicit column lists, drop the old, rename, then recreate **every** index and trigger on it. Check FKs pointing at the table. Never use `PRAGMA writable_schema` (it corrupted the schema in `00009`, repaired by `00012`).
-- Verify on both a fresh DB and an upgraded copy of a real one: data, FKs (`PRAGMA foreign_key_check`), indexes, triggers.
+- **Data preservation & upgrade validation (mandatory):** All database updates must preserve existing data in every deployed instance — never `DROP`, `DELETE`, `TRUNCATE`, or recreate tables in a way that wipes or silently resets live rows, and prefer additive changes (`ALTER TABLE ... ADD COLUMN ... DEFAULT ...`) whenever possible. Every new migration **must** be validated with:
+  1. An automated upgrade test using `testdb.Open(t, prevVersion)` → insert representative pre-existing rows across affected and related tables → run `goose.Up(db, "sql")` → assert `PRAGMA foreign_key_check` is empty and every pre-existing row/value remains intact (reference: `TestMigration00020PreservesExistingData` in `cmd/web/theme_test.go`).
+  2. Verification on both a fresh DB and a copied snapshot of a populated database (data, FKs, indexes, triggers) — never test migrations against a live production DB file in place.
 - Then update `assets/queries/schema.sql` (read-only reference, not loaded by the server) and `assets/queries/placeholder.sql` (dev seed) to match.
 
 ## Authentication & MCP

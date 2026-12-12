@@ -4,6 +4,7 @@ import { ThemeProvider } from "next-themes";
 import { routeTree } from "@/routeTree.gen";
 import "@/index.css";
 import "katex/dist/katex.min.css";
+import { applyCachedColorTheme } from "@/features/theme/theme-registry";
 import {
   MutationCache,
   QueryCache,
@@ -55,6 +56,8 @@ installAuthFetchInterceptor((requestEpoch) => {
 installAuthBroadcastListener(queryClient, () => {
   router.history.replace("/");
 });
+
+applyCachedColorTheme();
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
