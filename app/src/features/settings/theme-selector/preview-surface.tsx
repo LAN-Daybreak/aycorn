@@ -1,3 +1,5 @@
+import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
+import { normalizeColorTheme } from "@/features/theme/theme-registry";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -5,32 +7,27 @@ type Props = {
 };
 
 export function PreviewSurface({ mode }: Props) {
-  const isDark = mode === "dark";
+  const { data: user } = useAuthMeQuery();
+  const activeTheme = normalizeColorTheme(user?.theme);
+
   return (
     <div
+      data-theme-preview={activeTheme}
       className={cn(
-        "flex h-full w-full flex-col gap-1.5 p-2",
-        isDark ? "bg-neutral-900" : "bg-white",
+        mode,
+        "flex h-full w-full overflow-hidden bg-sidebar text-foreground",
       )}
     >
-      <div
-        className={cn(
-          "h-1.5 w-8 rounded-full",
-          isDark ? "bg-neutral-700" : "bg-neutral-200",
-        )}
-      />
-      <div
-        className={cn(
-          "h-1.5 w-12 rounded-full",
-          isDark ? "bg-neutral-700" : "bg-neutral-200",
-        )}
-      />
-      <div
-        className={cn(
-          "mt-auto h-3 w-10 rounded-sm",
-          isDark ? "bg-neutral-600" : "bg-neutral-300",
-        )}
-      />
+      <div className="flex w-1/4 shrink-0 flex-col gap-1.5 border-r border-sidebar-border bg-sidebar p-2">
+        <div className="h-1.5 w-3/4 rounded-full bg-sidebar-foreground/30" />
+        <div className="h-1.5 w-full rounded-full bg-sidebar-accent" />
+        <div className="h-1.5 w-2/3 rounded-full bg-sidebar-foreground/15" />
+      </div>
+      <div className="flex flex-1 flex-col gap-1.5 bg-background p-2">
+        <div className="h-1.5 w-10 rounded-full bg-foreground/70" />
+        <div className="h-1.5 w-14 rounded-full bg-muted-foreground/35" />
+        <div className="mt-auto h-3 w-10 rounded-sm bg-primary" />
+      </div>
     </div>
   );
 }

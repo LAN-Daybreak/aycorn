@@ -5,6 +5,7 @@ type User struct {
 	Email        string `json:"email"`
 	Name         string `json:"name"`
 	PasswordHash string `json:"-"`
+	Theme        string `json:"theme"`
 	CreatedAt    string `json:"createdAt"`
 }
 

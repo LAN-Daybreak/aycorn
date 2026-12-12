@@ -344,6 +344,7 @@ CREATE TABLE user (
     email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
     name          TEXT    NOT NULL,
     password_hash TEXT    NOT NULL,
+    theme         TEXT    NOT NULL DEFAULT 'default',
     created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 

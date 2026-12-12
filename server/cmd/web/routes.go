@@ -18,6 +18,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", app.postAuthLogout)
 	mux.HandleFunc("GET /api/auth/me", app.getAuthMe)
 	mux.HandleFunc("POST /api/auth/password", app.postAuthPassword)
+	mux.HandleFunc("PUT /api/auth/theme", app.putAuthTheme)
 
 	// MCP Personal Access Tokens & OAuth 2.1 consent/grant management (cookie-authenticated).
 	mux.HandleFunc("GET /api/tokens", app.getTokens)
