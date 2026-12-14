@@ -52,6 +52,7 @@ var (
 	ErrUnauthorized         = errors.New("Please sign in.")
 	ErrWrongCurrentPassword = errors.New("Current password is incorrect.")
 	ErrPasswordUnchanged    = errors.New("New password must be different from your current password.")
+	ErrInvalidTheme         = errors.New("Unknown theme.")
 )
 
 // PasswordPolicyError signals that a proposed password violated the password
@@ -549,6 +550,19 @@ func (s *AuthService) Logout(rawToken string) error {
 		return nil
 	}
 	return s.AuthRepo.DeleteSession(HashToken(rawToken))
+}
+
+// UpdateTheme validates and persists the user's preferred color theme.
+func (s *AuthService) UpdateTheme(userID int, rawTheme string) (*models.User, error) {
+	theme := models.NormalizeTheme(rawTheme)
+	if !models.IsValidTheme(theme) {
+		return nil, ErrInvalidTheme
+	}
+	user, err := s.AuthRepo.UpdateUserTheme(userID, theme)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUnauthorized
+	}
+	return user, err
 }
 
 // ChangePassword verifies currentPassword against the user's stored hash

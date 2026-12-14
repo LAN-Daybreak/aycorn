@@ -10,7 +10,7 @@ import { ProjectDetails } from "@/features/projects/details/project-details";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
 import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
 
-const PROJECT_VIEWS = ["list", "kanban", "month", "week"] as const;
+const PROJECT_VIEWS = ["list", "kanban", "month", "week", "documents"] as const;
 type ProjectView = (typeof PROJECT_VIEWS)[number];
 
 const parseView = (value: unknown): ProjectView =>

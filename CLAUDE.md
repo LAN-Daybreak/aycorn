@@ -34,6 +34,7 @@ Don't transcribe schemas, route lists, constants, or counts into docs — they d
 - **One owner per behavior.** One hook per endpoint, one handler per route, one helper per concern. Don't add a parallel version with different behavior.
 - **No speculative code.** No unused exports, options, wrappers, or dependencies. Delete dead code you touch.
 - **New code follows these standards; existing wire contracts are preserved.** On a targeted edit, don't change an existing endpoint's status codes, payload shape, or casing as a side effect — fix it deliberately in both layers or not at all.
+- **Never wipe deployed database data.** Every database schema or migration change must preserve 100% of existing user data across every environment where Aycorn is deployed and must be validated with an automated upgrade-from-populated-DB test before merging (details and checklist: [`server/CLAUDE.md`](server/CLAUDE.md#migrations)).
 - **Tests:** don't add duplicate or low-value tests; testing conventions are owned separately.
 
 ## Cross-layer API contract
@@ -65,4 +66,4 @@ Any API change lands in one pass across: Go route (`routes.go`) → request DTO/
 
 ## Flag proactively
 
-Name the pattern when one applies, and flag: duplicated hooks/helpers/UI worth extracting; fan-out bulk calls; missing confirm on destructive actions; modal create/edit forms; missing keyboard support; hardcoded Tailwind palette colors (use semantic tokens from `app/src/index.css`); changes to `CHECK`-constrained values (`task.priority`, `stage.type`) — those need a migration ([`server/CLAUDE.md`](server/CLAUDE.md#migrations)).
+Name the pattern when one applies, and flag: duplicated hooks/helpers/UI worth extracting; fan-out bulk calls; missing confirm on destructive actions; modal create/edit forms; missing keyboard support; hardcoded Tailwind palette colors (use semantic tokens from `app/src/index.css`); unvalidated or destructive database migrations (every DB update must preserve deployed data — [`server/CLAUDE.md`](server/CLAUDE.md#migrations)); changes to `CHECK`-constrained values (`task.priority`, `stage.type`) — those need a migration ([`server/CLAUDE.md`](server/CLAUDE.md#migrations)).

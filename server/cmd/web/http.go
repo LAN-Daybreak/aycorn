@@ -17,9 +17,11 @@ import (
 const (
 	defaultAPIBodyLimit       int64 = 1 << 20  // 1 MiB
 	taskBodyLimit             int64 = 10 << 20 // 10 MiB
+	documentBodyLimit         int64 = 10 << 20 // 10 MiB
 	attachmentUploadBodyLimit int64 = 11 << 20 // 11 MiB (10 MiB file + multipart overhead)
+	documentImportBodyLimit   int64 = 25 << 20 // 25 MiB (24 MiB file + multipart overhead)
 
-	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
 // withCommon centralizes access logging (path only, never query strings, so
@@ -55,7 +57,13 @@ func withBodyLimit(next http.Handler) http.Handler {
 			limit := defaultAPIBodyLimit
 			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/task/body/") {
 				limit = taskBodyLimit
-			} else if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/task/") && strings.HasSuffix(r.URL.Path, "/attachment") {
+			} else if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/document/") && strings.HasSuffix(r.URL.Path, "/body") {
+				limit = documentBodyLimit
+			} else if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/project/") && strings.HasSuffix(r.URL.Path, "/documents") {
+				limit = documentBodyLimit
+			} else if r.Method == http.MethodPost && (strings.HasPrefix(r.URL.Path, "/api/project/") || strings.HasPrefix(r.URL.Path, "/api/task/")) && strings.HasSuffix(r.URL.Path, "/documents/import") {
+				limit = documentImportBodyLimit
+			} else if r.Method == http.MethodPost && (strings.HasPrefix(r.URL.Path, "/api/task/") || strings.HasPrefix(r.URL.Path, "/api/document/")) && strings.HasSuffix(r.URL.Path, "/attachment") {
 				limit = attachmentUploadBodyLimit
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -121,7 +129,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func httpStatusForError(err error) int {
 	switch {
 	case isMaxBytesError(err),
-		errors.Is(err, services.ErrAttachmentTooLarge):
+		errors.Is(err, services.ErrAttachmentTooLarge),
+		errors.Is(err, services.ErrDocumentFileTooLarge):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, sql.ErrNoRows),
 		errors.Is(err, services.ErrTypeNotFound):
@@ -150,13 +159,31 @@ func httpStatusForError(err error) int {
 		errors.Is(err, services.ErrInvalidBulkValue),
 		errors.Is(err, services.ErrInvalidTransferChecklist),
 		errors.Is(err, services.ErrEmptyAttachment),
-		errors.Is(err, services.ErrUnsupportedAttachmentType):
+		errors.Is(err, services.ErrUnsupportedAttachmentType),
+		errors.Is(err, services.ErrInvalidDocumentKind),
+		errors.Is(err, services.ErrInvalidDocumentTitle),
+		errors.Is(err, services.ErrInvalidDocumentBody),
+		errors.Is(err, services.ErrDocumentNotMarkdown),
+		errors.Is(err, services.ErrUnsupportedDocumentFile),
+		errors.Is(err, services.ErrEmptyDocumentFile),
+		errors.Is(err, services.ErrInvalidMarkdownEncoding),
+		errors.Is(err, services.ErrInvalidTagName),
+		errors.Is(err, services.ErrInvalidTagColor),
+		errors.Is(err, services.ErrInvalidTagIDs),
+		errors.Is(err, services.ErrEmptyTagChanges),
+		errors.Is(err, services.ErrDocumentTaskProjectMismatch),
+		errors.Is(err, services.ErrInvalidLinkedFilter),
+		errors.Is(err, services.ErrInvalidDocumentID),
+		errors.Is(err, services.ErrConflictingMarkdownUpdate),
+		errors.Is(err, services.ErrConflictingTagUpdate),
+		errors.Is(err, services.ErrInvalidTaskID):
 		return http.StatusBadRequest
 	case errors.Is(err, services.ErrStageHasTasks),
 		errors.Is(err, services.ErrDestinationStageRequired):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, services.ErrWorkflowInUse),
-		errors.Is(err, services.ErrDuplicateRelationship):
+		errors.Is(err, services.ErrDuplicateRelationship),
+		errors.Is(err, services.ErrDuplicateDocumentTag):
 		return http.StatusConflict
 	case errors.Is(err, services.ErrDefaultTaskType),
 		errors.Is(err, services.ErrSystemType):

@@ -261,6 +261,7 @@ func (app *app) mcpHTTPHandler() http.Handler {
 		StageService:            app.stageService,
 		TaskTypeService:         app.taskTypeService,
 		TaskRelationshipService: app.taskRelationshipService,
+		DocumentService:         app.documentService,
 	}, disableLocalhost)
 
 	return app.withMCPOriginProtection(app.withMCPHostGuard(app.withMCPAuth(mcpHandler)))

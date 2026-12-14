@@ -1,6 +1,7 @@
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { ColorThemeSelector } from "@/features/settings/color-theme-selector";
 import { ThemeSelector } from "@/features/settings/theme-selector";
 
 export function PreferencesPanel() {
@@ -8,13 +9,25 @@ export function PreferencesPanel() {
     <div className="flex flex-col gap-8 pb-8">
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="font-medium">Theme</h2>
+          <h2 className="font-medium">Appearance</h2>
           <p className="text-sm text-muted-foreground">
-            Choose how Aycorn looks to you. Select a theme or sync with your
-            system.
+            Choose light or dark mode, or follow your operating system setting.
           </p>
         </div>
         <ThemeSelector />
+      </section>
+
+      <Separator />
+
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 className="font-medium">Color Theme</h2>
+          <p className="text-sm text-muted-foreground">
+            Personalize your workspace palette and typography. Saved to your
+            account.
+          </p>
+        </div>
+        <ColorThemeSelector />
       </section>
 
       <Separator />

@@ -205,6 +205,9 @@ func updateTaskAndOrderInTx(tx *sql.Tx, task *models.ChecklistTask, newBody *str
 		if err != nil {
 			return false, err
 		}
+		if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, []int{task.ID}); err != nil {
+			return false, err
+		}
 		if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, []int{task.ID}); err != nil {
 			return false, err
 		}
@@ -247,6 +250,21 @@ func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 	)
 }
 
+func taskProjectIDInTx(q sqlQuerier, taskID int) (int, error) {
+	var projectID int
+	if err := q.QueryRow(
+		`SELECT c.project FROM task t INNER JOIN checklist c ON c.id = t.checklist WHERE t.id = ?;`,
+		taskID,
+	).Scan(&projectID); err != nil {
+		return 0, err
+	}
+	return projectID, nil
+}
+
+func (repo *TaskRepo) ProjectIDForTask(taskID int) (int, error) {
+	return taskProjectIDInTx(repo.DB, taskID)
+}
+
 func (repo *TaskRepo) DeleteTask(taskId int) (bool, error) {
 	affected, err := repo.DeleteMany([]int{taskId})
 	return affected > 0, err
@@ -269,6 +287,9 @@ func (repo *TaskRepo) UpdateManyFields(ids []int, fields map[string]any) (int, e
 		}
 		affected, err = updateManyFields(tx, "task", ids, fields)
 		if err != nil {
+			return err
+		}
+		if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, ids); err != nil {
 			return err
 		}
 		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
@@ -312,6 +333,9 @@ func (repo *TaskRepo) BulkUpdateTasks(ids []int, fields map[string]any, setAssig
 			}
 		}
 		if hasChecklist {
+			if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, existingIDs); err != nil {
+				return err
+			}
 			if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, existingIDs); err != nil {
 				return err
 			}

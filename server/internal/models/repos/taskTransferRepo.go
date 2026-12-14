@@ -81,6 +81,9 @@ func (repo *TaskRepo) MoveMany(ids []int, checklistId int, stageId *int) (int, e
 		if err != nil {
 			return err
 		}
+		if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, ids); err != nil {
+			return err
+		}
 		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
 	})
 	return affected, err
@@ -99,8 +102,9 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 		return []int{}, nil
 	}
 	type idPair struct {
-		oldID int
-		newID int64
+		oldID       int
+		newID       int64
+		sameProject bool
 	}
 	newIDs := make([]int, 0, len(plans))
 	pairs := make([]idPair, 0, len(plans))
@@ -133,7 +137,6 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 				return err
 			}
 			newIDs = append(newIDs, int(id))
-			pairs = append(pairs, idPair{oldID: plan.Source.ID, newID: id})
 
 			destProj, cached := projectByChecklist[plan.ChecklistID]
 			if !cached {
@@ -143,6 +146,11 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 				}
 				projectByChecklist[plan.ChecklistID] = destProj
 			}
+			pairs = append(pairs, idPair{
+				oldID:       plan.Source.ID,
+				newID:       id,
+				sameProject: destProj == plan.Source.ProjectID,
+			})
 			if _, seen := addedByProject[destProj]; !seen {
 				projectOrder = append(projectOrder, destProj)
 			}
@@ -185,6 +193,43 @@ func (repo *TaskRepo) CopyMany(plans []CopyPlan, copyRelationships bool) ([]int,
 				return err
 			}
 		}
+
+		// Copy task_document links when duplicating within the same project and
+		// copyRelationships is enabled. Cross-project copies omit document links
+		// because documents are strictly project-scoped.
+		if copyRelationships {
+			sameProjPairs := make([]idPair, 0, len(pairs))
+			for _, p := range pairs {
+				if p.sameProject {
+					sameProjPairs = append(sameProjPairs, p)
+				}
+			}
+			nowTime := time.Now().UTC()
+			now := timefmt.Format(&nowTime).(string)
+			for start := 0; start < len(sameProjPairs); start += chunkSize {
+				end := start + chunkSize
+				if end > len(sameProjPairs) {
+					end = len(sameProjPairs)
+				}
+				chunk := sameProjPairs[start:end]
+				values := strings.TrimRight(strings.Repeat("(?, ?),", len(chunk)), ",")
+				args := make([]any, 0, len(chunk)*2+1)
+				for _, p := range chunk {
+					args = append(args, p.oldID, p.newID)
+				}
+				args = append(args, now)
+				if _, err := tx.Exec(
+					`WITH id_map(old_id, new_id) AS (VALUES `+values+`)
+					 INSERT OR IGNORE INTO task_document (task, document, timeCreated)
+					 SELECT m.new_id, td.document, ?
+					   FROM id_map m
+					  INNER JOIN task_document td ON td.task = m.old_id;`,
+					args...,
+				); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -204,5 +249,29 @@ func copyTaskRelationshipsInTx(tx *sql.Tx, sourceId int, newId int64) error {
 		INSERT OR IGNORE INTO task_relationship (fromTask, toTask, relationshipType)
 		SELECT fromTask, ?, relationshipType FROM task_relationship WHERE toTask = ?;
 	`, newId, sourceId)
+	return err
+}
+
+// pruneCrossProjectTaskDocumentsInTx removes task_document links when tasks
+// move into a different project, preserving links for same-project checklist
+// moves because documents are strictly project-scoped.
+func pruneCrossProjectTaskDocumentsInTx(tx *sql.Tx, oldProjects map[int]int, destProjectID int, ids []int) error {
+	movedAcrossProjects := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if oldProj, ok := oldProjects[id]; ok && oldProj != destProjectID {
+			movedAcrossProjects = append(movedAcrossProjects, id)
+		}
+	}
+	if len(movedAcrossProjects) == 0 {
+		return nil
+	}
+	placeholders, taskArgs := intIdPlaceholders(movedAcrossProjects)
+	args := append(taskArgs, destProjectID)
+	_, err := tx.Exec(
+		`DELETE FROM task_document
+		  WHERE task IN (`+placeholders+`)
+		    AND document IN (SELECT id FROM document WHERE project <> ?);`,
+		args...,
+	)
 	return err
 }
