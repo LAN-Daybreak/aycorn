@@ -1,8 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { isUnauthorizedError } from "@/features/auth/auth-session";
 import type { AttachmentUploadResponse } from "@/features/task/queries/useAttachmentMutation";
 import { apiJson } from "@/utils/api";
+import { showErrorToast } from "@/utils/error-toast";
 
 export function useDocumentAttachmentMutation() {
   const upload = useMutation({
@@ -24,14 +23,7 @@ export function useDocumentAttachmentMutation() {
         },
       );
     },
-    onError: (err) => {
-      if (isUnauthorizedError(err)) return;
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : "Failed to upload image";
-      toast.error(message);
-    },
+    onError: (err) => showErrorToast(err, "Failed to upload image"),
   });
 
   return { upload };

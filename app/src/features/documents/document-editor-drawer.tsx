@@ -17,9 +17,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { DocumentChainBar } from "@/features/documents/document-chain-bar";
 import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
 import { DocumentDrawerActions } from "@/features/documents/document-editor-drawer/document-drawer-actions";
 import { DocumentLinkedTasksSection } from "@/features/documents/document-linked-tasks-section";
+import { DocumentLinksSection } from "@/features/documents/document-links-section";
 import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
 import { useDocumentQuery } from "@/features/documents/queries/useDocumentsQuery";
 import {
@@ -37,6 +39,7 @@ export function DocumentEditorDrawer({
   documentId,
   focusTitleOnOpen,
   open,
+  onSelectDocument,
   onOpenChange,
 }: {
   projectId: number;
@@ -44,6 +47,7 @@ export function DocumentEditorDrawer({
   /** Focus and select the title on open, e.g. for a just-created document. */
   focusTitleOnOpen: boolean;
   open: boolean;
+  onSelectDocument?: (documentId: number, isNew?: boolean) => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const isMobile = useIsMobile();
@@ -107,6 +111,22 @@ export function DocumentEditorDrawer({
     scrollContainerRef,
     flushPendingSaves: () => flushPendingSaves(titleRef.current),
   });
+
+  const handleNavigateDocument = async (
+    targetDocId: number,
+    isNew = false,
+  ) => {
+    await flushPendingSaves(titleRef.current);
+    resetEditor();
+    if (onSelectDocument) {
+      onSelectDocument(targetDocId, isNew);
+      return;
+    }
+    await navigate({
+      to: "/document/$documentId",
+      params: { documentId: String(targetDocId) },
+    });
+  };
 
   const handleToggleOutdated = () => {
     if (!doc) return;
@@ -240,6 +260,18 @@ export function DocumentEditorDrawer({
                     projectId={doc.project}
                     documentId={doc.id}
                     linkedTasks={doc.linkedTasks}
+                  />
+                  <DocumentChainBar
+                    projectId={doc.project}
+                    documentId={doc.id}
+                    onBeforeNavigate={() => flushPendingSaves(titleRef.current)}
+                    onNavigateDocument={handleNavigateDocument}
+                  />
+                  <DocumentLinksSection
+                    projectId={doc.project}
+                    documentId={doc.id}
+                    onBeforeMutate={() => flushPendingSaves(titleRef.current)}
+                    onNavigateDocument={handleNavigateDocument}
                   />
                 </div>
 

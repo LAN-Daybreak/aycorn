@@ -147,7 +147,16 @@ func friendlyToolError(err error) error {
 		errors.Is(err, services.ErrConflictingMarkdownUpdate),
 		errors.Is(err, services.ErrConflictingTagUpdate),
 		errors.Is(err, services.ErrInvalidTaskID),
-		errors.Is(err, services.ErrBulkLimitExceeded):
+		errors.Is(err, services.ErrBulkLimitExceeded),
+		errors.Is(err, services.ErrInvalidDocumentLinkType),
+		errors.Is(err, services.ErrManualReferenceLinkNotAllowed),
+		errors.Is(err, services.ErrSelfDocumentLink),
+		errors.Is(err, services.ErrDocumentLinkProjectMismatch),
+		errors.Is(err, services.ErrDocumentLinkCycle),
+		errors.Is(err, services.ErrSequenceLinkAlreadyExists),
+		errors.Is(err, services.ErrInvalidDocumentLinkLabel),
+		errors.Is(err, services.ErrInvalidDocumentLinkID),
+		errors.Is(err, services.ErrInvalidLinkTargetID):
 		return err
 	case errors.Is(err, sql.ErrNoRows):
 		return errors.New("requested resource not found")

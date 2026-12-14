@@ -1,10 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Value } from "platejs";
-import { toast } from "sonner";
 import {
   getAuthEpoch,
   isAuthSessionCurrent,
-  isUnauthorizedError,
 } from "@/features/auth/auth-session";
 import {
   normalizeWireDocument,
@@ -14,12 +12,7 @@ import {
 } from "@/features/documents/document-types";
 import { documentKeys } from "@/features/documents/queries/useDocumentsQuery";
 import { apiJson, apiVoid } from "@/utils/api";
-
-const showErrorToast = (err: unknown, fallback: string) => {
-  if (isUnauthorizedError(err)) return;
-  const message = err instanceof Error && err.message ? err.message : fallback;
-  toast.error(message);
-};
+import { showErrorToast } from "@/utils/error-toast";
 
 export function useTaskDocumentMutations(projectId?: number) {
   const queryClient = useQueryClient();
@@ -43,9 +36,18 @@ export function useTaskDocumentMutations(projectId?: number) {
       void queryClient.invalidateQueries({
         queryKey: documentKeys.allForProject(resolvedProjectId),
       });
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.graphForProject(resolvedProjectId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.searchForProject(resolvedProjectId),
+      });
     } else {
       void queryClient.invalidateQueries({ queryKey: documentKeys.all });
+      void queryClient.invalidateQueries({ queryKey: documentKeys.allGraphs });
+      void queryClient.invalidateQueries({ queryKey: documentKeys.allSearch });
     }
+    void queryClient.invalidateQueries({ queryKey: documentKeys.allLinks });
   };
 
   const linkDocument = useMutation({

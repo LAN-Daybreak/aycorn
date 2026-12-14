@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -98,6 +99,205 @@ func toDocumentSummaryDTO(d models.DocumentSummary) documentSummaryDTO {
 	return dto
 }
 
+type documentCompactLinkRefDTO struct {
+	DocumentID int    `json:"document_id"`
+	Title      string `json:"title"`
+	IsOutdated bool   `json:"is_outdated"`
+}
+
+type documentLinksCompactDTO struct {
+	Previous       []documentCompactLinkRefDTO `json:"previous"`
+	Next           []documentCompactLinkRefDTO `json:"next"`
+	Parents        []documentCompactLinkRefDTO `json:"parents"`
+	SubDocuments   []documentCompactLinkRefDTO `json:"sub_documents"`
+	BacklinksCount int                         `json:"backlinks_count"`
+}
+
+type documentLinkDTO struct {
+	ID             int    `json:"id"`
+	FromDocumentID int    `json:"from_document_id"`
+	ToDocumentID   int    `json:"to_document_id"`
+	LinkType       string `json:"link_type"`
+	Label          string `json:"label"`
+	TimeCreated    string `json:"time_created"`
+}
+
+type documentLinkNeighborDTO struct {
+	LinkID     int              `json:"link_id"`
+	DocumentID int              `json:"document_id"`
+	Title      string           `json:"title"`
+	Kind       string           `json:"kind"`
+	IsOutdated bool             `json:"is_outdated"`
+	LinkType   string           `json:"link_type"`
+	Label      string           `json:"label"`
+	Tags       []documentTagDTO `json:"tags"`
+}
+
+type documentGraphNodeDTO struct {
+	ID          int                     `json:"id"`
+	Title       string                  `json:"title"`
+	Kind        string                  `json:"kind"`
+	IsOutdated  bool                    `json:"is_outdated"`
+	Tags        []documentTagDTO        `json:"tags"`
+	LinkedTasks []documentLinkedTaskDTO `json:"linked_tasks"`
+	InDegree    int                     `json:"in_degree"`
+	OutDegree   int                     `json:"out_degree"`
+}
+
+type documentGraphEdgeDTO struct {
+	ID             int    `json:"id"`
+	FromDocumentID int    `json:"from_document_id"`
+	ToDocumentID   int    `json:"to_document_id"`
+	LinkType       string `json:"link_type"`
+	Label          string `json:"label"`
+}
+
+type documentNeighborRefDTO struct {
+	DocumentID int    `json:"document_id"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind"`
+	IsOutdated bool   `json:"is_outdated"`
+	LinkType   string `json:"link_type"`
+	Direction  string `json:"direction"`
+	Label      string `json:"label"`
+}
+
+func toCompactLinkRefs(neighbors []models.DocumentLinkNeighbor) []documentCompactLinkRefDTO {
+	out := make([]documentCompactLinkRefDTO, 0, len(neighbors))
+	for _, n := range neighbors {
+		out = append(out, documentCompactLinkRefDTO{
+			DocumentID: n.DocumentID,
+			Title:      n.Title,
+			IsOutdated: n.IsOutdated,
+		})
+	}
+	return out
+}
+
+func toDocumentLinkNeighborDTOs(neighbors []models.DocumentLinkNeighbor) []documentLinkNeighborDTO {
+	out := make([]documentLinkNeighborDTO, 0, len(neighbors))
+	for _, n := range neighbors {
+		out = append(out, documentLinkNeighborDTO{
+			LinkID:     n.LinkID,
+			DocumentID: n.DocumentID,
+			Title:      n.Title,
+			Kind:       n.Kind,
+			IsOutdated: n.IsOutdated,
+			LinkType:   n.LinkType,
+			Label:      n.Label,
+			Tags:       toDocumentTagDTOs(n.Tags),
+		})
+	}
+	return out
+}
+
+// discoverSequenceChains lists each 'sequence' chain from head to tail.
+// Chains are linear: the DB allows at most one next and one previous per
+// document, and CreateLink rejects cycles.
+func discoverSequenceChains(nodes []models.DocumentGraphNode, edges []models.DocumentGraphEdge) [][]documentCompactLinkRefDTO {
+	const maxChains = 64
+	nodeByID := make(map[int]models.DocumentGraphNode, len(nodes))
+	for _, n := range nodes {
+		nodeByID[n.ID] = n
+	}
+
+	next := make(map[int]int)
+	hasPrev := make(map[int]bool)
+	for _, e := range edges {
+		if e.LinkType != models.DocumentLinkSequence {
+			continue
+		}
+		next[e.FromDocument] = e.ToDocument
+		hasPrev[e.ToDocument] = true
+	}
+
+	heads := make([]int, 0)
+	for fromID := range next {
+		if !hasPrev[fromID] {
+			heads = append(heads, fromID)
+		}
+	}
+	sort.Ints(heads)
+	if len(heads) > maxChains {
+		heads = heads[:maxChains]
+	}
+
+	chains := make([][]documentCompactLinkRefDTO, 0, len(heads))
+	for _, head := range heads {
+		chain := []documentCompactLinkRefDTO{}
+		visited := map[int]bool{}
+		for id, ok := head, true; ok && !visited[id]; id, ok = next[id] {
+			visited[id] = true
+			n := nodeByID[id]
+			chain = append(chain, documentCompactLinkRefDTO{DocumentID: n.ID, Title: n.Title, IsOutdated: n.IsOutdated})
+		}
+		chains = append(chains, chain)
+	}
+	return chains
+}
+
+func filterGraphByRoot(graph *models.DocumentGraph, rootID, depth int) (*models.DocumentGraph, bool) {
+	hasRoot := false
+	for _, n := range graph.Nodes {
+		if n.ID == rootID {
+			hasRoot = true
+			break
+		}
+	}
+	if !hasRoot {
+		return nil, false
+	}
+
+	adj := make(map[int][]int, len(graph.Nodes))
+	for _, e := range graph.Edges {
+		adj[e.FromDocument] = append(adj[e.FromDocument], e.ToDocument)
+		adj[e.ToDocument] = append(adj[e.ToDocument], e.FromDocument)
+	}
+
+	dist := map[int]int{rootID: 0}
+	queue := []int{rootID}
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+		if dist[curr] >= depth {
+			continue
+		}
+		for _, nb := range adj[curr] {
+			if _, ok := dist[nb]; ok {
+				continue
+			}
+			dist[nb] = dist[curr] + 1
+			queue = append(queue, nb)
+		}
+	}
+
+	nodes := make([]models.DocumentGraphNode, 0, len(dist))
+	nodeIdx := make(map[int]int, len(dist))
+	for _, n := range graph.Nodes {
+		if _, ok := dist[n.ID]; !ok {
+			continue
+		}
+		n.InDegree = 0
+		n.OutDegree = 0
+		nodeIdx[n.ID] = len(nodes)
+		nodes = append(nodes, n)
+	}
+
+	edges := make([]models.DocumentGraphEdge, 0)
+	for _, e := range graph.Edges {
+		fromIdx, okFrom := nodeIdx[e.FromDocument]
+		toIdx, okTo := nodeIdx[e.ToDocument]
+		if !okFrom || !okTo {
+			continue
+		}
+		edges = append(edges, e)
+		nodes[fromIdx].OutDegree++
+		nodes[toIdx].InDegree++
+	}
+
+	return &models.DocumentGraph{Nodes: nodes, Edges: edges}, true
+}
+
 func registerDocumentTools(s *mcp.Server, deps Deps) {
 	if deps.DocumentService == nil {
 		return
@@ -157,14 +357,15 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	}
 	type getDocumentOut struct {
 		documentSummaryDTO
-		Markdown    string          `json:"markdown"`
-		SectionSlug string          `json:"section_slug,omitempty"`
-		Notice      string          `json:"notice,omitempty"`
-		Headings    []plate.Heading `json:"headings"`
+		Markdown    string                   `json:"markdown"`
+		SectionSlug string                   `json:"section_slug,omitempty"`
+		Notice      string                   `json:"notice,omitempty"`
+		Headings    []plate.Heading          `json:"headings"`
+		Links       *documentLinksCompactDTO `json:"links,omitempty"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_document",
-		Description: "Get full metadata, headings table of contents, and Markdown content (or a single section by section_slug) for a document. Includes a prominent outdated_warning and system notice if the document is marked outdated.",
+		Description: "Get full metadata, headings table of contents, Markdown content (or a single section by section_slug), and a compact knowledge-graph links summary (previous/next chain, parents, sub-documents, backlinks count) for a document. Includes a prominent outdated_warning and system notice if the document is marked outdated.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in getDocumentIn) (*mcp.CallToolResult, getDocumentOut, error) {
 		if in.DocumentID <= 0 {
@@ -181,6 +382,19 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 		out := getDocumentOut{
 			documentSummaryDTO: toDocumentSummaryDTO(doc.DocumentSummary),
 			Headings:           []plate.Heading{},
+		}
+		if deps.DocumentLinkService != nil {
+			linksView, err := deps.DocumentLinkService.GetLinks(doc.ID)
+			if err != nil {
+				return nil, getDocumentOut{}, friendlyToolError(err)
+			}
+			out.Links = &documentLinksCompactDTO{
+				Previous:       toCompactLinkRefs(linksView.Previous),
+				Next:           toCompactLinkRefs(linksView.Next),
+				Parents:        toCompactLinkRefs(linksView.Parents),
+				SubDocuments:   toCompactLinkRefs(linksView.SubDocuments),
+				BacklinksCount: len(linksView.Backlinks),
+			}
 		}
 
 		reqSlug := strings.TrimPrefix(strings.TrimSpace(in.SectionSlug), "#")
@@ -229,19 +443,22 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	})
 
 	type searchDocumentsIn struct {
-		Query           string   `json:"query" jsonschema:"Full-text search query (ranked by BM25 across title, file name, and Markdown content)"`
-		ProjectID       int      `json:"project_id,omitempty" jsonschema:"Optional project ID filter"`
-		Tags            []string `json:"tags,omitempty" jsonschema:"Optional tag names (case-insensitive) to filter by"`
-		Kind            string   `json:"kind,omitempty" jsonschema:"Optional document kind filter: 'markdown' or 'pdf'"`
-		IncludeOutdated bool     `json:"include_outdated,omitempty" jsonschema:"Include documents marked outdated (default false)"`
-		Limit           int      `json:"limit,omitempty" jsonschema:"Max results to return (default 20, max 50; values <= 0 use the default)"`
+		Query            string   `json:"query" jsonschema:"Full-text search query (ranked by BM25 across title, file name, and Markdown content)"`
+		ProjectID        int      `json:"project_id,omitempty" jsonschema:"Optional project ID filter"`
+		Tags             []string `json:"tags,omitempty" jsonschema:"Optional tag names (case-insensitive) to filter by"`
+		Kind             string   `json:"kind,omitempty" jsonschema:"Optional document kind filter: 'markdown' or 'pdf'"`
+		IncludeOutdated  bool     `json:"include_outdated,omitempty" jsonschema:"Include documents marked outdated (default false)"`
+		IncludeNeighbors *bool    `json:"include_neighbors,omitempty" jsonschema:"Include 1-hop knowledge-graph related_documents on each hit (default true)"`
+		Limit            int      `json:"limit,omitempty" jsonschema:"Max results to return (default 20, max 50; values <= 0 use the default)"`
 	}
 	type documentSearchResultDTO struct {
-		OutdatedWarning string             `json:"outdated_warning,omitempty"`
-		Document        documentSummaryDTO `json:"document"`
-		Score           float64            `json:"score"`
-		Snippet         string             `json:"snippet"`
-		MatchedHeadings []plate.Heading    `json:"matched_headings"`
+		OutdatedWarning  string                   `json:"outdated_warning,omitempty"`
+		Document         documentSummaryDTO       `json:"document"`
+		Score            float64                  `json:"score"`
+		Snippet          string                   `json:"snippet"`
+		MatchedHeadings  []plate.Heading          `json:"matched_headings"`
+		RelatedDocuments []documentNeighborRefDTO `json:"related_documents"`
+		RelatedTruncated bool                     `json:"related_truncated,omitempty"`
 	}
 	type searchDocumentsOut struct {
 		Count   int                       `json:"count" jsonschema:"Number of results returned (at most limit)"`
@@ -249,7 +466,7 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "search_documents",
-		Description: "Full-text BM25 search across project documents returning ranked snippets and matched heading slugs. Excludes outdated documents by default unless include_outdated=true.",
+		Description: "Full-text BM25 search across project documents returning ranked snippets, matched heading slugs, and up to 8 distinct 1-hop knowledge-graph neighbors per hit (related_documents; related_truncated=true when more exist, use get_document_links for all). Excludes outdated documents by default unless include_outdated=true.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in searchDocumentsIn) (*mcp.CallToolResult, searchDocumentsOut, error) {
 		query := strings.TrimSpace(in.Query)
@@ -276,18 +493,37 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 			return nil, searchDocumentsOut{}, friendlyToolError(err)
 		}
 
+		includeNeighbors := in.IncludeNeighbors == nil || *in.IncludeNeighbors
 		out := make([]documentSearchResultDTO, 0, len(results))
 		for _, r := range results {
 			summary := toDocumentSummaryDTO(r.Document)
 			// Hoist the warning to the result level so it is stated once per hit.
 			warning := summary.OutdatedWarning
 			summary.OutdatedWarning = ""
+			related := make([]documentNeighborRefDTO, 0)
+			relatedTruncated := false
+			if includeNeighbors {
+				relatedTruncated = r.RelatedTruncated
+				for _, rel := range r.RelatedDocuments {
+					related = append(related, documentNeighborRefDTO{
+						DocumentID: rel.DocumentID,
+						Title:      rel.Title,
+						Kind:       rel.Kind,
+						IsOutdated: rel.IsOutdated,
+						LinkType:   rel.LinkType,
+						Direction:  rel.Direction,
+						Label:      rel.Label,
+					})
+				}
+			}
 			out = append(out, documentSearchResultDTO{
-				OutdatedWarning: warning,
-				Document:        summary,
-				Score:           r.Score,
-				Snippet:         r.Snippet,
-				MatchedHeadings: r.MatchedHeadings,
+				OutdatedWarning:  warning,
+				Document:         summary,
+				Score:            r.Score,
+				Snippet:          r.Snippet,
+				MatchedHeadings:  r.MatchedHeadings,
+				RelatedDocuments: related,
+				RelatedTruncated: relatedTruncated,
 			})
 		}
 		return nil, searchDocumentsOut{Count: len(out), Results: out}, nil
@@ -505,5 +741,205 @@ func registerDocumentTools(s *mcp.Server, deps Deps) {
 			})
 		}
 		return nil, listDocumentTagsOut{Tags: out}, nil
+	})
+
+	if deps.DocumentLinkService == nil {
+		return
+	}
+
+	type linkDocumentsIn struct {
+		FromDocumentID int    `json:"from_document_id" jsonschema:"Source document ID"`
+		ToDocumentID   int    `json:"to_document_id" jsonschema:"Target document ID in the same project"`
+		LinkType       string `json:"link_type" jsonschema:"Relationship type: 'sequence' (prev->next chain; at most one next and one previous per document), 'parent_child' (parent->sub-document), or 'relates_to'. 'references' links are managed automatically from document content and cannot be created here."`
+		Label          string `json:"label,omitempty" jsonschema:"Optional short edge label (max 120 chars)"`
+	}
+	type linkDocumentsOut struct {
+		Linked  bool            `json:"linked"`
+		Created bool            `json:"created"`
+		Link    documentLinkDTO `json:"link"`
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "link_documents",
+		Description: "Create a directed knowledge-graph link between two documents in the same project. Idempotent: repeating an existing link returns it with created=false and updates its label. Rejects self-links, cross-project links, manual 'references' links (derived from /document/{id} links and [[Title]] wiki-links in content), forks or merges in 'sequence' chains, and cycles in 'sequence' or 'parent_child' links.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in linkDocumentsIn) (*mcp.CallToolResult, linkDocumentsOut, error) {
+		if in.FromDocumentID <= 0 || in.ToDocumentID <= 0 {
+			return nil, linkDocumentsOut{}, errors.New("from_document_id and to_document_id must be positive integers")
+		}
+		link, created, err := deps.DocumentLinkService.CreateLink(in.FromDocumentID, in.ToDocumentID, in.LinkType, in.Label)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, linkDocumentsOut{}, fmt.Errorf("document %d or %d not found", in.FromDocumentID, in.ToDocumentID)
+		}
+		if err != nil {
+			return nil, linkDocumentsOut{}, friendlyToolError(err)
+		}
+		return nil, linkDocumentsOut{
+			Linked:  true,
+			Created: created,
+			Link: documentLinkDTO{
+				ID:             link.ID,
+				FromDocumentID: link.FromDocument,
+				ToDocumentID:   link.ToDocument,
+				LinkType:       link.LinkType,
+				Label:          link.Label,
+				TimeCreated:    link.TimeCreated,
+			},
+		}, nil
+	})
+
+	type unlinkDocumentsIn struct {
+		LinkID int `json:"link_id" jsonschema:"Document link ID to remove (from get_document_links or get_document_graph)"`
+	}
+	type unlinkDocumentsOut struct {
+		Unlinked bool `json:"unlinked"`
+		LinkID   int  `json:"link_id"`
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "unlink_documents",
+		Description: "Remove an existing document-to-document knowledge-graph link by link ID.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true), OpenWorldHint: boolPtr(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in unlinkDocumentsIn) (*mcp.CallToolResult, unlinkDocumentsOut, error) {
+		if in.LinkID <= 0 {
+			return nil, unlinkDocumentsOut{}, errors.New("link_id must be a positive integer")
+		}
+		if err := deps.DocumentLinkService.DeleteLink(in.LinkID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, unlinkDocumentsOut{}, fmt.Errorf("document link %d not found", in.LinkID)
+			}
+			return nil, unlinkDocumentsOut{}, friendlyToolError(err)
+		}
+		return nil, unlinkDocumentsOut{Unlinked: true, LinkID: in.LinkID}, nil
+	})
+
+	type getDocumentLinksIn struct {
+		DocumentID int `json:"document_id" jsonschema:"Document ID whose knowledge-graph neighbors should be returned"`
+	}
+	type getDocumentLinksOut struct {
+		DocumentID   int                       `json:"document_id"`
+		Previous     []documentLinkNeighborDTO `json:"previous"`
+		Next         []documentLinkNeighborDTO `json:"next"`
+		Parents      []documentLinkNeighborDTO `json:"parents"`
+		SubDocuments []documentLinkNeighborDTO `json:"sub_documents"`
+		Outgoing     []documentLinkNeighborDTO `json:"outgoing"`
+		Backlinks    []documentLinkNeighborDTO `json:"backlinks"`
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_document_links",
+		Description: "Get all knowledge-graph neighbors for a document grouped by previous/next sequence chain, parent/sub-document hierarchy, outgoing links, and backlinks (including is_outdated flags).",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in getDocumentLinksIn) (*mcp.CallToolResult, getDocumentLinksOut, error) {
+		if in.DocumentID <= 0 {
+			return nil, getDocumentLinksOut{}, errors.New("document_id must be a positive integer")
+		}
+		view, err := deps.DocumentLinkService.GetLinks(in.DocumentID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, getDocumentLinksOut{}, fmt.Errorf("document %d not found", in.DocumentID)
+		}
+		if err != nil {
+			return nil, getDocumentLinksOut{}, friendlyToolError(err)
+		}
+		return nil, getDocumentLinksOut{
+			DocumentID:   in.DocumentID,
+			Previous:     toDocumentLinkNeighborDTOs(view.Previous),
+			Next:         toDocumentLinkNeighborDTOs(view.Next),
+			Parents:      toDocumentLinkNeighborDTOs(view.Parents),
+			SubDocuments: toDocumentLinkNeighborDTOs(view.SubDocuments),
+			Outgoing:     toDocumentLinkNeighborDTOs(view.Outgoing),
+			Backlinks:    toDocumentLinkNeighborDTOs(view.Backlinks),
+		}, nil
+	})
+
+	type getDocumentGraphIn struct {
+		ProjectID       int      `json:"project_id" jsonschema:"Project ID whose document knowledge graph should be returned"`
+		RootDocumentID  int      `json:"root_document_id,omitempty" jsonschema:"Optional document ID to return only the local neighborhood subgraph around it"`
+		Depth           int      `json:"depth,omitempty" jsonschema:"Optional BFS hop depth when root_document_id is set (default 2, max 4)"`
+		IncludeOutdated bool     `json:"include_outdated,omitempty" jsonschema:"Include outdated documents in the graph (default false)"`
+		LinkTypes       []string `json:"link_types,omitempty" jsonschema:"Optional subset of link types: 'sequence', 'parent_child', 'references', 'relates_to'"`
+	}
+	type getDocumentGraphOut struct {
+		ProjectID      int                           `json:"project_id"`
+		RootDocumentID int                           `json:"root_document_id,omitempty"`
+		Depth          int                           `json:"depth,omitempty"`
+		Nodes          []documentGraphNodeDTO        `json:"nodes"`
+		Edges          []documentGraphEdgeDTO        `json:"edges"`
+		Chains         [][]documentCompactLinkRefDTO `json:"chains"`
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_document_graph",
+		Description: "Inspect a project's document knowledge graph (nodes, edges, and discovered doubly-linked sequence chains). Optionally scope to a root_document_id and hop depth (default 2, max 4). Excludes outdated documents by default.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in getDocumentGraphIn) (*mcp.CallToolResult, getDocumentGraphOut, error) {
+		if in.ProjectID <= 0 {
+			return nil, getDocumentGraphOut{}, errors.New("project_id must be a positive integer")
+		}
+		if in.RootDocumentID < 0 {
+			return nil, getDocumentGraphOut{}, errors.New("root_document_id must be a positive integer")
+		}
+		if in.Depth < 0 {
+			return nil, getDocumentGraphOut{}, errors.New("depth must be a positive integer")
+		}
+		graph, err := deps.DocumentLinkService.GetGraph(models.DocumentGraphFilters{
+			ProjectID:       in.ProjectID,
+			IncludeOutdated: in.IncludeOutdated,
+			LinkTypes:       in.LinkTypes,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, getDocumentGraphOut{}, fmt.Errorf("project %d not found", in.ProjectID)
+		}
+		if err != nil {
+			return nil, getDocumentGraphOut{}, friendlyToolError(err)
+		}
+
+		resolvedDepth := 0
+		if in.RootDocumentID > 0 {
+			resolvedDepth = in.Depth
+			if resolvedDepth == 0 {
+				resolvedDepth = 2
+			} else if resolvedDepth > 4 {
+				resolvedDepth = 4
+			}
+			filtered, ok := filterGraphByRoot(graph, in.RootDocumentID, resolvedDepth)
+			if !ok {
+				return nil, getDocumentGraphOut{}, fmt.Errorf("root_document_id %d not found in project %d graph (it may not exist, belong to another project, or be excluded as outdated)", in.RootDocumentID, in.ProjectID)
+			}
+			graph = filtered
+		}
+
+		nodeDTOs := make([]documentGraphNodeDTO, 0, len(graph.Nodes))
+		for _, n := range graph.Nodes {
+			linked := make([]documentLinkedTaskDTO, 0, len(n.LinkedTasks))
+			for _, lt := range n.LinkedTasks {
+				linked = append(linked, documentLinkedTaskDTO{ID: lt.ID, Name: lt.Name})
+			}
+			nodeDTOs = append(nodeDTOs, documentGraphNodeDTO{
+				ID:          n.ID,
+				Title:       n.Title,
+				Kind:        n.Kind,
+				IsOutdated:  n.IsOutdated,
+				Tags:        toDocumentTagDTOs(n.Tags),
+				LinkedTasks: linked,
+				InDegree:    n.InDegree,
+				OutDegree:   n.OutDegree,
+			})
+		}
+		edgeDTOs := make([]documentGraphEdgeDTO, 0, len(graph.Edges))
+		for _, e := range graph.Edges {
+			edgeDTOs = append(edgeDTOs, documentGraphEdgeDTO{
+				ID:             e.ID,
+				FromDocumentID: e.FromDocument,
+				ToDocumentID:   e.ToDocument,
+				LinkType:       e.LinkType,
+				Label:          e.Label,
+			})
+		}
+
+		return nil, getDocumentGraphOut{
+			ProjectID:      in.ProjectID,
+			RootDocumentID: in.RootDocumentID,
+			Depth:          resolvedDepth,
+			Nodes:          nodeDTOs,
+			Edges:          edgeDTOs,
+			Chains:         discoverSequenceChains(graph.Nodes, graph.Edges),
+		}, nil
 	})
 }

@@ -26,6 +26,9 @@ const (
 	defaultDocumentSearchLimit = 20
 	maxDocumentSearchLimit     = 50
 	maxSearchMatchedHeadings   = 5
+	// Bounds relatedDocuments per search hit so hub documents can't inflate
+	// REST and MCP payloads.
+	maxSearchRelatedDocuments = 8
 )
 
 var (
@@ -51,9 +54,10 @@ var (
 )
 
 type DocumentService struct {
-	DocumentRepo *repos.DocumentRepo
-	ProjectRepo  *repos.ProjectRepo
-	TaskRepo     *repos.TaskRepo
+	DocumentRepo     *repos.DocumentRepo
+	DocumentLinkRepo *repos.DocumentLinkRepo
+	ProjectRepo      *repos.ProjectRepo
+	TaskRepo         *repos.TaskRepo
 }
 
 func validateDocumentBodyJSON(body string) error {
@@ -275,17 +279,40 @@ func (s *DocumentService) Search(opts models.DocumentSearchOptions) ([]models.Do
 		terms = []string{strings.TrimSpace(opts.Query)}
 	}
 
+	var neighborsByDoc map[int][]models.DocumentGraphNeighborRef
+	if len(rows) > 0 && s.DocumentLinkRepo != nil {
+		hitIDs := make([]int, len(rows))
+		for i, row := range rows {
+			hitIDs[i] = row.Document.ID
+		}
+		// One extra row per hit reveals whether the list was truncated.
+		neighborsByDoc, err = s.DocumentLinkRepo.LoadNeighborsForDocuments(hitIDs, opts.Filters.IncludeOutdated, maxSearchRelatedDocuments+1)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	results := make([]models.DocumentSearchResult, len(rows))
 	for i, row := range rows {
 		matched := []plate.Heading{}
 		if row.Document.Kind == "markdown" {
 			matched = plate.MatchHeadings(row.Markdown, terms, maxSearchMatchedHeadings)
 		}
+		related := neighborsByDoc[row.Document.ID]
+		if related == nil {
+			related = []models.DocumentGraphNeighborRef{}
+		}
+		truncated := len(related) > maxSearchRelatedDocuments
+		if truncated {
+			related = related[:maxSearchRelatedDocuments]
+		}
 		results[i] = models.DocumentSearchResult{
-			Document:        row.Document,
-			Score:           row.Score,
-			Snippet:         row.Snippet,
-			MatchedHeadings: matched,
+			Document:         row.Document,
+			Score:            row.Score,
+			Snippet:          row.Snippet,
+			MatchedHeadings:  matched,
+			RelatedDocuments: related,
+			RelatedTruncated: truncated,
 		}
 	}
 	return results, nil
@@ -784,7 +811,7 @@ func (s *DocumentService) UpdateFromMCP(docID int, input MCPDocumentUpdate) (*mo
 				return existingBody, existingMarkdown, false, nil
 			}
 			newMD := appendMarkdownText(existingMarkdown, extra)
-			newBody := plate.AppendMarkdown(existingBody, extra)
+			newBody := plate.AppendMarkdown(plate.BodyOrMarkdown(existingBody, existingMarkdown), extra)
 			return newBody, newMD, true, nil
 		}
 	}
