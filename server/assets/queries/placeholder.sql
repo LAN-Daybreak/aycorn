@@ -152,17 +152,30 @@ INSERT INTO document_tag (id, project, name, color) VALUES
 (3, 1, 'Legacy',       'amber');
 
 INSERT INTO document (id, project, title, kind, body, markdown, fileName, mime, fileSize, isOutdated, timeCreated, timeModified) VALUES
-(1, 1, 'Redesign Architecture', 'markdown', '[]', '# Redesign Architecture' || char(10) || char(10) || '## Overview' || char(10) || char(10) || 'Overview of the new frontend and API architecture.' || char(10) || char(10) || '## API Contracts' || char(10) || char(10) || 'REST endpoints and MCP tool conventions.', 'redesign-architecture.md', 'text/markdown', 148, 0, '2025-01-06T10:00:00Z', '2025-01-06T10:00:00Z'),
-(2, 1, 'Old Wireframe Notes',   'markdown', '[]', '# Old Wireframe Notes' || char(10) || char(10) || 'Superseded by v2 redesign.', 'old-wireframe-notes.md', 'text/markdown', 49, 1, '2025-01-04T08:00:00Z', '2025-01-04T08:00:00Z');
+(1, 1, 'Redesign Architecture', 'markdown', '[]', '# Redesign Architecture' || char(10) || char(10) || '## Overview' || char(10) || char(10) || 'Overview of the new frontend and API architecture. See [API Contracts Spec](/document/3) for endpoint schemas.' || char(10) || char(10) || '## API Contracts' || char(10) || char(10) || 'REST endpoints and MCP tool conventions.', 'redesign-architecture.md', 'text/markdown', 208, 0, '2025-01-06T10:00:00Z', '2025-01-06T10:00:00Z'),
+(2, 1, 'Old Wireframe Notes',   'markdown', '[]', '# Old Wireframe Notes' || char(10) || char(10) || 'Superseded by v2 redesign.', 'old-wireframe-notes.md', 'text/markdown', 49, 1, '2025-01-04T08:00:00Z', '2025-01-04T08:00:00Z'),
+(3, 1, 'API Contracts Spec',    'markdown', '[]', '# API Contracts Spec' || char(10) || char(10) || 'Detailed endpoint request/response contracts for [[Redesign Architecture]].', 'api-contracts-spec.md', 'text/markdown', 97, 0, '2025-01-06T11:00:00Z', '2025-01-06T11:00:00Z'),
+(4, 1, 'Rollout Checklist',     'markdown', '[]', '# Rollout Checklist' || char(10) || char(10) || 'Step-by-step release verification following the API Contracts Spec.', 'rollout-checklist.md', 'text/markdown', 88, 0, '2025-01-06T12:00:00Z', '2025-01-06T12:00:00Z');
 
 INSERT INTO document_tag_assignment (document, tag) VALUES
 (1, 1),
 (1, 2),
-(2, 3);
+(2, 3),
+(3, 2),
+(4, 1);
 
 -- Seed sample task-document links (migration 00018).
 -- Note: document_fts (migration 00019) is populated automatically by document_fts_ai on insert.
 INSERT INTO task_document (task, document, timeCreated) VALUES
 (1, 1, '2025-01-06T10:15:00Z'),
 (2, 1, '2025-01-06T10:35:00Z'),
-(1, 2, '2025-01-06T10:20:00Z');
+(1, 2, '2025-01-06T10:20:00Z'),
+(2, 3, '2025-01-06T11:15:00Z');
+
+-- Seed sample document knowledge-graph links (migration 00020).
+INSERT INTO document_link (fromDocument, toDocument, linkType, label, timeCreated) VALUES
+(1, 3, 'parent_child', '', '2025-01-06T11:05:00Z'),
+(1, 3, 'references',   '', '2025-01-06T11:05:00Z'),
+(3, 1, 'references',   '', '2025-01-06T11:05:00Z'),
+(3, 4, 'sequence',     '', '2025-01-06T12:05:00Z'),
+(1, 2, 'relates_to',   'supersedes', '2025-01-06T10:05:00Z');

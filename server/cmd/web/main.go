@@ -131,6 +131,7 @@ type app struct {
 	taskRelationshipService *services.TaskRelationshipService
 	attachmentService       *services.AttachmentService
 	documentService         *services.DocumentService
+	documentLinkService     *services.DocumentLinkService
 }
 
 func newApp(db *sql.DB) *app {
@@ -148,6 +149,7 @@ func newApp(db *sql.DB) *app {
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
 	attachmentRepo := &repos.AttachmentRepo{DB: db}
 	documentRepo := &repos.DocumentRepo{DB: db}
+	documentLinkRepo := &repos.DocumentLinkRepo{DB: db, DocumentRepo: documentRepo}
 
 	return &app{
 		db:              db,
@@ -198,9 +200,15 @@ func newApp(db *sql.DB) *app {
 			TaskRepo:       taskRepo,
 		},
 		documentService: &services.DocumentService{
-			DocumentRepo: documentRepo,
-			ProjectRepo:  projectRepo,
-			TaskRepo:     taskRepo,
+			DocumentRepo:     documentRepo,
+			DocumentLinkRepo: documentLinkRepo,
+			ProjectRepo:      projectRepo,
+			TaskRepo:         taskRepo,
+		},
+		documentLinkService: &services.DocumentLinkService{
+			DocumentLinkRepo: documentLinkRepo,
+			DocumentRepo:     documentRepo,
+			ProjectRepo:      projectRepo,
 		},
 	}
 }
@@ -243,7 +251,16 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 			return nil, "", err
 		}
 	}
+	versionBefore, err := goose.GetDBVersion(db)
+	if err != nil {
+		db.Close()
+		return nil, "", err
+	}
 	if err := goose.Up(db, "sql"); err != nil {
+		db.Close()
+		return nil, "", err
+	}
+	if err := backfillAfterMigrate(db, versionBefore); err != nil {
 		db.Close()
 		return nil, "", err
 	}
@@ -252,6 +269,22 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 		return nil, "", err
 	}
 	return db, dbPath, nil
+}
+
+// documentLinksMigration introduced document_link, whose auto-managed
+// 'references' rows are derived from content that SQL alone can't parse.
+const documentLinksMigration = 20
+
+// backfillAfterMigrate runs one-time data backfills for migrations that were
+// just applied (versionBefore is the schema version before goose.Up).
+func backfillAfterMigrate(db *sql.DB, versionBefore int64) error {
+	if versionBefore >= documentLinksMigration {
+		return nil
+	}
+	if err := repos.SyncAllDocumentReferences(db); err != nil {
+		return fmt.Errorf("backfill document references: %w", err)
+	}
+	return nil
 }
 
 func main() {

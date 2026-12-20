@@ -19,8 +19,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
+import { DocumentChainBar } from "@/features/documents/document-chain-bar";
 import { DocumentDetailsHeader } from "@/features/documents/document-details-header";
 import { DocumentLinkedTasksSection } from "@/features/documents/document-linked-tasks-section";
+import { DocumentLinksSection } from "@/features/documents/document-links-section";
 import { DocumentPdfPlaceholder } from "@/features/documents/document-pdf-placeholder";
 import {
   triggerDocumentDownload,
@@ -91,6 +93,14 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
     };
   }, [doc.id, doc.kind, editorReady]);
 
+  const handleNavigateDocument = async (targetDocId: number) => {
+    await flushPendingSaves(titleRef.current);
+    await navigate({
+      to: "/document/$documentId",
+      params: { documentId: String(targetDocId) },
+    });
+  };
+
   const handleToggleOutdated = () => {
     updateMetadata.mutate({
       documentId: doc.id,
@@ -131,6 +141,18 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
               projectId={doc.project}
               documentId={doc.id}
               linkedTasks={doc.linkedTasks}
+            />
+            <DocumentChainBar
+              projectId={doc.project}
+              documentId={doc.id}
+              onBeforeNavigate={() => flushPendingSaves(titleRef.current)}
+              onNavigateDocument={handleNavigateDocument}
+            />
+            <DocumentLinksSection
+              projectId={doc.project}
+              documentId={doc.id}
+              onBeforeMutate={() => flushPendingSaves(titleRef.current)}
+              onNavigateDocument={handleNavigateDocument}
             />
           </div>
 

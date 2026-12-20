@@ -21,6 +21,7 @@ type Deps struct {
 	TaskTypeService         *services.TaskTypeService
 	TaskRelationshipService *services.TaskRelationshipService
 	DocumentService         *services.DocumentService
+	DocumentLinkService     *services.DocumentLinkService
 }
 
 // NewServer builds an MCP server instance registered with all Aycorn tools.
@@ -37,7 +38,7 @@ func NewServer(deps Deps) *mcp.Server {
 		Title:   "Aycorn Task Manager",
 		Version: version,
 	}, &mcp.ServerOptions{
-		Instructions: "Aycorn is a personal task manager organized as project -> checklist -> task, with project-scoped Markdown/PDF documents that can be tagged and linked to tasks. Call list_projects or get_project first to discover project IDs, checklist IDs, and stage IDs. Use search_documents, list_documents, and get_document (with optional section_slug) to inspect project documentation; outdated documents are excluded from listing/search by default and carry explicit warnings when accessed.",
+		Instructions: "Aycorn is a personal task manager organized as project -> checklist -> task, with project-scoped Markdown/PDF documents that can be tagged, linked to tasks, and connected into a knowledge graph (sequence chains, parent_child sub-documents, auto-synced references, and relates_to links). Call list_projects or get_project first to discover project IDs, checklist IDs, and stage IDs. Use search_documents, list_documents, get_document (with optional section_slug), get_document_links, and get_document_graph to navigate project documentation; outdated documents are excluded from listing/search/graph by default and carry explicit warnings when accessed.",
 	})
 
 	registerTools(server, deps)
