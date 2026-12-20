@@ -12,9 +12,11 @@ import { TaskPropertiesCollapsible } from "@/features/task/task-properties-colla
 
 export default function TaskEditorDrawer({
   children,
+  autoFocus = false,
   onOpenChange = () => {},
 }: {
   children: React.ReactNode;
+  autoFocus?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
   const isMobile = useIsMobile();
@@ -48,6 +50,7 @@ export default function TaskEditorDrawer({
 
   return (
     <Drawer
+      autoFocus={autoFocus}
       handleOnly={!isMobile}
       repositionInputs={!isMobile}
       direction={isMobile ? "bottom" : "right"}

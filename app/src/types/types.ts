@@ -141,6 +141,14 @@ export type ProjectDetails = {
   Stages: Stage[];
   Checklists: ChecklistDetails[];
   Tasks: ChecklistTask[];
+  TaskLinks: ProjectTaskLink[];
+};
+
+export type ProjectTaskLink = {
+  FromTask: number;
+  ToTask: number;
+  Behavior: "subtask" | "blocking";
+  IsDone: boolean;
 };
 
 export const RELATIONSHIP_BEHAVIORS = ["blocking", "subtask", "link"] as const;

@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { ProjectContext } from "@/contexts/project-context";
 import { TaskContext } from "@/contexts/task-context";
 import type {
   BulkResult,
@@ -52,44 +53,36 @@ export function useTaskRelationshipsQuery(taskId: number) {
 export function useSubtaskProgress(
   taskId: number,
 ): { done: number; total: number } | null {
-  const { data } = useTaskRelationshipsQuery(taskId);
-  if (!data) return null;
-  const subtasks = data.filter(
-    (rel) => rel.Type.Behavior === "subtask" && rel.Direction === "to",
-  );
-  if (subtasks.length === 0) return null;
-  return {
-    done: subtasks.filter((rel) => rel.Other.IsDone).length,
-    total: subtasks.length,
-  };
+  const summary = useContext(ProjectContext).TaskLinks.get(taskId);
+  return summary?.total ? summary : null;
 }
 
 export function useUnresolvedBlockerCount(taskId: number) {
-  const { data } = useTaskRelationshipsQuery(taskId);
-  if (!data) return 0;
-  return data.filter(
-    (rel) =>
-      rel.Type.Behavior === "blocking" &&
-      rel.Direction === "to" &&
-      !rel.Other.IsDone,
-  ).length;
+  return useContext(ProjectContext).TaskLinks.get(taskId)?.blockers ?? 0;
 }
 
-export function useCreateTaskRelationshipMutation() {
+const useInvalidateRelationships = () => {
   const queryClient = useQueryClient();
+  return (taskIds: number[]) => {
+    queryClient.invalidateQueries({ queryKey: ["projectDetails"] });
+    for (const id of taskIds) {
+      queryClient.invalidateQueries({ queryKey: ["taskRelationships", id] });
+    }
+  };
+};
+
+export function useCreateTaskRelationshipMutation() {
+  const invalidate = useInvalidateRelationships();
   return useMutation({
     mutationFn: (input: { fromTaskId: number; toTaskId: number; typeId: number }) =>
       apiVoid("/api/task-relationship", { method: "POST", body: input }),
-    onSuccess: (_data, input) => {
-      queryClient.invalidateQueries({ queryKey: ["taskRelationships", input.fromTaskId] });
-      queryClient.invalidateQueries({ queryKey: ["taskRelationships", input.toTaskId] });
-    },
+    onSuccess: (_data, input) => invalidate([input.fromTaskId, input.toTaskId]),
     onError: (err) => toast.error(err.message || "Failed to add relationship."),
   });
 }
 
 export function useBulkCreateTaskRelationshipsMutation() {
-  const queryClient = useQueryClient();
+  const invalidate = useInvalidateRelationships();
   return useMutation({
     mutationFn: (input: {
       typeId: number;
@@ -101,17 +94,13 @@ export function useBulkCreateTaskRelationshipsMutation() {
         method: "POST",
         body: input,
       }),
-    onSuccess: (_result, input) => {
-      for (const id of [...input.taskIds, input.targetTaskId]) {
-        queryClient.invalidateQueries({ queryKey: ["taskRelationships", id] });
-      }
-    },
+    onSuccess: (_data, input) => invalidate([...input.taskIds, input.targetTaskId]),
     onError: (err) => toast.error(err.message || "Failed to add relationships."),
   });
 }
 
 export function useDeleteTaskRelationshipMutation() {
-  const queryClient = useQueryClient();
+  const invalidate = useInvalidateRelationships();
   const { state: task } = useContext(TaskContext);
 
   return useMutation({
@@ -119,10 +108,7 @@ export function useDeleteTaskRelationshipMutation() {
       apiVoid(`/api/task-relationship/${input.relationshipId}`, {
         method: "DELETE",
       }),
-    onSuccess: (_data, input) => {
-      queryClient.invalidateQueries({ queryKey: ["taskRelationships", task.ID] });
-      queryClient.invalidateQueries({ queryKey: ["taskRelationships", input.otherTaskId] });
-    },
+    onSuccess: (_data, input) => invalidate([task.ID, input.otherTaskId]),
     onError: (err) => toast.error(err.message || "Failed to remove relationship."),
   });
 }

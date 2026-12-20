@@ -99,7 +99,11 @@ function RouteComponent() {
   }
 
   return (
-    <ProjectProvider key={parsedProjectId} defaultState={data.Project}>
+    <ProjectProvider
+      key={parsedProjectId}
+      defaultState={data.Project}
+      taskLinks={data.TaskLinks}
+    >
       <Page>
         <ProjectPageHeader />
         <PageContent>

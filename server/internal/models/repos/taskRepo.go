@@ -105,6 +105,23 @@ func (repo *TaskRepo) InProject(projectId int, taskFilters *TaskFilters) ([]mode
 	return queryRows(repo.DB, scanChecklistTask, query, args...)
 }
 
+// Keep progress and blocker counts independent of task filters. The list only
+// nests links whose two endpoints are visible. Oldest links take precedence.
+func (repo *TaskRepo) ProjectTaskLinks(projectID int) ([]models.ProjectTaskLink, error) {
+	return queryRows(repo.DB, func(s rowScanner, link *models.ProjectTaskLink) error {
+		return s.Scan(&link.FromTask, &link.ToTask, &link.Behavior, &link.IsDone)
+	}, `
+		SELECT r.fromTask, r.toTask, rt.behavior, s.type = 'done'
+		  FROM task_relationship r
+		  JOIN task_relationship_type rt ON rt.id = r.relationshipType
+		  JOIN task target ON target.id = r.toTask
+		  JOIN checklist c ON c.id = target.checklist
+		  JOIN task source ON source.id = r.fromTask
+		  JOIN stage s ON s.id = source.stage
+		 WHERE c.project = ? AND rt.behavior IN ('subtask', 'blocking')
+		 ORDER BY r.id`, projectID)
+}
+
 func insertTaskAssigneesInTx(tx *sql.Tx, taskID int64, assignees []string) error {
 	if len(assignees) == 0 {
 		return nil

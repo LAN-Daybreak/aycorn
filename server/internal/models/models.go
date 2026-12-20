@@ -162,6 +162,14 @@ type TaskRelationshipsResult struct {
 	Relationships []TaskRelationship `json:"Relationships"`
 }
 
+// ProjectTaskLink is the subset of an incoming relationship used by task cards.
+type ProjectTaskLink struct {
+	FromTask int
+	ToTask   int
+	Behavior string
+	IsDone   bool
+}
+
 type BulkResult struct {
 	Success int `json:"success"`
 	Failed  int `json:"failed"`

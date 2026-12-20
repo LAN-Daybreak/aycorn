@@ -1,4 +1,4 @@
-import React, { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -13,12 +13,11 @@ import {
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
-  arrayMove,
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { ItemGroup, ItemSeparator } from "@/components/ui/item";
+import { ItemGroup } from "@/components/ui/item";
 import { ProjectContext } from "@/contexts/project-context";
 import { useProjectMutation } from "@/features/projects/queries/useProjects";
 import { ViewHeaderControls } from "@/features/projects/details/views/view-header-controls";
@@ -27,9 +26,14 @@ import {
   sortListTasks,
   type ListSortState,
 } from "@/features/projects/details/views/listView/list-sort";
+import {
+  buildListRows,
+  reorderListRows,
+} from "@/features/projects/details/views/listView/list-hierarchy";
 import { ListColumnHeader } from "@/features/projects/details/views/listView/list-view/list-column-header";
 import { ListSortDropdown } from "@/features/projects/details/views/listView/list-view/list-sort-dropdown";
 import { ListViewRow } from "@/features/projects/details/views/listView/list-view/list-view-row";
+import { useCollapsedIds } from "@/hooks/useCollapsedIds";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useSharedSelection } from "@/hooks/useSelection";
 import type { ChecklistTask } from "@/types/types";
@@ -39,9 +43,19 @@ export function ListView({
 }: {
   setTaskDrawerOpen: (open: boolean) => void;
 }) {
-  const { Project, Tasks, Stages, Checklists } = useContext(ProjectContext);
+  const { Project, Tasks, TaskLinks, Stages, Checklists } =
+    useContext(ProjectContext);
   const { reorderTasks } = useProjectMutation(Project.ID);
-  const { getItemProps, wrapDragStart, wrapDragEnd } = useSharedSelection();
+  const {
+    getItemProps,
+    wrapDragStart,
+    wrapDragEnd,
+    selectedIds,
+    setSelectedIds,
+  } = useSharedSelection();
+  const { collapsedIds, toggle } = useCollapsedIds(
+    `aycorn.project.${Project.ID}.collapsedTasks`,
+  );
 
   const [rawSort, setRawSort] = useLocalStorage<ListSortState>(
     `aycorn.project.${Project.ID}.listSort`,
@@ -72,7 +86,7 @@ export function ListView({
     [Stages],
   );
 
-  const displayedTasks = useMemo(
+  const sortedTasks = useMemo(
     () =>
       isManualOrder
         ? manualTasks
@@ -80,6 +94,22 @@ export function ListView({
     [isManualOrder, manualTasks, sort, stagesById],
   );
 
+  const [editingId, setEditingId] = useState<number>();
+  const rows = useMemo(
+    () => buildListRows(sortedTasks, TaskLinks, collapsedIds, editingId),
+    [sortedTasks, TaskLinks, collapsedIds, editingId],
+  );
+  const visibleIds = useMemo(() => rows.map(({ task }) => task.ID), [rows]);
+
+  // Bulk actions must never include a hidden descendant.
+  useEffect(() => {
+    if (!selectedIds.size) return;
+    const visible = new Set(visibleIds.map(String));
+    const next = new Set([...selectedIds].filter((id) => visible.has(id)));
+    if (next.size !== selectedIds.size) setSelectedIds(next);
+  }, [visibleIds, selectedIds, setSelectedIds]);
+
+  const grouped = rows.some((row) => row.expanded !== undefined);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, {
@@ -90,7 +120,10 @@ export function ListView({
     }),
   );
 
-  const persistOrder = (next: ChecklistTask[]) => {
+  const move = (ids: Set<number>, over: Over | null) => {
+    if (!isManualOrder || !over) return;
+    const next = reorderListRows(manualTasks, rows, ids, Number(over.id));
+    if (next.every((task, i) => task === manualTasks[i])) return;
     setDragOrder({ base: Tasks, items: next });
     reorderTasks.mutate(
       next.map((t) => t.ID),
@@ -101,53 +134,9 @@ export function ListView({
   const handleDragStart = wrapDragStart(() => {});
 
   const handleDragEnd = wrapDragEnd(
-    (e: DragEndEvent) => {
-      if (!isManualOrder) return;
-      const { active, over } = e;
-      if (!over || active.id === over.id) return;
-
-      const oldIndex = manualTasks.findIndex((t) => t.ID === Number(active.id));
-      const newIndex = manualTasks.findIndex((t) => t.ID === Number(over.id));
-      if (oldIndex === -1 || newIndex === -1) return;
-
-      persistOrder(arrayMove(manualTasks, oldIndex, newIndex));
-    },
-    (ids: Set<string>, over: Over | null) => {
-      if (!isManualOrder || !over) return;
-      const overId = Number(over.id);
-      const selectedSet = new Set(Array.from(ids).map(Number));
-
-      const block = manualTasks.filter((t) => selectedSet.has(t.ID));
-      const remaining = manualTasks.filter((t) => !selectedSet.has(t.ID));
-      if (block.length === 0) return;
-
-      const anchorIdx = manualTasks.findIndex((t) => t.ID === overId);
-      let beforeId: number | null = null;
-      if (anchorIdx !== -1) {
-        if (selectedSet.has(overId)) {
-          for (let i = anchorIdx + 1; i < manualTasks.length; i++) {
-            if (!selectedSet.has(manualTasks[i].ID)) {
-              beforeId = manualTasks[i].ID;
-              break;
-            }
-          }
-        } else {
-          beforeId = overId;
-        }
-      }
-
-      const insertIdx =
-        beforeId === null
-          ? remaining.length
-          : remaining.findIndex((t) => t.ID === beforeId);
-
-      const next = [
-        ...remaining.slice(0, insertIdx),
-        ...block,
-        ...remaining.slice(insertIdx),
-      ];
-      persistOrder(next);
-    },
+    ({ active, over }: DragEndEvent) =>
+      move(new Set([Number(active.id)]), over),
+    (ids, over) => move(new Set(Array.from(ids, Number)), over),
   );
 
   return (
@@ -163,7 +152,7 @@ export function ListView({
         }
       />
 
-      {(displayedTasks.length > 0 || sort !== null) && (
+      {(rows.length > 0 || sort !== null) && (
         <ListColumnHeader
           sort={sort}
           onSortChange={setRawSort}
@@ -172,7 +161,7 @@ export function ListView({
       )}
 
       <div className="h-full min-h-0 overflow-auto">
-        {displayedTasks.length > 0 ? (
+        {rows.length > 0 ? (
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -181,22 +170,25 @@ export function ListView({
             onDragEnd={handleDragEnd}
           >
             <SortableContext
-              items={displayedTasks.map((t) => t.ID)}
+              items={visibleIds}
               strategy={verticalListSortingStrategy}
               disabled={!isManualOrder}
             >
               <ItemGroup className="h-fit box-border rounded-md overflow-visible p-1">
-                {displayedTasks.map((task, i) => (
-                  <React.Fragment key={task.ID}>
-                    <ListViewRow
-                      task={task}
-                      stage={stagesById.get(task.Stage)}
-                      showChecklist={showChecklist}
-                      sortable={isManualOrder}
-                      getItemProps={getItemProps}
-                    />
-                    {displayedTasks.length - 1 !== i && <ItemSeparator />}
-                  </React.Fragment>
+                {rows.map((row) => (
+                  <ListViewRow
+                    key={row.task.ID}
+                    row={row}
+                    onToggle={() => toggle(row.task.ID)}
+                    onDrawerOpenChange={(open) =>
+                      setEditingId(open ? row.task.ID : undefined)
+                    }
+                    grouped={grouped}
+                    stage={stagesById.get(row.task.Stage)}
+                    showChecklist={showChecklist}
+                    sortable={isManualOrder}
+                    getItemProps={getItemProps}
+                  />
                 ))}
               </ItemGroup>
             </SortableContext>
