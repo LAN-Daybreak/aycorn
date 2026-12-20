@@ -5,24 +5,34 @@ import type { PlateElementProps } from "platejs/react";
 import { getLinkAttributes } from "@platejs/link";
 import { PlateElement } from "platejs/react";
 
-import { parseDocumentLinkHref } from "@/features/editor/document-headings";
+import {
+  buildDocumentLinkHref,
+  parseDocumentLinkHref,
+} from "@/features/editor/document-headings";
 import { useDocumentLinkContext } from "@/features/editor/document-link-context";
 import { cn } from "@/lib/utils";
 
 export function LinkElement(props: PlateElementProps<TLinkElement>) {
-  const { openDocumentLink } = useDocumentLinkContext();
+  const { activeDocumentId, openDocumentLink } = useDocumentLinkContext();
   const linkAttrs = getLinkAttributes(props.editor, props.element);
-  const href = typeof linkAttrs.href === "string" ? linkAttrs.href : undefined;
+  const rawHref = typeof linkAttrs.href === "string" ? linkAttrs.href : undefined;
+  // A document can be open in a drawer on another page.
+  const href =
+    activeDocumentId && rawHref?.startsWith("#") && rawHref.length > 1
+      ? buildDocumentLinkHref(activeDocumentId) + rawHref
+      : rawHref;
   const docTarget = openDocumentLink ? parseDocumentLinkHref(href) : null;
 
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!docTarget || !openDocumentLink) return;
-    // Allow Ctrl/Cmd/Shift/Alt+click and middle-click to open normally in a new tab.
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-      return;
-    }
+    if (e.altKey || e.shiftKey || e.button > 1) return;
     e.preventDefault();
     e.stopPropagation();
+    // Browsers suppress native link activation inside contentEditable.
+    if (e.metaKey || e.ctrlKey || e.button === 1) {
+      window.open(e.currentTarget.href, "_blank", "noopener,noreferrer");
+      return;
+    }
     openDocumentLink(docTarget.documentId, docTarget.headingSlug);
   };
 
@@ -37,7 +47,9 @@ export function LinkElement(props: PlateElementProps<TLinkElement>) {
       attributes={{
         ...props.attributes,
         ...linkAttrs,
+        href,
         onClick: handleClick,
+        onAuxClick: handleClick,
         onMouseOver: (e) => {
           e.stopPropagation();
         },
