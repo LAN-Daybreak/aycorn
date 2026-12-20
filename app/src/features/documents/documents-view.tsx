@@ -153,6 +153,7 @@ export function DocumentsView({ projectId }: { projectId: number }) {
   return (
     <div
       ref={containerRef}
+      data-no-drag-select={displayMode === "graph" ? "" : undefined}
       className={cn(
         "relative flex h-full min-h-0 flex-col gap-3 rounded-lg border-2 border-transparent transition-colors",
         isDragOver && "border-dashed border-ring bg-accent/30",

@@ -106,9 +106,9 @@ export const useSelection = ({
   const handleBeforeStart = useCallback((e: SelectionEvent): boolean | void => {
     const target = e.event?.target;
     if (!(target instanceof Element)) return;
-    // Checkboxes own their own toggle; letting viselect treat the press as a
-    // single tap would toggle the item a second time.
-    if (target.closest("[role='checkbox']")) return false;
+    // Checkboxes handle their own taps, and interactive canvases own their
+    // drag gestures even when a selection modifier is held.
+    if (target.closest("[role='checkbox'], [data-no-drag-select]")) return false;
     const native = e.event;
     const modifierHeld =
       !!native && hasModifier(native as unknown as PointerEvent);
