@@ -1,4 +1,5 @@
 import type React from "react";
+import { useEffect } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,9 +11,22 @@ import {
 } from "@/components/ui/card";
 import { LoginPage } from "@/features/auth/login-page";
 import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
+import {
+  DEFAULT_COLOR_THEME,
+  applyColorTheme,
+  syncUserColorTheme,
+} from "@/features/theme/theme-registry";
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const { data: user, isPending, isError, refetch } = useAuthMeQuery();
+
+  useEffect(() => {
+    if (user) {
+      syncUserColorTheme(user.theme);
+    } else if (!isPending && !isError) {
+      applyColorTheme(DEFAULT_COLOR_THEME);
+    }
+  }, [user, isPending, isError]);
 
   if (isPending) {
     return (

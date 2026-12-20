@@ -94,7 +94,12 @@ export function PageTitle({
 
 export type Crumb =
   | string
-  | { label: string; to?: string; params?: Record<string, string> };
+  | {
+      label: string;
+      to?: string;
+      params?: Record<string, string>;
+      search?: Record<string, unknown>;
+    };
 
 export function PageHeader({
   breadcrumb = [],
@@ -141,7 +146,11 @@ export function PageHeader({
                         return (
                           <DropdownMenuItem key={item.label} asChild>
                             {item.to ? (
-                              <Link to={item.to as string} params={item.params}>
+                              <Link
+                                to={item.to as string}
+                                params={item.params}
+                                search={item.search}
+                              >
                                 {item.label}
                               </Link>
                             ) : (
@@ -166,7 +175,11 @@ export function PageHeader({
                   >
                     {!isLast && item.to ? (
                       <BreadcrumbLink asChild>
-                        <Link to={item.to as string} params={item.params}>
+                        <Link
+                          to={item.to as string}
+                          params={item.params}
+                          search={item.search}
+                        >
                           {item.label}
                         </Link>
                       </BreadcrumbLink>

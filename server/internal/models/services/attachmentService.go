@@ -30,17 +30,25 @@ type AttachmentService struct {
 	TaskRepo       *repos.TaskRepo
 }
 
-func (s *AttachmentService) Create(taskID int, data []byte) (*models.Attachment, error) {
+func validateImageAttachment(data []byte) (string, error) {
 	if len(data) == 0 {
-		return nil, ErrEmptyAttachment
+		return "", ErrEmptyAttachment
 	}
 	if len(data) > MaxAttachmentBytes {
-		return nil, ErrAttachmentTooLarge
+		return "", ErrAttachmentTooLarge
 	}
 
 	mime := http.DetectContentType(data)
 	if !allowedAttachmentMimes[mime] {
-		return nil, ErrUnsupportedAttachmentType
+		return "", ErrUnsupportedAttachmentType
+	}
+	return mime, nil
+}
+
+func (s *AttachmentService) Create(taskID int, data []byte) (*models.Attachment, error) {
+	mime, err := validateImageAttachment(data)
+	if err != nil {
+		return nil, err
 	}
 
 	if _, err := s.TaskRepo.FindOne(int64(taskID)); err != nil {

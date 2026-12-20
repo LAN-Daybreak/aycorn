@@ -11,7 +11,7 @@ type AuthRepo struct {
 }
 
 func scanUser(s rowScanner, u *models.User) error {
-	return s.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.CreatedAt)
+	return s.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.Theme, &u.CreatedAt)
 }
 
 func (r *AuthRepo) CreateUser(email, name, passwordHash string) (*models.User, error) {
@@ -26,11 +26,22 @@ func (r *AuthRepo) CreateUser(email, name, passwordHash string) (*models.User, e
 }
 
 func (r *AuthRepo) FindUserByEmail(email string) (*models.User, error) {
-	return queryOne(r.DB, scanUser, "SELECT id, email, name, password_hash, created_at FROM user WHERE email = ? COLLATE NOCASE LIMIT 1;", email)
+	return queryOne(r.DB, scanUser, "SELECT id, email, name, password_hash, COALESCE(theme, 'default'), created_at FROM user WHERE email = ? COLLATE NOCASE LIMIT 1;", email)
 }
 
 func (r *AuthRepo) FindUserByID(id int) (*models.User, error) {
-	return queryOne(r.DB, scanUser, "SELECT id, email, name, password_hash, created_at FROM user WHERE id = ?;", id)
+	return queryOne(r.DB, scanUser, "SELECT id, email, name, password_hash, COALESCE(theme, 'default'), created_at FROM user WHERE id = ?;", id)
+}
+
+func (r *AuthRepo) UpdateUserTheme(id int, theme string) (*models.User, error) {
+	n, err := execAffected(r.DB, "UPDATE user SET theme = ? WHERE id = ?;", theme, id)
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return r.FindUserByID(id)
 }
 
 func (r *AuthRepo) CountUsers() (int, error) {
@@ -45,8 +56,8 @@ func (r *AuthRepo) ListUserNames() ([]string, error) {
 
 func (r *AuthRepo) ListUsers() ([]models.User, error) {
 	return queryRows(r.DB, func(s rowScanner, u *models.User) error {
-		return s.Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt)
-	}, "SELECT id, email, name, created_at FROM user ORDER BY id;")
+		return s.Scan(&u.ID, &u.Email, &u.Name, &u.Theme, &u.CreatedAt)
+	}, "SELECT id, email, name, COALESCE(theme, 'default'), created_at FROM user ORDER BY id;")
 }
 
 // CreateSessionIfPasswordHashMatches inserts a session only if the user's

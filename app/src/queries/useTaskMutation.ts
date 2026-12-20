@@ -15,6 +15,7 @@ import {
   isUnchangedBy,
   toWireChanges,
 } from "@/features/task/shared/shared-task-type";
+import { invalidateTaskLinkedDocuments } from "@/features/documents/queries/useDocumentsQuery";
 import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
 import { parseTaskBody } from "@/queries/useTaskQuery";
 import { apiJson } from "@/utils/api";
@@ -36,10 +37,16 @@ const saveTask = async <T,>(isNewTask: boolean, task: Task): Promise<T> => {
   return result;
 };
 
-const invalidateQueries = (queryClient: QueryClient, projectId: number | null) => {
+const invalidateQueries = (
+  queryClient: QueryClient,
+  projectId: number | null,
+  { linkedDocuments }: { linkedDocuments: boolean },
+) => {
   if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
     return;
   }
+  // Documents embed linked-task names; a brand-new task has no links yet.
+  if (linkedDocuments) invalidateTaskLinkedDocuments(queryClient);
   // A cross-project surface has no single project to target, so every cached
   // project's details could be holding the task we just changed.
   queryClient.invalidateQueries({
@@ -163,7 +170,7 @@ export function useTaskMutation(projectId: number | null) {
       if (context && !isAuthSessionCurrent(queryClient, context.authEpoch)) {
         return;
       }
-      invalidateQueries(queryClient, projectId);
+      invalidateQueries(queryClient, projectId, { linkedDocuments: true });
     },
   });
 
@@ -172,12 +179,14 @@ export function useTaskMutation(projectId: number | null) {
       const created = await saveTask<ChecklistTask>(true, task);
       return { ...created, Body: parseTaskBody(created.Body) };
     },
-    onSuccess: () => invalidateQueries(queryClient, projectId),
+    onSuccess: () =>
+      invalidateQueries(queryClient, projectId, { linkedDocuments: false }),
   });
 
   const deleteTask = useMutation({
     mutationFn: (taskId: number) => apiJson(`/api/task/${taskId}`, { method: "DELETE" }),
-    onSuccess: () => invalidateQueries(queryClient, projectId),
+    onSuccess: () =>
+      invalidateQueries(queryClient, projectId, { linkedDocuments: true }),
   });
 
   const bulkUpdate = useMutation({
@@ -213,7 +222,7 @@ export function useTaskMutation(projectId: number | null) {
       if (context && !isAuthSessionCurrent(queryClient, context.authEpoch)) {
         return;
       }
-      invalidateQueries(queryClient, projectId);
+      invalidateQueries(queryClient, projectId, { linkedDocuments: true });
     },
   });
 
@@ -235,7 +244,8 @@ export function useTaskMutation(projectId: number | null) {
   const bulkDelete = useMutation({
     mutationFn: (taskIds: number[]) =>
       apiJson<BulkResult>("/api/task/bulk/delete", { method: "POST", body: taskIds, errorMessage: "Failed to delete tasks" }),
-    onSuccess: () => invalidateQueries(queryClient, projectId),
+    onSuccess: () =>
+      invalidateQueries(queryClient, projectId, { linkedDocuments: true }),
   });
 
   return { update, updateBody, create, deleteTask, bulkUpdate, bulkDelete };

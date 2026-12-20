@@ -131,7 +131,23 @@ func friendlyToolError(err error) error {
 		errors.Is(err, services.ErrNoOpenStage),
 		errors.Is(err, services.ErrInvalidDestinationStage),
 		errors.Is(err, services.ErrDuplicateRelationship),
-		errors.Is(err, services.ErrTypeNotFound):
+		errors.Is(err, services.ErrTypeNotFound),
+		errors.Is(err, services.ErrInvalidDocumentKind),
+		errors.Is(err, services.ErrInvalidDocumentTitle),
+		errors.Is(err, services.ErrInvalidDocumentBody),
+		errors.Is(err, services.ErrDocumentNotMarkdown),
+		errors.Is(err, services.ErrInvalidMarkdownEncoding),
+		errors.Is(err, services.ErrInvalidTagName),
+		errors.Is(err, services.ErrInvalidTagColor),
+		errors.Is(err, services.ErrInvalidTagIDs),
+		errors.Is(err, services.ErrDuplicateDocumentTag),
+		errors.Is(err, services.ErrDocumentTaskProjectMismatch),
+		errors.Is(err, services.ErrInvalidLinkedFilter),
+		errors.Is(err, services.ErrInvalidDocumentID),
+		errors.Is(err, services.ErrConflictingMarkdownUpdate),
+		errors.Is(err, services.ErrConflictingTagUpdate),
+		errors.Is(err, services.ErrInvalidTaskID),
+		errors.Is(err, services.ErrBulkLimitExceeded):
 		return err
 	case errors.Is(err, sql.ErrNoRows):
 		return errors.New("requested resource not found")
@@ -193,6 +209,7 @@ func registerTools(s *mcp.Server, deps Deps) {
 	registerMetadataTools(s, deps)
 	registerTaskTools(s, deps)
 	registerRelationshipTools(s, deps)
+	registerDocumentTools(s, deps)
 }
 
 func registerProjectTools(s *mcp.Server, deps Deps) {
@@ -645,15 +662,17 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 	}
 	type getTaskOut struct {
 		taskSummaryDTO
-		StageName     string                `json:"stage_name,omitempty"`
-		StageType     string                `json:"stage_type,omitempty"`
-		BodyMarkdown  string                `json:"body_markdown"`
-		BodyLossy     bool                  `json:"body_lossy"`
-		Relationships []taskRelationshipDTO `json:"relationships"`
+		StageName                string                  `json:"stage_name,omitempty"`
+		StageType                string                  `json:"stage_type,omitempty"`
+		BodyMarkdown             string                  `json:"body_markdown"`
+		BodyLossy                bool                    `json:"body_lossy"`
+		Relationships            []taskRelationshipDTO   `json:"relationships"`
+		LinkedDocuments          []taskLinkedDocumentDTO `json:"linked_documents"`
+		OutdatedDocumentsWarning string                  `json:"outdated_documents_warning,omitempty"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_task",
-		Description: "Get complete details for a task by ID, including its Markdown description, body_lossy flag (true when rich formatting like tables/images/colors would be lost by replacing body_markdown), stage metadata, and relationships.",
+		Description: "Get complete details for a task by ID, including its Markdown description, body_lossy flag (true when rich formatting like tables/images/colors would be lost by replacing body_markdown), stage metadata, relationships, and linked_documents (with outdated_documents_warning if any linked document is marked outdated).",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in getTaskIn) (*mcp.CallToolResult, getTaskOut, error) {
 		if in.TaskID <= 0 {
@@ -692,6 +711,35 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 			})
 		}
 
+		linkedDocs := []taskLinkedDocumentDTO{}
+		var outdatedNames []string
+		if deps.DocumentService != nil {
+			docs, err := deps.DocumentService.ListByTask(in.TaskID)
+			if err != nil {
+				return nil, getTaskOut{}, friendlyToolError(err)
+			}
+			linkedDocs = make([]taskLinkedDocumentDTO, 0, len(docs))
+			for _, d := range docs {
+				linkedDocs = append(linkedDocs, taskLinkedDocumentDTO{
+					ID:         d.ID,
+					Title:      d.Title,
+					Kind:       d.Kind,
+					IsOutdated: d.IsOutdated,
+					Tags:       toDocumentTagDTOs(d.Tags),
+				})
+				if d.IsOutdated {
+					outdatedNames = append(outdatedNames, fmt.Sprintf("%q (id=%d)", d.Title, d.ID))
+				}
+			}
+		}
+		var outdatedDocsWarning string
+		if len(outdatedNames) > 0 {
+			outdatedDocsWarning = fmt.Sprintf(
+				"WARNING: Linked document(s) %s are marked OUTDATED. Treat their contents as potentially stale and verify against current code or up-to-date documents before relying on them.",
+				strings.Join(outdatedNames, ", "),
+			)
+		}
+
 		var stageName, stageType string
 		if details, err := deps.ProjectService.GetProjectWorkflowSettings(task.ProjectID); err == nil {
 			for _, st := range details.Stages {
@@ -706,12 +754,14 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		bodyMD, bodyLossy := plate.ToMarkdownWithMeta(task.Body)
 
 		return nil, getTaskOut{
-			taskSummaryDTO: toTaskSummary(task.ChecklistTask, task.ProjectID, loc),
-			StageName:      stageName,
-			StageType:      stageType,
-			BodyMarkdown:   bodyMD,
-			BodyLossy:      bodyLossy,
-			Relationships:  relDTOs,
+			taskSummaryDTO:           toTaskSummary(task.ChecklistTask, task.ProjectID, loc),
+			StageName:                stageName,
+			StageType:                stageType,
+			BodyMarkdown:             bodyMD,
+			BodyLossy:                bodyLossy,
+			Relationships:            relDTOs,
+			LinkedDocuments:          linkedDocs,
+			OutdatedDocumentsWarning: outdatedDocsWarning,
 		}, nil
 	})
 
