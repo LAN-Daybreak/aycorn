@@ -361,16 +361,12 @@ func TestUpgradeBackfillsReferencesFromExistingContent(t *testing.T) {
 	byWiki := insert("By Wiki", "See [[target]].")
 	byID := insert("By ID", fmt.Sprintf("See [t](/document/%d).", target))
 
-	versionBefore, _ := goose.GetDBVersion(db)
-	if err := goose.Up(db, "sql"); err != nil {
-		t.Fatalf("goose Up: %v", err)
-	}
-	if err := backfillAfterMigrate(db, versionBefore); err != nil {
-		t.Fatalf("backfill: %v", err)
+	if err := migrateDB(db, "", false); err != nil {
+		t.Fatalf("upgrade: %v", err)
 	}
 	// Running again (already-upgraded DB) is a no-op.
-	if err := backfillAfterMigrate(db, documentLinksMigration); err != nil {
-		t.Fatalf("second backfill: %v", err)
+	if err := migrateDB(db, "", false); err != nil {
+		t.Fatalf("second upgrade: %v", err)
 	}
 
 	var n int

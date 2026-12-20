@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -174,12 +176,12 @@ func TestMigration00021PreservesExistingData(t *testing.T) {
 
 	// Verify session, project, task, document, tag, and link rows are all still present.
 	checks := map[string]int{
-		"SELECT COUNT(*) FROM session WHERE token_hash = 'tok-hash-1'":                 1,
-		"SELECT COUNT(*) FROM project WHERE id = 1 AND name = 'Existing Project'":      1,
-		"SELECT COUNT(*) FROM task WHERE id = 1 AND name = 'Preserve me'":              1,
-		"SELECT COUNT(*) FROM document WHERE id = 1 AND markdown = '# Kept intact'":    1,
-		"SELECT COUNT(*) FROM document_tag_assignment WHERE document = 1 AND tag = 1":  1,
-		"SELECT COUNT(*) FROM task_document WHERE task = 1 AND document = 1":           1,
+		"SELECT COUNT(*) FROM session WHERE token_hash = 'tok-hash-1'":                1,
+		"SELECT COUNT(*) FROM project WHERE id = 1 AND name = 'Existing Project'":     1,
+		"SELECT COUNT(*) FROM task WHERE id = 1 AND name = 'Preserve me'":             1,
+		"SELECT COUNT(*) FROM document WHERE id = 1 AND markdown = '# Kept intact'":   1,
+		"SELECT COUNT(*) FROM document_tag_assignment WHERE document = 1 AND tag = 1": 1,
+		"SELECT COUNT(*) FROM task_document WHERE task = 1 AND document = 1":          1,
 	}
 	for query, want := range checks {
 		var got int
@@ -199,5 +201,52 @@ func TestMigration00021PreservesExistingData(t *testing.T) {
 	testdb.NoErr(t, err)
 	if u2.Theme != models.DefaultTheme {
 		t.Fatalf("user 2 theme after user 1 update = %q, want %q", u2.Theme, models.DefaultTheme)
+	}
+}
+
+// Standalone themes builds recorded user.theme as 20 or 21. Neither shipped
+// the graph. Upgrading either one must also populate existing references.
+func TestUpgradeFromStandaloneThemes(t *testing.T) {
+	for _, version := range []int{20, 21} {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			db := testdb.Open(t, 19)
+			var path string
+			testdb.NoErr(t, db.QueryRow("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path))
+			_, _, _, _, project, _, _ := seedWorkflowAndProject(t, db, "Themes")
+			testdb.MustExec(t, db, `ALTER TABLE user ADD COLUMN theme TEXT NOT NULL DEFAULT 'default';`)
+			testdb.MustExec(t, db, `INSERT INTO goose_db_version(version_id, is_applied) VALUES (?, 1)`, version)
+			testdb.MustExec(t, db, `INSERT INTO user (email, name, password_hash, created_at, theme)
+				VALUES ('owner@example.invalid', 'Owner', 'hash', '2026-01-01T00:00:00Z', 'kiln')`)
+			testdb.MustExec(t, db, `INSERT INTO document (id, project, title, fileName, kind, mime, fileSize, markdown)
+				VALUES (1, ?, 'Spec', 'spec.md', 'markdown', 'text/markdown', 0, '# Spec'),
+				       (2, ?, 'Notes', 'notes.md', 'markdown', 'text/markdown', 0, 'See [[Spec]]')`, project, project)
+			testdb.NoErr(t, db.Close())
+
+			t.Setenv("AYCORN_DB", path)
+			for range 2 {
+				upgraded, _, err := openAndMigrateDB()
+				testdb.NoErr(t, err)
+				var theme string
+				testdb.NoErr(t, upgraded.QueryRow("SELECT theme FROM user WHERE email = 'owner@example.invalid'").Scan(&theme))
+				if theme != "kiln" {
+					t.Fatalf("saved theme changed to %q", theme)
+				}
+				var links, versions int
+				testdb.NoErr(t, upgraded.QueryRow(`SELECT COUNT(*) FROM document_link
+					WHERE fromDocument = 2 AND toDocument = 1 AND linkType = 'references'`).Scan(&links))
+				testdb.NoErr(t, upgraded.QueryRow(`SELECT COUNT(DISTINCT version_id) FROM goose_db_version
+					WHERE version_id IN (20, 21) AND is_applied`).Scan(&versions))
+				if links != 1 || versions != 2 {
+					t.Fatalf("got %d references and %d recorded migrations, want 1 and 2", links, versions)
+				}
+				assertForeignKeysClean(t, upgraded)
+				testdb.NoErr(t, upgraded.Close())
+			}
+			backups, err := filepath.Glob(filepath.Join(resolveBackupDir(path), "*-pre-v*.db"))
+			testdb.NoErr(t, err)
+			if len(backups) != 1 {
+				t.Fatalf("got %d pre-upgrade backups, want 1", len(backups))
+			}
+		})
 	}
 }
