@@ -1,15 +1,29 @@
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { TRange } from "platejs";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext } from "@/contexts/project-context";
-import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
+import { DocumentSectionPickerDialog } from "@/features/documents/document-section-picker-dialog";
+import { useTaskDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
+import { TaskDocumentDropOverlay } from "@/features/documents/task-document-drop-overlay";
+import { TaskDocumentSplitPane } from "@/features/documents/task-document-split-pane";
+import { useTaskDocumentDrop } from "@/features/documents/use-task-document-drop";
+import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
+import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
 import { TaskActionsMenu } from "@/features/task/header/task-actions-menu";
 import TaskTypeBadge from "@/features/task/properties/task-type-badge";
-import { WorkflowStageChip } from "@/features/workflows/shared/workflow-stage-chip";
-import { useTaskEditorActions } from "@/features/task/use-task-editor-actions";
 import { TaskPropertiesCollapsible } from "@/features/task/task-properties-collapsible";
+import { useTaskEditorActions } from "@/features/task/use-task-editor-actions";
+import { WorkflowStageChip } from "@/features/workflows/shared/workflow-stage-chip";
+import { cn } from "@/lib/utils";
+
+type OpenDocumentTarget = {
+  documentId: number;
+  headingSlug: string | null;
+  nonce: number;
+};
 
 export function TaskPage({ projectId }: { projectId: number }) {
   const {
@@ -21,6 +35,12 @@ export function TaskPage({ projectId }: { projectId: number }) {
     Stages,
   } = useContext(ProjectContext);
   const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const [openDoc, setOpenDoc] = useState<OpenDocumentTarget | null>(null);
+  const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
+  const savedSelectionRef = useRef<TRange | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const splitPaneRef = useRef<HTMLElement>(null);
+
   const {
     task,
     deleteTask,
@@ -30,6 +50,8 @@ export function TaskPage({ projectId }: { projectId: number }) {
     handleCopyAsMarkdown,
     handleCopyAsPlainText,
     handleEditorReady,
+    insertDocumentLink,
+    focusEditor,
   } = useTaskEditorActions(projectId);
 
   const { isPending, isFetching, data } = useProjectDetailsQuery(
@@ -37,6 +59,14 @@ export function TaskPage({ projectId }: { projectId: number }) {
     EMPTY_FILTERS,
     true,
   );
+  const { data: linkedDocuments = [] } = useTaskDocumentsQuery(task.ID);
+
+  const { isDragOver, dropZoneProps, attachDocumentFiles } =
+    useTaskDocumentDrop({
+      taskId: task.ID,
+      projectId,
+      containerRef,
+    });
 
   useEffect(() => {
     if (data && !isPending && !isFetching) {
@@ -48,6 +78,30 @@ export function TaskPage({ projectId }: { projectId: number }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, isFetching, isPending]);
+
+  const openDocumentLink = useCallback(
+    (documentId: number, headingSlug: string | null) => {
+      setOpenDoc((prev) => ({
+        documentId,
+        headingSlug,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    },
+    [],
+  );
+
+  const documentLinkContextValue = useMemo(
+    () => ({ openDocumentLink }),
+    [openDocumentLink],
+  );
+
+  // Below `lg` the pane stacks under the task body; bring it into view.
+  const openDocNonce = openDoc?.nonce;
+  useEffect(() => {
+    if (openDocNonce === undefined) return;
+    if (window.matchMedia("(min-width: 64rem)").matches) return;
+    splitPaneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [openDocNonce]);
 
   const stage = Stages.find((s) => s.ID === task.Stage);
 
@@ -74,44 +128,102 @@ export function TaskPage({ projectId }: { projectId: number }) {
   }
 
   return (
-    <div className="flex flex-col gap-2 w-full">
-      <TaskPropertiesCollapsible
-        task={task}
-        stage={stage}
-        open={propertiesOpen}
-        onOpenChange={setPropertiesOpen}
-        onTaskChange={handleTaskChanges}
-        contentClassName="my-2"
-        headerActions={
-          <TaskActionsMenu
-            task={task}
-            projectId={projectId}
-            onDelete={handleDelete}
-            onCopyAsMarkdown={handleCopyAsMarkdown}
-            onCopyAsPlainText={handleCopyAsPlainText}
-            isEditorReady={editorReady}
-            triggerClassName="shrink-0 self-start"
-          />
-        }
-        leadingBadges={
-          <>
-            <TaskTypeBadge type={task.Type} />
-            {stage && (
-              <WorkflowStageChip className="rounded-full" stage={stage} />
-            )}
-          </>
-        }
-      />
+    <DocumentLinkContext.Provider value={documentLinkContextValue}>
+      <div
+        ref={containerRef}
+        className={cn(
+          "relative w-full rounded-lg border-2 border-transparent transition-colors",
+          isDragOver && "border-dashed border-ring bg-accent/20",
+        )}
+        {...dropZoneProps}
+      >
+        {isDragOver && <TaskDocumentDropOverlay className="rounded-lg" />}
 
-      <RichEditor
-        key={task.ID}
+        <div
+          className={cn(
+            "w-full",
+            openDoc
+              ? "grid grid-cols-1 gap-4 lg:grid-cols-2 items-start"
+              : "flex flex-col gap-2",
+          )}
+        >
+          <div className="flex min-w-0 flex-col gap-2 w-full">
+            <TaskPropertiesCollapsible
+              task={task}
+              stage={stage}
+              open={propertiesOpen}
+              onOpenChange={setPropertiesOpen}
+              onTaskChange={handleTaskChanges}
+              contentClassName="my-2"
+              headerActions={
+                <TaskActionsMenu
+                  task={task}
+                  projectId={projectId}
+                  onDelete={handleDelete}
+                  onCopyAsMarkdown={handleCopyAsMarkdown}
+                  onCopyAsPlainText={handleCopyAsPlainText}
+                  isEditorReady={editorReady}
+                  triggerClassName="shrink-0 self-start"
+                />
+              }
+              leadingBadges={
+                <>
+                  <TaskTypeBadge type={task.Type} />
+                  {stage && (
+                    <WorkflowStageChip className="rounded-full" stage={stage} />
+                  )}
+                </>
+              }
+            />
+
+            <RichEditor
+              key={task.ID}
+              taskId={task.ID}
+              onDebounceChange={handleEditorValueChange}
+              onEditorReady={handleEditorReady}
+              onDropDocumentFiles={(files) => void attachDocumentFiles(files)}
+              onOpenDocumentSectionPicker={(sel) => {
+                savedSelectionRef.current = sel;
+                setSectionPickerOpen(true);
+              }}
+              debounceDuration={250}
+              initialValue={task.Body && task.Body.length > 0 ? task.Body : []}
+              className="px-2"
+            />
+          </div>
+
+          {openDoc && (
+            <TaskDocumentSplitPane
+              ref={splitPaneRef}
+              projectId={projectId}
+              documentId={openDoc.documentId}
+              headingSlug={openDoc.headingSlug}
+              scrollNonce={openDoc.nonce}
+              linkedDocuments={linkedDocuments}
+              onOpenDocument={openDocumentLink}
+              onInsertLink={(url, label) =>
+                insertDocumentLink(url, label, { focus: false })
+              }
+              onDropDocumentFiles={(files) => void attachDocumentFiles(files)}
+              onClose={() => setOpenDoc(null)}
+            />
+          )}
+        </div>
+      </div>
+
+      <DocumentSectionPickerDialog
         taskId={task.ID}
-        onDebounceChange={handleEditorValueChange}
-        onEditorReady={handleEditorReady}
-        debounceDuration={250}
-        initialValue={task.Body && task.Body.length > 0 ? task.Body : []}
-        className="px-2"
+        open={sectionPickerOpen}
+        onOpenChange={setSectionPickerOpen}
+        onSelectLink={(url, label) => {
+          insertDocumentLink(url, label, {
+            savedSelection: savedSelectionRef.current,
+            focus: false,
+          });
+          savedSelectionRef.current = null;
+        }}
+        onRestoreFocus={() => focusEditor(savedSelectionRef.current)}
       />
-    </div>
+    </DocumentLinkContext.Provider>
   );
 }

@@ -1,0 +1,173 @@
+/* Theme: Lamplight Atelier — warm vellum & espresso surfaces with cognac/brass accents and Newsreader headings. */
+
+:root[data-theme="lamplight-atelier"],
+[data-theme-preview="lamplight-atelier"] {
+  color-scheme: light;
+  --background: oklch(0.985 0.006 85);
+  --foreground: oklch(0.225 0.018 55);
+  --card: oklch(0.995 0.003 85);
+  --card-foreground: oklch(0.225 0.018 55);
+  --popover: oklch(0.995 0.003 85);
+  --popover-foreground: oklch(0.225 0.018 55);
+
+  --primary: oklch(0.485 0.115 52);
+  --primary-foreground: oklch(0.985 0.01 85);
+  --secondary: oklch(0.955 0.01 80);
+  --secondary-foreground: oklch(0.27 0.02 55);
+  --muted: oklch(0.955 0.009 80);
+  --muted-foreground: oklch(0.505 0.02 60);
+  --accent: oklch(0.945 0.016 78);
+  --accent-foreground: oklch(0.24 0.02 55);
+  --destructive: oklch(0.545 0.2 25);
+
+  --border: oklch(0.905 0.012 78);
+  --input: oklch(0.88 0.014 78);
+  --ring: oklch(0.62 0.11 62);
+  --radius: 0.625rem;
+
+  --chart-1: oklch(0.62 0.13 62);
+  --chart-2: oklch(0.58 0.14 35);
+  --chart-3: oklch(0.58 0.09 150);
+  --chart-4: oklch(0.55 0.09 245);
+  --chart-5: oklch(0.5 0.1 330);
+
+  --sidebar: oklch(0.968 0.01 82);
+  --sidebar-foreground: oklch(0.225 0.018 55);
+  --sidebar-primary: oklch(0.485 0.115 52);
+  --sidebar-primary-foreground: oklch(0.985 0.01 85);
+  --sidebar-accent: oklch(0.93 0.016 78);
+  --sidebar-accent-foreground: oklch(0.225 0.018 55);
+  --sidebar-border: oklch(0.905 0.012 78);
+  --sidebar-ring: oklch(0.62 0.11 62);
+
+  --brand: oklch(0.56 0.13 58);
+  --highlight: oklch(0.92 0.11 88);
+  --success: oklch(0.53 0.11 148);
+
+  --hljs-keyword: oklch(0.45 0.15 350);
+  --hljs-string: oklch(0.48 0.11 145);
+  --hljs-comment: oklch(0.55 0.02 65);
+  --hljs-number: oklch(0.5 0.13 50);
+  --hljs-title: oklch(0.44 0.13 265);
+  --hljs-built_in: oklch(0.47 0.09 210);
+  --hljs-attr: oklch(0.47 0.09 210);
+  --hljs-meta: oklch(0.5 0.08 30);
+  --hljs-type: oklch(0.5 0.11 85);
+}
+
+:root.dark[data-theme="lamplight-atelier"],
+.dark [data-theme-preview="lamplight-atelier"]:not(.light),
+[data-theme-preview="lamplight-atelier"].dark {
+  color-scheme: dark;
+  --background: oklch(0.175 0.01 60);
+  --foreground: oklch(0.935 0.012 80);
+  --card: oklch(0.21 0.011 60);
+  --card-foreground: oklch(0.935 0.012 80);
+  --popover: oklch(0.23 0.012 60);
+  --popover-foreground: oklch(0.935 0.012 80);
+
+  --primary: oklch(0.8 0.125 78);
+  --primary-foreground: oklch(0.22 0.035 60);
+  --secondary: oklch(0.27 0.012 60);
+  --secondary-foreground: oklch(0.935 0.012 80);
+  --muted: oklch(0.255 0.011 60);
+  --muted-foreground: oklch(0.725 0.018 75);
+  --accent: oklch(0.285 0.016 65);
+  --accent-foreground: oklch(0.95 0.01 80);
+  --destructive: oklch(0.68 0.19 25);
+
+  --border: oklch(0.93 0.03 80 / 9%);
+  --input: oklch(0.93 0.03 80 / 14%);
+  --ring: oklch(0.72 0.11 75);
+
+  --chart-1: oklch(0.8 0.125 78);
+  --chart-2: oklch(0.72 0.13 40);
+  --chart-3: oklch(0.74 0.09 150);
+  --chart-4: oklch(0.72 0.08 245);
+  --chart-5: oklch(0.7 0.1 330);
+
+  --sidebar: oklch(0.155 0.009 60);
+  --sidebar-foreground: oklch(0.935 0.012 80);
+  --sidebar-primary: oklch(0.8 0.125 78);
+  --sidebar-primary-foreground: oklch(0.22 0.035 60);
+  --sidebar-accent: oklch(0.245 0.013 62);
+  --sidebar-accent-foreground: oklch(0.95 0.01 80);
+  --sidebar-border: oklch(0.93 0.03 80 / 8%);
+  --sidebar-ring: oklch(0.72 0.11 75);
+
+  --brand: oklch(0.8 0.125 78);
+  --highlight: oklch(0.72 0.12 80);
+  --success: oklch(0.74 0.12 150);
+
+  --hljs-keyword: oklch(0.74 0.13 350);
+  --hljs-string: oklch(0.76 0.11 140);
+  --hljs-comment: oklch(0.62 0.02 70);
+  --hljs-number: oklch(0.78 0.12 55);
+  --hljs-title: oklch(0.76 0.1 265);
+  --hljs-built_in: oklch(0.76 0.09 205);
+  --hljs-attr: oklch(0.76 0.09 205);
+  --hljs-meta: oklch(0.72 0.08 35);
+  --hljs-type: oklch(0.82 0.11 88);
+}
+
+[data-theme="lamplight-atelier"] body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern", "calt";
+}
+
+[data-theme="lamplight-atelier"] .font-heading,
+[data-theme="lamplight-atelier"] h1.ce-placeholder,
+[data-theme-preview="lamplight-atelier"] .font-heading {
+  font-family: "Newsreader", "Iowan Old Style", Georgia, serif;
+  font-optical-sizing: auto;
+  letter-spacing: -0.012em;
+}
+
+[data-theme="lamplight-atelier"] .font-heading {
+  font-weight: 600;
+}
+
+[data-theme="lamplight-atelier"] [data-slate-editor] blockquote {
+  border-left-color: color-mix(in oklch, var(--brand) 70%, transparent);
+  color: color-mix(in oklch, var(--foreground) 82%, var(--muted-foreground));
+}
+
+[data-theme="lamplight-atelier"] [data-slate-editor] a {
+  text-decoration-color: color-mix(in oklch, var(--brand) 55%, transparent);
+  text-underline-offset: 0.18em;
+}
+
+[data-theme="lamplight-atelier"] ::selection {
+  background: color-mix(in oklch, var(--brand) 26%, transparent);
+}
+
+[data-theme="lamplight-atelier"] [data-slot="popover-content"],
+[data-theme="lamplight-atelier"] [data-slot="dropdown-menu-content"],
+[data-theme="lamplight-atelier"] [data-slot="dropdown-menu-sub-content"],
+[data-theme="lamplight-atelier"] [data-slot="select-content"],
+[data-theme="lamplight-atelier"] [data-slot="hover-card-content"],
+[data-theme="lamplight-atelier"] [data-slot="dialog-content"],
+[data-theme="lamplight-atelier"] [data-slot="alert-dialog-content"] {
+  box-shadow:
+    0 1px 2px oklch(0.3 0.04 55 / 6%),
+    0 8px 24px -6px oklch(0.3 0.04 55 / 14%);
+}
+
+.dark[data-theme="lamplight-atelier"] [data-slot="popover-content"],
+.dark[data-theme="lamplight-atelier"] [data-slot="dropdown-menu-content"],
+.dark[data-theme="lamplight-atelier"] [data-slot="dropdown-menu-sub-content"],
+.dark[data-theme="lamplight-atelier"] [data-slot="select-content"],
+.dark[data-theme="lamplight-atelier"] [data-slot="hover-card-content"],
+.dark[data-theme="lamplight-atelier"] [data-slot="dialog-content"],
+.dark[data-theme="lamplight-atelier"] [data-slot="alert-dialog-content"] {
+  box-shadow:
+    0 0 0 1px oklch(0.93 0.03 80 / 6%),
+    0 12px 32px -8px oklch(0 0 0 / 55%);
+}
+
+[data-theme="lamplight-atelier"] * {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
+}

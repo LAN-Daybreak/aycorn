@@ -63,6 +63,7 @@ function ImageElementInner(props: PlateElementProps<TImageElement>) {
                 src={element.url}
                 alt={typeof element.alt === "string" ? element.alt : ""}
                 loading="lazy"
+                referrerPolicy="no-referrer"
                 draggable={false}
                 onError={() => setFailedUrl(element.url)}
                 className={cn(

@@ -12,6 +12,7 @@ import {
   type NodeEntry,
   type Path,
   type TElement,
+  type TRange,
   KEYS,
   PathApi,
 } from "platejs";
@@ -188,4 +189,53 @@ export const getBlockType = (block: TElement) => {
   }
 
   return block.type;
+};
+
+/** Restores a caret saved before focus left the editor, if it still exists. */
+export const restoreEditorSelection = (
+  editor: PlateEditor,
+  savedSelection: TRange | null,
+) => {
+  if (
+    savedSelection &&
+    editor.api.hasPath(savedSelection.anchor.path) &&
+    editor.api.hasPath(savedSelection.focus.path)
+  ) {
+    editor.tf.select(savedSelection);
+  }
+};
+
+export type InsertDocumentLinkOptions = {
+  /** Caret saved before focus left the editor (e.g. for a picker dialog). */
+  savedSelection?: TRange | null;
+  /** Focus the editor afterwards; off when a modal still holds the focus trap. */
+  focus?: boolean;
+};
+
+export const insertDocumentLinkIntoEditor = (
+  editor: PlateEditor,
+  url: string,
+  label: string,
+  { savedSelection = null, focus = true }: InsertDocumentLinkOptions = {},
+) => {
+  editor.tf.withoutNormalizing(() => {
+    restoreEditorSelection(editor, savedSelection);
+    const linkNode = {
+      type: editor.getType(KEYS.link),
+      url,
+      children: [{ text: label }],
+    };
+    if (editor.selection) {
+      editor.tf.insertNodes([linkNode, { text: " " }], { select: true });
+    } else {
+      editor.tf.insertNodes(
+        {
+          type: editor.getType(KEYS.p),
+          children: [linkNode, { text: " " }],
+        },
+        { at: [editor.children.length], select: true },
+      );
+    }
+  });
+  if (focus) editor.tf.focus();
 };

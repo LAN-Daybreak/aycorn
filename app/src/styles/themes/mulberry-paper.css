@@ -1,0 +1,176 @@
+/* Theme: Mulberry Paper — warm paper & warm graphite with a single mulberry/heather accent. */
+
+:root[data-theme="mulberry-paper"],
+[data-theme-preview="mulberry-paper"] {
+  color-scheme: light;
+  --background: oklch(0.987 0.004 85);
+  --foreground: oklch(0.235 0.008 65);
+  --card: oklch(0.998 0.002 85);
+  --card-foreground: oklch(0.235 0.008 65);
+  --popover: oklch(0.998 0.002 85);
+  --popover-foreground: oklch(0.235 0.008 65);
+
+  --primary: oklch(0.41 0.1 335);
+  --primary-foreground: oklch(0.985 0.008 340);
+  --secondary: oklch(0.955 0.006 85);
+  --secondary-foreground: oklch(0.27 0.01 65);
+  --muted: oklch(0.962 0.005 85);
+  --muted-foreground: oklch(0.505 0.012 70);
+  --accent: oklch(0.948 0.007 85);
+  --accent-foreground: oklch(0.235 0.008 65);
+  --destructive: oklch(0.56 0.19 30);
+
+  --border: oklch(0.915 0.006 85);
+  --input: oklch(0.89 0.008 85);
+  --ring: oklch(0.62 0.1 335);
+  --radius: 0.625rem;
+
+  --chart-1: oklch(0.66 0.1 335);
+  --chart-2: oklch(0.5 0.12 335);
+  --chart-3: oklch(0.6 0.075 155);
+  --chart-4: oklch(0.55 0.08 255);
+  --chart-5: oklch(0.64 0.11 75);
+
+  --sidebar: oklch(0.972 0.005 85);
+  --sidebar-foreground: oklch(0.235 0.008 65);
+  --sidebar-primary: oklch(0.41 0.1 335);
+  --sidebar-primary-foreground: oklch(0.985 0.008 340);
+  --sidebar-accent: oklch(0.94 0.008 85);
+  --sidebar-accent-foreground: oklch(0.235 0.008 65);
+  --sidebar-border: oklch(0.915 0.006 85);
+  --sidebar-ring: oklch(0.62 0.1 335);
+
+  --brand: oklch(0.5 0.12 335);
+  --highlight: oklch(0.9 0.12 95);
+  --success: oklch(0.52 0.1 155);
+
+  --hljs-keyword: oklch(0.45 0.13 335);
+  --hljs-string: oklch(0.46 0.09 150);
+  --hljs-comment: oklch(0.54 0.012 80);
+  --hljs-number: oklch(0.52 0.13 55);
+  --hljs-title: oklch(0.45 0.12 255);
+  --hljs-built_in: oklch(0.48 0.08 205);
+  --hljs-attr: oklch(0.47 0.08 235);
+  --hljs-meta: oklch(0.5 0.03 70);
+  --hljs-type: oklch(0.5 0.1 95);
+
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --shadow-float:
+    0 0 0 1px oklch(0.235 0.008 65 / 3%),
+    0 2px 4px -1px oklch(0.235 0.008 65 / 5%),
+    0 12px 28px -8px oklch(0.235 0.008 65 / 14%);
+  --shadow-modal:
+    0 0 0 1px oklch(0.235 0.008 65 / 4%),
+    0 8px 16px -6px oklch(0.235 0.008 65 / 8%),
+    0 28px 64px -16px oklch(0.235 0.008 65 / 22%);
+}
+
+:root.dark[data-theme="mulberry-paper"],
+.dark [data-theme-preview="mulberry-paper"]:not(.light),
+[data-theme-preview="mulberry-paper"].dark {
+  color-scheme: dark;
+  --background: oklch(0.178 0.004 70);
+  --foreground: oklch(0.93 0.008 85);
+  --card: oklch(0.212 0.005 70);
+  --card-foreground: oklch(0.93 0.008 85);
+  --popover: oklch(0.228 0.005 70);
+  --popover-foreground: oklch(0.93 0.008 85);
+
+  --primary: oklch(0.8 0.07 320);
+  --primary-foreground: oklch(0.22 0.03 325);
+  --secondary: oklch(0.255 0.006 70);
+  --secondary-foreground: oklch(0.93 0.008 85);
+  --muted: oklch(0.24 0.005 70);
+  --muted-foreground: oklch(0.7 0.012 80);
+  --accent: oklch(0.265 0.007 70);
+  --accent-foreground: oklch(0.95 0.008 85);
+  --destructive: oklch(0.7 0.16 30);
+
+  --border: oklch(1 0.01 85 / 9%);
+  --input: oklch(1 0.01 85 / 14%);
+  --ring: oklch(0.68 0.1 320);
+
+  --chart-1: oklch(0.86 0.05 320);
+  --chart-2: oklch(0.74 0.1 322);
+  --chart-3: oklch(0.76 0.08 155);
+  --chart-4: oklch(0.72 0.08 255);
+  --chart-5: oklch(0.82 0.1 82);
+
+  --sidebar: oklch(0.158 0.004 70);
+  --sidebar-foreground: oklch(0.93 0.008 85);
+  --sidebar-primary: oklch(0.8 0.07 320);
+  --sidebar-primary-foreground: oklch(0.22 0.03 325);
+  --sidebar-accent: oklch(0.235 0.006 70);
+  --sidebar-accent-foreground: oklch(0.95 0.008 85);
+  --sidebar-border: oklch(1 0.01 85 / 8%);
+  --sidebar-ring: oklch(0.68 0.1 320);
+
+  --brand: oklch(0.76 0.09 320);
+  --highlight: oklch(0.86 0.12 92);
+  --success: oklch(0.78 0.1 155);
+
+  --hljs-keyword: oklch(0.78 0.1 325);
+  --hljs-string: oklch(0.8 0.09 145);
+  --hljs-comment: oklch(0.62 0.012 80);
+  --hljs-number: oklch(0.82 0.1 65);
+  --hljs-title: oklch(0.8 0.09 250);
+  --hljs-built_in: oklch(0.8 0.08 200);
+  --hljs-attr: oklch(0.82 0.06 225);
+  --hljs-meta: oklch(0.72 0.03 75);
+  --hljs-type: oklch(0.84 0.09 95);
+
+  --shadow-float:
+    inset 0 1px 0 oklch(1 0.01 85 / 5%),
+    0 0 0 1px oklch(0 0 0 / 35%),
+    0 12px 32px -8px oklch(0 0 0 / 55%);
+  --shadow-modal:
+    inset 0 1px 0 oklch(1 0.01 85 / 6%),
+    0 0 0 1px oklch(0 0 0 / 40%),
+    0 28px 72px -16px oklch(0 0 0 / 70%);
+}
+
+[data-theme="mulberry-paper"] body {
+  font-feature-settings: "kern", "liga", "calt";
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+[data-theme="mulberry-paper"] ::selection {
+  background-color: color-mix(in oklch, var(--brand) 24%, transparent);
+}
+
+[data-theme="mulberry-paper"] [data-slate-editor] blockquote {
+  border-left-color: color-mix(in oklch, var(--brand) 45%, var(--border));
+}
+
+[data-theme="mulberry-paper"] [data-slate-editor] h1 {
+  font-weight: 600;
+  letter-spacing: -0.028em;
+}
+
+[data-theme="mulberry-paper"] [data-slate-editor] a {
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in oklch, var(--primary) 40%, transparent);
+  transition: text-decoration-color 150ms ease;
+}
+
+[data-theme="mulberry-paper"] [data-slate-editor] a:hover {
+  text-decoration-color: var(--primary);
+}
+
+[data-theme="mulberry-paper"] [data-slot="popover-content"],
+[data-theme="mulberry-paper"] [data-slot="dropdown-menu-content"],
+[data-theme="mulberry-paper"] [data-slot="dropdown-menu-sub-content"],
+[data-theme="mulberry-paper"] [data-slot="select-content"],
+[data-theme="mulberry-paper"] [data-slot="hover-card-content"] {
+  --tw-shadow: var(--shadow-float);
+}
+
+[data-theme="mulberry-paper"] [data-slot="dialog-content"],
+[data-theme="mulberry-paper"] [data-slot="alert-dialog-content"] {
+  --tw-shadow: var(--shadow-modal);
+}

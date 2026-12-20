@@ -5,6 +5,7 @@ import type { PlateEditor, PlateElementProps } from "platejs/react";
 import {
   ChevronRightIcon,
   Code2,
+  FileTextIcon,
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
@@ -21,6 +22,7 @@ import {
 import { type TComboboxInputElement, KEYS } from "platejs";
 import { PlateElement } from "platejs/react";
 
+import { useEditorDocumentSectionPicker } from "@/features/editor/document-section-picker-context";
 import { useEditorImageUpload } from "@/features/editor/image-upload-context";
 import { insertBlock, insertInlineElement } from "@/features/editor/transforms";
 
@@ -200,28 +202,49 @@ export function SlashInputElement(
 ) {
   const { editor, element } = props;
   const { hasImageUpload, openImagePicker } = useEditorImageUpload();
+  const { hasDocumentLinkPicker, openDocumentSectionPicker } =
+    useEditorDocumentSectionPicker();
 
-  const allGroups: Group[] = hasImageUpload
-    ? [
-        ...groups.slice(0, 1),
+  const extraGroups: Group[] = [];
+  if (hasImageUpload) {
+    extraGroups.push({
+      group: "Media",
+      items: [
         {
-          group: "Media",
-          items: [
-            {
-              focusEditor: false,
-              icon: <ImageIcon />,
-              keywords: ["picture", "photo", "img", "media", "upload"],
-              label: "Image",
-              value: KEYS.img,
-              onSelect: () => {
-                openImagePicker();
-              },
-            },
-          ],
+          focusEditor: false,
+          icon: <ImageIcon />,
+          keywords: ["picture", "photo", "img", "media", "upload"],
+          label: "Image",
+          value: KEYS.img,
+          onSelect: () => {
+            openImagePicker();
+          },
         },
-        ...groups.slice(1),
-      ]
-    : groups;
+      ],
+    });
+  }
+  if (hasDocumentLinkPicker) {
+    extraGroups.push({
+      group: "Documents",
+      items: [
+        {
+          focusEditor: false,
+          icon: <FileTextIcon />,
+          keywords: ["doc", "document", "section", "heading", "link", "reference"],
+          label: "Link document section",
+          value: "link_document_section",
+          onSelect: () => {
+            openDocumentSectionPicker();
+          },
+        },
+      ],
+    });
+  }
+
+  const allGroups: Group[] =
+    extraGroups.length > 0
+      ? [...groups.slice(0, 1), ...extraGroups, ...groups.slice(1)]
+      : groups;
 
   return (
     <PlateElement {...props} as="span">

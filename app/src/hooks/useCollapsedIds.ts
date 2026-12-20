@@ -19,5 +19,5 @@ export function useCollapsedIds(storageKey: string) {
   const expandIds = (ids: number[]) =>
     setCollapsedIds((prev) => prev.filter((id) => !ids.includes(id)));
 
-  return { isCollapsed, toggle, collapseIds, expandIds };
+  return { collapsedIds, isCollapsed, toggle, collapseIds, expandIds };
 }

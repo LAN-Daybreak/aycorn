@@ -6,6 +6,7 @@ import type {
   ProjectDetails,
   ProjectFolder,
 } from "@/types/types";
+import { AUTH_ME_QUERY_KEY } from "@/features/auth/auth-session";
 import type { TaskFilterState } from "@/features/task-filters/task-filters";
 import { appendTaskFilterParams } from "@/features/task-filters/date-params";
 import { apiArray, apiJson } from "@/utils/api";
@@ -43,8 +44,11 @@ export function useAllProjectsQuery(
 }
 
 export function usePinnedProjectsQuery() {
+  const queryClient = useQueryClient();
   return useQuery<Project[]>({
     queryKey: ["pinnedProjects"],
+    // The sidebar can render once more while logout clears the query cache.
+    enabled: () => queryClient.getQueryData(AUTH_ME_QUERY_KEY) !== null,
     queryFn: () => apiArray<Project>("/api/project/pinned"),
   });
 }

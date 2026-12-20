@@ -123,11 +123,13 @@ func withTx(db *sql.DB, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func intIdPlaceholders(ids []int) (string, []any) {
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(ids)), ",")
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
+// intIdPlaceholders returns "?,?,..." and matching args for an IN list of IDs
+// (or of names, e.g. tag names matched COLLATE NOCASE).
+func intIdPlaceholders[T int | string](vals []T) (string, []any) {
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(vals)), ",")
+	args := make([]any, len(vals))
+	for i, v := range vals {
+		args[i] = v
 	}
 	return placeholders, args
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -130,6 +131,8 @@ type app struct {
 	taskTypeCategoryService *services.OrderedGroupService
 	taskRelationshipService *services.TaskRelationshipService
 	attachmentService       *services.AttachmentService
+	documentService         *services.DocumentService
+	documentLinkService     *services.DocumentLinkService
 }
 
 func newApp(db *sql.DB) *app {
@@ -146,6 +149,8 @@ func newApp(db *sql.DB) *app {
 	taskRelationshipRepo := &repos.TaskRelationshipRepo{DB: db}
 	projectFolderRepo := repos.NewProjectFolderRepo(db)
 	attachmentRepo := &repos.AttachmentRepo{DB: db}
+	documentRepo := &repos.DocumentRepo{DB: db}
+	documentLinkRepo := &repos.DocumentLinkRepo{DB: db, DocumentRepo: documentRepo}
 
 	return &app{
 		db:              db,
@@ -195,12 +200,23 @@ func newApp(db *sql.DB) *app {
 			AttachmentRepo: attachmentRepo,
 			TaskRepo:       taskRepo,
 		},
+		documentService: &services.DocumentService{
+			DocumentRepo:     documentRepo,
+			DocumentLinkRepo: documentLinkRepo,
+			ProjectRepo:      projectRepo,
+			TaskRepo:         taskRepo,
+		},
+		documentLinkService: &services.DocumentLinkService{
+			DocumentLinkRepo: documentLinkRepo,
+			DocumentRepo:     documentRepo,
+			ProjectRepo:      projectRepo,
+		},
 	}
 }
 
 // openAndMigrateDB resolves the database path, opens SQLite with Aycorn's
 // standard pragmas, backs up before pending migrations if the DB already
-// exists, and runs goose.Up.
+// exists, and applies the embedded migrations.
 func openAndMigrateDB() (*sql.DB, string, error) {
 	dbPath, err := resolveDBPath()
 	if err != nil {
@@ -223,20 +239,7 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 	// SQLITE_BUSY. Serialize onto a single connection instead.
 	db.SetMaxOpenConns(1)
 
-	goose.SetBaseFS(migrations.Files)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		db.Close()
-		return nil, "", err
-	}
-	// Snapshot before applying any pending migration so an upgrade can never
-	// silently lose data. Aborts startup if the snapshot fails.
-	if dbExisted {
-		if err := backupBeforeMigrate(db, dbPath); err != nil {
-			db.Close()
-			return nil, "", err
-		}
-	}
-	if err := goose.Up(db, "sql"); err != nil {
+	if err := migrateDB(db, dbPath, dbExisted); err != nil {
 		db.Close()
 		return nil, "", err
 	}
@@ -245,6 +248,71 @@ func openAndMigrateDB() (*sql.DB, string, error) {
 		return nil, "", err
 	}
 	return db, dbPath, nil
+}
+
+const (
+	documentLinksMigration = 20
+	userThemeMigration     = 21
+)
+
+func migrateDB(db *sql.DB, dbPath string, dbExisted bool) error {
+	ctx := context.Background()
+	files, err := fs.Sub(migrations.Files, "sql")
+	if err != nil {
+		return err
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, files)
+	if err != nil {
+		return err
+	}
+	// Use the highest applied version, even when the most recent step was
+	// filling the gap left by the standalone themes build.
+	current, latest, err := provider.GetVersions(ctx)
+	if err != nil {
+		return err
+	}
+
+	// The first themes build used version 20. It later moved to 21 to
+	// reserve 20 for document links, which only shipped on the graph branch.
+	var themesOnly bool
+	if current == documentLinksMigration || current == userThemeMigration {
+		err := db.QueryRow(`SELECT
+			EXISTS (SELECT 1 FROM pragma_table_info('user') WHERE name = 'theme')
+			AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'document_link')
+			AND (SELECT count(*) FROM goose_db_version WHERE version_id >= 20) = 1
+			AND (SELECT count(DISTINCT version_id) FROM goose_db_version
+			     WHERE is_applied AND version_id BETWEEN 1 AND 19) = 19`).Scan(&themesOnly)
+		if err != nil {
+			return err
+		}
+	}
+	if dbExisted && (current < latest || themesOnly) {
+		if err := backupBeforeMigrate(db, dbPath, current, latest); err != nil {
+			return err
+		}
+	}
+
+	if themesOnly {
+		if current == documentLinksMigration {
+			// Correct the original themes entry without re-adding user.theme.
+			if _, err := db.Exec("UPDATE goose_db_version SET version_id = ? WHERE version_id = ?", userThemeMigration, documentLinksMigration); err != nil {
+				return fmt.Errorf("identify legacy user theme migration: %w", err)
+			}
+		}
+		// Apply just the known gap. Goose still rejects unrelated missing steps.
+		if _, err := provider.ApplyVersion(ctx, documentLinksMigration, true); err != nil {
+			return err
+		}
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		return err
+	}
+	if current < documentLinksMigration || themesOnly {
+		if err := repos.SyncAllDocumentReferences(db); err != nil {
+			return fmt.Errorf("backfill document references: %w", err)
+		}
+	}
+	return nil
 }
 
 func main() {

@@ -105,6 +105,23 @@ func (repo *TaskRepo) InProject(projectId int, taskFilters *TaskFilters) ([]mode
 	return queryRows(repo.DB, scanChecklistTask, query, args...)
 }
 
+// Keep progress and blocker counts independent of task filters. The list only
+// nests links whose two endpoints are visible. Oldest links take precedence.
+func (repo *TaskRepo) ProjectTaskLinks(projectID int) ([]models.ProjectTaskLink, error) {
+	return queryRows(repo.DB, func(s rowScanner, link *models.ProjectTaskLink) error {
+		return s.Scan(&link.FromTask, &link.ToTask, &link.Behavior, &link.IsDone)
+	}, `
+		SELECT r.fromTask, r.toTask, rt.behavior, s.type = 'done'
+		  FROM task_relationship r
+		  JOIN task_relationship_type rt ON rt.id = r.relationshipType
+		  JOIN task target ON target.id = r.toTask
+		  JOIN checklist c ON c.id = target.checklist
+		  JOIN task source ON source.id = r.fromTask
+		  JOIN stage s ON s.id = source.stage
+		 WHERE c.project = ? AND rt.behavior IN ('subtask', 'blocking')
+		 ORDER BY r.id`, projectID)
+}
+
 func insertTaskAssigneesInTx(tx *sql.Tx, taskID int64, assignees []string) error {
 	if len(assignees) == 0 {
 		return nil
@@ -205,6 +222,9 @@ func updateTaskAndOrderInTx(tx *sql.Tx, task *models.ChecklistTask, newBody *str
 		if err != nil {
 			return false, err
 		}
+		if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, []int{task.ID}); err != nil {
+			return false, err
+		}
 		if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, []int{task.ID}); err != nil {
 			return false, err
 		}
@@ -247,6 +267,21 @@ func (repo *TaskRepo) FindOne(taskId int64) (*models.ChecklistTask, error) {
 	)
 }
 
+func taskProjectIDInTx(q sqlQuerier, taskID int) (int, error) {
+	var projectID int
+	if err := q.QueryRow(
+		`SELECT c.project FROM task t INNER JOIN checklist c ON c.id = t.checklist WHERE t.id = ?;`,
+		taskID,
+	).Scan(&projectID); err != nil {
+		return 0, err
+	}
+	return projectID, nil
+}
+
+func (repo *TaskRepo) ProjectIDForTask(taskID int) (int, error) {
+	return taskProjectIDInTx(repo.DB, taskID)
+}
+
 func (repo *TaskRepo) DeleteTask(taskId int) (bool, error) {
 	affected, err := repo.DeleteMany([]int{taskId})
 	return affected > 0, err
@@ -269,6 +304,9 @@ func (repo *TaskRepo) UpdateManyFields(ids []int, fields map[string]any) (int, e
 		}
 		affected, err = updateManyFields(tx, "task", ids, fields)
 		if err != nil {
+			return err
+		}
+		if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, ids); err != nil {
 			return err
 		}
 		return syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, ids)
@@ -312,6 +350,9 @@ func (repo *TaskRepo) BulkUpdateTasks(ids []int, fields map[string]any, setAssig
 			}
 		}
 		if hasChecklist {
+			if err := pruneCrossProjectTaskDocumentsInTx(tx, oldProjects, destProjectID, existingIDs); err != nil {
+				return err
+			}
 			if err := syncMovedTasksOrderInTx(tx, oldProjects, destProjectID, existingIDs); err != nil {
 				return err
 			}

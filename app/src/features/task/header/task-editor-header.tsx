@@ -65,6 +65,7 @@ export function TaskEditorHeader({
         <div className="flex items-center">
           <DrawerClose asChild>
             <Button
+              aria-label="Close task"
               variant="ghost"
               size="icon-sm"
               className="text-muted-foreground hidden sm:flex"
@@ -74,6 +75,7 @@ export function TaskEditorHeader({
           </DrawerClose>
 
           <Button
+            aria-label="Open task in full page"
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground"

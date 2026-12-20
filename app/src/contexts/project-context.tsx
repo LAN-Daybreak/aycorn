@@ -1,9 +1,14 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useMemo, useState } from "react";
+import {
+  indexTaskLinks,
+  type TaskLinkIndex,
+} from "@/features/task/relationships/project-task-links";
 import type {
   ChecklistDetails,
   ChecklistTask,
   Project,
+  ProjectTaskLink,
   Stage,
   Workflow,
 } from "@/types/types";
@@ -16,6 +21,7 @@ export type ProjectContextType = {
   Stages: Stage[];
   SetStages: (stages: Stage[]) => void;
   Tasks: ChecklistTask[];
+  TaskLinks: TaskLinkIndex;
   SetTasks: (tasks: ChecklistTask[]) => void;
   Checklists: ChecklistDetails[];
   SetChecklists: (checklists: ChecklistDetails[]) => void;
@@ -50,6 +56,7 @@ export const defaultProjectContextValue: ProjectContextType = {
   Stages: [],
   SetTasks: () => {},
   Tasks: [],
+  TaskLinks: new Map(),
   SetChecklists: () => {},
   Checklists: [],
 };
@@ -60,9 +67,11 @@ export const ProjectContext = createContext<ProjectContextType>(
 
 export function ProjectProvider({
   defaultState = defaultProjectContextValue.Project,
+  taskLinks,
   children,
 }: {
   defaultState?: Project;
+  taskLinks?: ProjectTaskLink[];
   children: React.ReactNode;
 }) {
   const [prevDefault, setPrevDefault] = useState(defaultState);
@@ -79,6 +88,7 @@ export function ProjectProvider({
   const [Stages, SetStages] = useState<Stage[]>([]);
   const [Checklists, SetChecklists] = useState<ChecklistDetails[]>([]);
   const [Tasks, SetTasks] = useState<ChecklistTask[]>([]);
+  const TaskLinks = useMemo(() => indexTaskLinks(taskLinks ?? []), [taskLinks]);
 
   const value = useMemo(
     () => ({
@@ -89,11 +99,12 @@ export function ProjectProvider({
       Stages,
       SetStages,
       Tasks,
+      TaskLinks,
       SetTasks,
       Checklists,
       SetChecklists,
     }),
-    [Project, Workflow, Stages, Tasks, Checklists],
+    [Project, Workflow, Stages, Tasks, TaskLinks, Checklists],
   );
 
   return (

@@ -26,7 +26,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # 3. Minimal runtime. Alpine keeps busybox wget around for the health check.
 FROM alpine:3.21
-RUN adduser -D -H -u 10001 aycorn \
+# Restore checks the DB and WAL with lsof -t. BusyBox ignores the path
+# filter and reports unrelated processes even when the server is stopped.
+RUN apk add --no-cache lsof \
+ && adduser -D -H -u 10001 aycorn \
  && mkdir -p /data \
  && chown aycorn:aycorn /data
 COPY --from=server /out/aycorn /usr/local/bin/aycorn

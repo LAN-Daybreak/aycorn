@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -16,9 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/pressly/goose/v3"
-	"github.com/waseem-polus/aycorn/server/internal/migrations"
 )
 
 // defaultBackupKeep is how many rotating snapshots to retain in the backups dir
@@ -239,50 +235,9 @@ func takeAutoBackup(db *sql.DB, backupDir, dest string) error {
 	return nil
 }
 
-// latestMigrationVersion returns the highest migration version embedded in the
-// binary, parsed from the leading NNNNN of each sql/*.sql filename.
-func latestMigrationVersion() (int64, error) {
-	entries, err := fs.ReadDir(migrations.Files, "sql")
-	if err != nil {
-		return 0, err
-	}
-	var latest int64
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".sql") {
-			continue
-		}
-		idx := strings.IndexByte(name, '_')
-		if idx <= 0 {
-			continue
-		}
-		n, err := strconv.ParseInt(name[:idx], 10, 64)
-		if err != nil {
-			continue
-		}
-		if n > latest {
-			latest = n
-		}
-	}
-	return latest, nil
-}
-
-// backupBeforeMigrate snapshots the DB before any pending migration runs, so an
-// upgrade can never silently lose data. No-op when the DB is already at the
-// latest version. On failure it returns an error — the caller aborts startup
-// rather than migrate unprotected.
-func backupBeforeMigrate(db *sql.DB, dbPath string) error {
-	current, err := goose.GetDBVersion(db)
-	if err != nil {
-		return err
-	}
-	latest, err := latestMigrationVersion()
-	if err != nil {
-		return err
-	}
-	if current >= latest {
-		return nil
-	}
+// backupBeforeMigrate snapshots the DB before any pending migration runs.
+// On failure the caller aborts startup rather than migrate unprotected.
+func backupBeforeMigrate(db *sql.DB, dbPath string, current, latest int64) error {
 	dir := resolveBackupDir(dbPath)
 	if err := ensurePrivateDir(dir); err != nil {
 		return fmt.Errorf("pre-migration backup dir: %w", err)

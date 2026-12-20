@@ -11,11 +11,17 @@ import { apiJson, apiVoid } from "@/utils/api";
 export function useRelationshipTypeMutation() {
   const queryClient = useQueryClient();
 
+  const invalidateLinks = () => {
+    queryClient.invalidateQueries({ queryKey: ["projectDetails"] });
+    queryClient.invalidateQueries({ queryKey: ["taskRelationships"] });
+  };
+
   const invalidate = () => {
     if (queryClient.getQueryData(AUTH_ME_QUERY_KEY) === null) {
       return;
     }
     queryClient.invalidateQueries({ queryKey: ["taskRelationshipTypes"] });
+    invalidateLinks();
   };
 
   // Patches the confirmed change into every cached list (across search/behavior
@@ -48,7 +54,9 @@ export function useRelationshipTypeMutation() {
         body: { fromName: type.FromName, toName: type.ToName, behavior: type.Behavior, icon: type.Icon },
       }),
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
-    onSuccess: (_data, type, context) =>
+    onSuccess: (_data, type, context) => {
+      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) return;
+      invalidateLinks();
       patchType(
         type.ID,
         {
@@ -59,7 +67,8 @@ export function useRelationshipTypeMutation() {
           Color: BEHAVIOR_COLOR[type.Behavior] ?? "gray",
         },
         context?.authEpoch,
-      ),
+      );
+    },
   });
 
   const updateRelationshipTypeIcon = useMutation({

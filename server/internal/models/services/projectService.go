@@ -23,6 +23,7 @@ type projectDetails struct {
 	Stages     []models.Stage
 	Checklists []models.ChecklistDetails
 	Tasks      []models.ChecklistTask
+	TaskLinks  []models.ProjectTaskLink
 }
 
 type projectWorkflowSettings struct {
@@ -130,8 +131,13 @@ func (s *ProjectService) GetProjectDetails(projectId int, taskFilters *repos.Tas
 	if err != nil {
 		return nil, err
 	}
+	links, err := s.TaskRepo.ProjectTaskLinks(projectId)
+	if err != nil {
+		return nil, err
+	}
 	return &projectDetails{
 		Project: project, Workflow: workflow, Stages: stages, Tasks: tasks, Checklists: checklists,
+		TaskLinks: links,
 	}, nil
 }
 

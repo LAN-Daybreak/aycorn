@@ -3,6 +3,7 @@ import { formatDate } from "date-fns";
 import {
   CalendarDaysIcon,
   CalendarIcon,
+  FileTextIcon,
   LayoutDashboardIcon,
   Plus,
   Rows3Icon,
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProjectContext } from "@/contexts/project-context";
 import { TaskProvider } from "@/contexts/task-context";
+import { DocumentsView } from "@/features/documents/documents-view";
 import { useTaskFilters } from "@/features/task-filters/hooks/useTaskFilters";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
 import { ProjectFiltersContext } from "@/features/projects/details/filters/project-filters-context";
@@ -23,6 +25,7 @@ import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-cont
 import { NewTaskEditorDrawer } from "@/features/task/new-task-editor-drawer";
 import { BulkActionsToolbar } from "@/features/task/bulk-actions-toolbar";
 import { useSharedSelection } from "@/hooks/useSelection";
+import { cn } from "@/lib/utils";
 
 export function ProjectDetails({
   view,
@@ -37,13 +40,32 @@ export function ProjectDetails({
   const { SetProject, SetWorkflow, SetStages, SetChecklists, SetTasks, Tasks } =
     useContext(ProjectContext);
   const filtersApi = useTaskFilters(`project.${projectId}`);
+  const isDocumentsView = view === "documents";
   // The calendar views already group by planned date, so the planned filter
   // stays editable in the drawer but is not applied while they are open.
   const plannedFilterApplies = view !== "month" && view !== "week";
   const selection = useSharedSelection();
+  const clearSelection = selection.clearSelection;
+
+  useEffect(() => {
+    clearSelection();
+  }, [isDocumentsView, clearSelection]);
+
+  const handleSelectView = useCallback(
+    (nextView: string) => {
+      if (nextView === view) return;
+      clearSelection();
+      setView(nextView);
+    },
+    [clearSelection, setView, view],
+  );
+
   const selectedTasks = useMemo(
-    () => Tasks.filter((t) => selection.selectedIds.has(t.ID.toString())),
-    [Tasks, selection.selectedIds],
+    () =>
+      isDocumentsView
+        ? []
+        : Tasks.filter((t) => selection.selectedIds.has(t.ID.toString())),
+    [Tasks, isDocumentsView, selection.selectedIds],
   );
   const { isPending, data, isFetching } = useProjectDetailsQuery(
     projectId,
@@ -93,59 +115,90 @@ export function ProjectDetails({
             projectId={projectId}
             renderDayCreate={renderDayCreate}
           >
-            <Tabs value={view} onValueChange={setView} className="h-full">
-              <TabsList>
-                <TabsTrigger value="list">
-                  <Rows3Icon />
-                  List
-                </TabsTrigger>
-                <TabsTrigger value="kanban">
-                  <LayoutDashboardIcon />
-                  Kanban
-                </TabsTrigger>
-                <TabsTrigger value="month">
-                  <CalendarDaysIcon />
-                  Month
-                </TabsTrigger>
-                <TabsTrigger value="week">
-                  <CalendarIcon />
-                  Week
-                </TabsTrigger>
-              </TabsList>
+            <Tabs
+              value={isDocumentsView ? "" : view}
+              onValueChange={handleSelectView}
+              className="h-full"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <TabsList>
+                  <TabsTrigger value="list">
+                    <Rows3Icon />
+                    List
+                  </TabsTrigger>
+                  <TabsTrigger value="kanban">
+                    <LayoutDashboardIcon />
+                    Kanban
+                  </TabsTrigger>
+                  <TabsTrigger value="month">
+                    <CalendarDaysIcon />
+                    Month
+                  </TabsTrigger>
+                  <TabsTrigger value="week">
+                    <CalendarIcon />
+                    Week
+                  </TabsTrigger>
+                </TabsList>
 
-              <TabsContent
-                value="list"
-                className="h-full overflow-visible min-h-0"
-              >
-                <ListView setTaskDrawerOpen={setNewTaskOpen} />
-              </TabsContent>
-              <TabsContent
-                value="kanban"
-                className="h-full overflow-visible min-h-0"
-              >
-                <KanbanView setTaskDrawerOpen={setNewTaskOpen} />
-              </TabsContent>
-              <TabsContent
-                value="month"
-                className="h-full overflow-visible min-h-0"
-              >
-                <MonthView setTaskDrawerOpen={setNewTaskOpen} />
-              </TabsContent>
-              <TabsContent
-                value="week"
-                className="h-full overflow-visible min-h-0"
-              >
-                <WeekView setTaskDrawerOpen={setNewTaskOpen} />
-              </TabsContent>
+                <button
+                  type="button"
+                  aria-pressed={isDocumentsView}
+                  onClick={() => handleSelectView("documents")}
+                  className={cn(
+                    "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap transition-[color,box-shadow,background-color] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring",
+                    isDocumentsView
+                      ? "border-border bg-background text-foreground shadow-xs dark:border-input dark:bg-input/30"
+                      : "border-transparent bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <FileTextIcon className="size-4 shrink-0" />
+                  Documents
+                </button>
+              </div>
+
+              {isDocumentsView ? (
+                <div className="flex-1 min-h-0 overflow-visible pt-2">
+                  <DocumentsView projectId={projectId} />
+                </div>
+              ) : (
+                <>
+                  <TabsContent
+                    value="list"
+                    className="h-full overflow-visible min-h-0"
+                  >
+                    <ListView setTaskDrawerOpen={setNewTaskOpen} />
+                  </TabsContent>
+                  <TabsContent
+                    value="kanban"
+                    className="h-full overflow-visible min-h-0"
+                  >
+                    <KanbanView setTaskDrawerOpen={setNewTaskOpen} />
+                  </TabsContent>
+                  <TabsContent
+                    value="month"
+                    className="h-full overflow-visible min-h-0"
+                  >
+                    <MonthView setTaskDrawerOpen={setNewTaskOpen} />
+                  </TabsContent>
+                  <TabsContent
+                    value="week"
+                    className="h-full overflow-visible min-h-0"
+                  >
+                    <WeekView setTaskDrawerOpen={setNewTaskOpen} />
+                  </TabsContent>
+                </>
+              )}
             </Tabs>
           </CalendarWorkspaceProvider>
         </div>
 
-        <BulkActionsToolbar
-          selectedTasks={selectedTasks}
-          onClear={selection.clearSelection}
-          projectId={projectId}
-        />
+        {!isDocumentsView && (
+          <BulkActionsToolbar
+            selectedTasks={selectedTasks}
+            onClear={selection.clearSelection}
+            projectId={projectId}
+          />
+        )}
       </div>
     </ProjectFiltersContext.Provider>
   );

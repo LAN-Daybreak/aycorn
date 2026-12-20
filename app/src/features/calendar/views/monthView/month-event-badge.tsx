@@ -111,7 +111,7 @@ export function MonthEventBadge({
     <DraggableEvent event={task} className={marginClass}>
       <TaskScope task={task} open={open}>
         <TaskProvider defaultState={task}>
-          <TaskEditorDrawer onOpenChange={setOpen}>
+          <TaskEditorDrawer autoFocus onOpenChange={setOpen}>
             <button type="button" className={eventBadgeClasses}>
               <div className="flex items-center gap-1.5 truncate">
                 {!["middle", "last"].includes(position) &&

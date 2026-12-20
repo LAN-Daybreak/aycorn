@@ -217,6 +217,24 @@ func testDomain(t *testing.T, db *sql.DB) {
 	k3 := newTask(cl1, ordOpen, "Third")
 	kOther := newTask(cl2, ordOpen, "Other")
 
+	// The project owns incoming links even when a source is filtered out or
+	// belongs to another project. Generic links don't drive list grouping.
+	relations := &repos.TaskRelationshipRepo{DB: db}
+	testdb.NoErr(t, relations.Create(k2.ID, k1.ID, 2))
+	testdb.NoErr(t, relations.Create(kOther.ID, k1.ID, 1))
+	testdb.NoErr(t, relations.Create(k3.ID, k1.ID, 3))
+	testdb.NoErr(t, relations.Create(k1.ID, kOther.ID, 2))
+	testdb.MustExec(t, db, "UPDATE task SET stage = ? WHERE id = ?", stagesOrd[2].ID, k2.ID)
+	details, err := projSvc.GetProjectDetails(p1, &repos.TaskFilters{SearchQuery: "First"})
+	testdb.NoErr(t, err)
+	wantLinks := []models.ProjectTaskLink{
+		{FromTask: k2.ID, ToTask: k1.ID, Behavior: "subtask", IsDone: true},
+		{FromTask: kOther.ID, ToTask: k1.ID, Behavior: "blocking"},
+	}
+	if len(details.Tasks) != 1 || !slices.Equal(details.TaskLinks, wantLinks) {
+		t.Fatalf("filtered project has %d tasks and links %+v", len(details.Tasks), details.TaskLinks)
+	}
+
 	taskIDsOf := func(pid int) ([]int, map[int]int) {
 		t.Helper()
 		d, err := projSvc.GetProjectDetails(pid, &repos.TaskFilters{})

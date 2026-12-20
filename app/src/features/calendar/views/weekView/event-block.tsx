@@ -81,7 +81,7 @@ export function EventBlock({ event, className }: IProps) {
     <ResizableEvent event={event}>
       <DraggableEvent event={event}>
         <TaskProvider defaultState={event}>
-          <TaskEditorDrawer>
+          <TaskEditorDrawer autoFocus>
             <button
               type="button"
               className={calendarWeekEventCardClasses}
