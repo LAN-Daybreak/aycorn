@@ -12,12 +12,14 @@ import { stageBadgeClass } from "@/features/stage/stage-palette";
 /** Editable title, outdated badge, tags, and file facts for an open document. */
 export function DocumentDetailsHeader({
   doc,
+  title,
   titleRef,
   onTitleBlur,
   tagsBusy,
   onChangeTagIds,
 }: {
   doc: DocumentDetail;
+  title: string;
   titleRef: Ref<HTMLHeadingElement>;
   onTitleBlur: () => void;
   tagsBusy: boolean;
@@ -27,7 +29,8 @@ export function DocumentDetailsHeader({
     <>
       <EditableHeader
         ref={titleRef}
-        value={doc.title}
+        key={doc.id}
+        value={title}
         placeholder="Untitled Document"
         onBlur={onTitleBlur}
       />

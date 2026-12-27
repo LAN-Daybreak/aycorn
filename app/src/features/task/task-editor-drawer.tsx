@@ -1,5 +1,6 @@
 import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import type { TRange } from "platejs";
+import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext } from "@/contexts/project-context";
@@ -10,7 +11,7 @@ import { TaskDocumentModal } from "@/features/documents/task-document-modal";
 import { useTaskDocumentDrop } from "@/features/documents/use-task-document-drop";
 import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
-import type { EditableTaskNameHandle } from "@/features/task/header/editable-task-name";
+import { EditorSaveError } from "@/features/editor/editor-save-error";
 import { TaskEditorHeader } from "@/features/task/header/task-editor-header";
 import { TaskPropertiesCollapsible } from "@/features/task/task-properties-collapsible";
 import { useTaskEditorActions } from "@/features/task/use-task-editor-actions";
@@ -27,10 +28,12 @@ type OpenDocumentTarget = {
 export default function TaskEditorDrawer({
   children,
   autoFocus = false,
+  onRetryCreate,
   onOpenChange = () => {},
 }: {
   children: React.ReactNode;
   autoFocus?: boolean;
+  onRetryCreate?: () => void;
   onOpenChange?: (open: boolean) => void;
 }) {
   const isMobile = useIsMobile();
@@ -38,7 +41,6 @@ export default function TaskEditorDrawer({
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [openDoc, setOpenDoc] = useState<OpenDocumentTarget | null>(null);
   const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
-  const nameRef = useRef<EditableTaskNameHandle>(null);
   const savedSelectionRef = useRef<TRange | null>(null);
   const drawerBodyRef = useRef<HTMLDivElement>(null);
 
@@ -52,12 +54,14 @@ export default function TaskEditorDrawer({
     handleCopyAsPlainText,
     handleEditorReady,
     resetEditor,
-    commitPendingBody,
+    nameRef,
+    flushPendingSaves,
+    saveFailed,
     insertDocumentLink,
     focusEditor,
-  } = useTaskEditorActions(Project.ID);
+  } = useTaskEditorActions(Project.ID, open);
 
-  const { isPending, isFetching, data } = useTaskBodyQuery(task.ID, open);
+  const { isFetching, isError, data, refetch } = useTaskBodyQuery(task.ID, open);
   const { data: linkedDocuments = [] } = useTaskDocumentsQuery(task.ID, open);
 
   const { isDragOver, dropZoneProps, attachDocumentFiles, clearDragState } =
@@ -83,19 +87,14 @@ export default function TaskEditorDrawer({
     [openDocumentLink],
   );
 
-  // Closing the drawer commits pending title/body edits before the wrapper's
-  // onOpenChange resets TaskContext on NewTaskEditorDrawer.
-  const commitPendingEdits = () => {
-    nameRef.current?.commit();
-    commitPendingBody();
-  };
-
   const hasOverlayOpen = openDoc !== null || sectionPickerOpen;
   const stage = Stages.find((s) => s.ID === task.Stage)!;
 
-  const handleCloseDrawer = (nextOpen: boolean) => {
+  const handleCloseDrawer = async (nextOpen: boolean) => {
     if (!nextOpen) {
-      commitPendingEdits();
+      // The new-task wrapper resets TaskContext on close. Don't release the
+      // live title or body until both have been acknowledged.
+      if (!(await flushPendingSaves())) return false;
       clearDragState();
       setOpenDoc(null);
       setSectionPickerOpen(false);
@@ -104,6 +103,7 @@ export default function TaskEditorDrawer({
     onOpenChange(nextOpen);
     setPropertiesOpen(!isMobile || task.ID === 0);
     if (!nextOpen) resetEditor();
+    return true;
   };
 
   return (
@@ -117,7 +117,7 @@ export default function TaskEditorDrawer({
         open={open}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && hasOverlayOpen) return;
-          handleCloseDrawer(nextOpen);
+          void handleCloseDrawer(nextOpen);
         }}
       >
         <DrawerTrigger asChild>{children}</DrawerTrigger>
@@ -135,11 +135,13 @@ export default function TaskEditorDrawer({
         >
           <TaskEditorHeader
             setOpen={handleCloseDrawer}
+            flushPendingSaves={flushPendingSaves}
             onCopyAsMarkdown={handleCopyAsMarkdown}
             onCopyAsPlainText={handleCopyAsPlainText}
             isEditorReady={editorReady}
             taskStage={stage}
           />
+          {saveFailed && <EditorSaveError onRetry={flushPendingSaves} />}
           <DocumentLinkContext.Provider value={documentLinkContextValue}>
             <div
               ref={drawerBodyRef}
@@ -153,21 +155,21 @@ export default function TaskEditorDrawer({
             >
               {isDragOver && <TaskDocumentDropOverlay />}
 
-              <TaskPropertiesCollapsible
-                task={task}
-                stage={stage}
-                open={propertiesOpen}
-                onOpenChange={setPropertiesOpen}
-                onTaskChange={handleTaskChanges}
-                nameRef={nameRef}
-                headerClassName="mx-3 sm:mx-6 mt-3 sm:mt-6"
-                badgesClassName="mx-3 sm:mx-6"
-                contentClassName="mx-3 sm:mx-6 mb-2"
-              />
+              {task.ID > 0 && (
+                <TaskPropertiesCollapsible
+                  task={task}
+                  stage={stage}
+                  open={propertiesOpen}
+                  onOpenChange={setPropertiesOpen}
+                  onTaskChange={handleTaskChanges}
+                  nameRef={nameRef}
+                  headerClassName="mx-3 sm:mx-6 mt-3 sm:mt-6"
+                  badgesClassName="mx-3 sm:mx-6"
+                  contentClassName="mx-3 sm:mx-6 mb-2"
+                />
+              )}
 
-              {open &&
-              (task.ID === 0 ||
-                (data !== undefined && !isFetching && !isPending)) ? (
+              {open && data !== undefined && (editorReady || !isFetching) ? (
                 <div data-vaul-no-drag>
                   <RichEditor
                     key={`${task.ID}-${open}`}
@@ -184,6 +186,18 @@ export default function TaskEditorDrawer({
                     debounceDuration={250}
                     initialValue={data}
                   />
+                </div>
+              ) : onRetryCreate || isError ? (
+                <div role="alert" className="flex items-center gap-3 px-6 py-4 text-sm">
+                  {onRetryCreate ? "Failed to create task." : "Failed to load task body."}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetryCreate ?? (() => void refetch())}
+                  >
+                    Retry
+                  </Button>
                 </div>
               ) : (
                 <div className="flex w-full flex-col gap-2 py-4 px-8">

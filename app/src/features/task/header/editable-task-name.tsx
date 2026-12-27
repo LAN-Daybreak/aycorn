@@ -28,7 +28,9 @@ export const EditableTaskName = forwardRef<
   };
 
   useImperativeHandle(forwardedRef, () => ({
-    commit: () => saveName(headingRef.current?.textContent ?? ""),
+    commit: () => {
+      if (headingRef.current) saveName(headingRef.current.textContent ?? "");
+    },
   }));
 
   return (

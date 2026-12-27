@@ -26,6 +26,7 @@ type Props = {
   task: TransferTask;
   projectId: number;
   onDelete: () => void;
+  flushPendingSaves: () => Promise<boolean>;
   onCopyAsMarkdown?: () => void;
   onCopyAsPlainText?: () => void;
   isEditorReady?: boolean;
@@ -44,6 +45,7 @@ export function TaskActionsMenu({
   task,
   projectId,
   onDelete,
+  flushPendingSaves,
   onCopyAsMarkdown,
   onCopyAsPlainText,
   isEditorReady = false,
@@ -56,6 +58,11 @@ export function TaskActionsMenu({
     excludeProjectId: projectId,
     onMoved,
   });
+
+  // Transfers read the server copy, and a move can unmount the drawer.
+  const afterSave = (action: () => void) => async () => {
+    if (await flushPendingSaves()) action();
+  };
 
   return (
     <>
@@ -75,15 +82,15 @@ export function TaskActionsMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className={cn("min-w-48", contentClassName)}>
           <DropdownMenuGroup>
-            <DropdownMenuItem onClick={transfer.duplicate}>
+            <DropdownMenuItem onClick={afterSave(transfer.duplicate)}>
               <CopyCheckIcon className="text-muted-foreground" />
               Duplicate
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={transfer.openCopy}>
+            <DropdownMenuItem onClick={afterSave(transfer.openCopy)}>
               <CopyPlusIcon className="text-muted-foreground" />
               Copy to project
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={transfer.openMove}>
+            <DropdownMenuItem onClick={afterSave(transfer.openMove)}>
               <FolderInputIcon className="text-muted-foreground" />
               Move to project
             </DropdownMenuItem>

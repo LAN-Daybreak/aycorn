@@ -1,10 +1,11 @@
 import type { Ref } from "react";
 import type { DocumentSummary } from "@/features/documents/document-types";
-import { TaskDocumentViewerBody } from "@/features/documents/task-document-viewer-body";
+import { TaskDocumentViewerBody, type TaskDocumentViewerHandle } from "@/features/documents/task-document-viewer-body";
 
 /** Right-side split pane shown beside a full-screen TaskPage. */
 export function TaskDocumentSplitPane({
   ref,
+  viewerRef,
   projectId,
   documentId,
   headingSlug,
@@ -16,6 +17,7 @@ export function TaskDocumentSplitPane({
   onClose,
 }: {
   ref?: Ref<HTMLElement>;
+  viewerRef: Ref<TaskDocumentViewerHandle>;
   projectId: number;
   documentId: number;
   headingSlug: string | null;
@@ -36,6 +38,7 @@ export function TaskDocumentSplitPane({
           outgoing editor, which flushes its pending edits. */}
       <TaskDocumentViewerBody
         key={documentId}
+        ref={viewerRef}
         projectId={projectId}
         documentId={documentId}
         headingSlug={headingSlug}

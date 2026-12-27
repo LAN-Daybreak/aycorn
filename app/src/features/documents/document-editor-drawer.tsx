@@ -29,6 +29,7 @@ import {
   useDocumentEditorActions,
 } from "@/features/documents/use-document-editor-actions";
 import { useOwnDocumentLinkContext } from "@/features/documents/use-own-document-link-context";
+import { EditorSaveError } from "@/features/editor/editor-save-error";
 import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { useFocusAndSelect } from "@/hooks/useFocusAndSelect";
@@ -54,12 +55,10 @@ export function DocumentEditorDrawer({
   const navigate = useNavigate();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [openingFullScreen, setOpeningFullScreen] = useState(false);
-  const titleRef = useRef<HTMLHeadingElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const focusAndSelectTitle = useFocusAndSelect(titleRef);
 
   const activeId = open && documentId ? documentId : 0;
-  const { data: doc, isPending, isError, refetch } = useDocumentQuery(
+  const { data: doc, isPending, refetch } = useDocumentQuery(
     activeId,
     activeId > 0,
   );
@@ -71,15 +70,20 @@ export function DocumentEditorDrawer({
     handleEditorValueChange,
     handleEditorReady,
     resetEditor,
+    titleRef,
+    title,
     commitTitle,
+    saveFailed,
     flushPendingSaves,
     handleCopyAsMarkdown,
     handleUploadImage,
   } = useDocumentEditorActions(doc, projectId);
 
-  const handleDrawerOpenChange = (nextOpen: boolean) => {
+  const focusAndSelectTitle = useFocusAndSelect(titleRef);
+
+  const handleDrawerOpenChange = async (nextOpen: boolean) => {
     if (!nextOpen) {
-      void flushPendingSaves(titleRef.current);
+      if (!(await flushPendingSaves())) return;
       resetEditor();
     }
     onOpenChange(nextOpen);
@@ -91,7 +95,7 @@ export function DocumentEditorDrawer({
     if (!doc) return;
     setOpeningFullScreen(true);
     try {
-      await flushPendingSaves(titleRef.current);
+      if (!(await flushPendingSaves())) return;
       await navigate({
         to: "/document/$documentId",
         params: { documentId: String(doc.id) },
@@ -109,14 +113,14 @@ export function DocumentEditorDrawer({
   const documentLinkContextValue = useOwnDocumentLinkContext({
     doc,
     scrollContainerRef,
-    flushPendingSaves: () => flushPendingSaves(titleRef.current),
+    flushPendingSaves,
   });
 
   const handleNavigateDocument = async (
     targetDocId: number,
     isNew = false,
   ) => {
-    await flushPendingSaves(titleRef.current);
+    if (!(await flushPendingSaves())) return;
     resetEditor();
     if (onSelectDocument) {
       onSelectDocument(targetDocId, isNew);
@@ -136,7 +140,8 @@ export function DocumentEditorDrawer({
     });
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
+    if (!(await flushPendingSaves())) return;
     if (!doc) return;
     const name = doc.title || "Untitled Document";
     deleteDocument.mutate(doc.id, {
@@ -221,6 +226,7 @@ export function DocumentEditorDrawer({
             )}
           </div>
 
+          {saveFailed && <EditorSaveError onRetry={flushPendingSaves} />}
           <div
             ref={scrollContainerRef}
             className="flex-1 min-h-0 overflow-y-auto"
@@ -235,7 +241,7 @@ export function DocumentEditorDrawer({
                 <Skeleton className="h-4 w-full" />
                 <Skeleton className="h-4 w-3/4" />
               </div>
-            ) : isError || !doc ? (
+            ) : !doc ? (
               <div className="flex flex-col items-center justify-center gap-3 p-8 text-center">
                 <p className="text-sm text-muted-foreground">
                   Failed to load document.
@@ -249,8 +255,9 @@ export function DocumentEditorDrawer({
                 <div className="space-y-3 px-4 pt-5 pb-3 sm:px-6">
                   <DocumentDetailsHeader
                     doc={doc}
+                    title={title}
                     titleRef={titleRef}
-                    onTitleBlur={() => commitTitle(titleRef.current)}
+                    onTitleBlur={commitTitle}
                     tagsBusy={updateMetadata.isPending}
                     onChangeTagIds={(tagIds) =>
                       updateMetadata.mutate({ documentId: doc.id, tagIds })
@@ -264,13 +271,13 @@ export function DocumentEditorDrawer({
                   <DocumentChainBar
                     projectId={doc.project}
                     documentId={doc.id}
-                    onBeforeNavigate={() => flushPendingSaves(titleRef.current)}
+                    onBeforeNavigate={flushPendingSaves}
                     onNavigateDocument={handleNavigateDocument}
                   />
                   <DocumentLinksSection
                     projectId={doc.project}
                     documentId={doc.id}
-                    onBeforeMutate={() => flushPendingSaves(titleRef.current)}
+                    onBeforeMutate={flushPendingSaves}
                     onNavigateDocument={handleNavigateDocument}
                   />
                 </div>

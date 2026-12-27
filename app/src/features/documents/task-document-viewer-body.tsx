@@ -25,13 +25,14 @@ import {
   buildDocumentSectionLabel,
   scrollToDocumentHeadingWhenReady,
 } from "@/features/editor/document-headings";
+import { EditorSaveError } from "@/features/editor/editor-save-error";
 import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { copyToClipboard } from "@/utils/clipboard";
 
 export type TaskDocumentViewerHandle = {
-  flushPendingSaves: () => Promise<void>;
+  flushPendingSaves: () => Promise<boolean>;
 };
 
 /**
@@ -66,14 +67,12 @@ export function TaskDocumentViewerBody({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
-  const titleRef = useRef<HTMLHeadingElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [openingFullScreen, setOpeningFullScreen] = useState(false);
 
   const {
     data: doc,
     isPending,
-    isError,
     refetch,
   } = useDocumentQuery(documentId, documentId > 0);
 
@@ -82,7 +81,10 @@ export function TaskDocumentViewerBody({
     updateMetadata,
     handleEditorValueChange,
     handleEditorReady,
+    titleRef,
+    title,
     commitTitle,
+    saveFailed,
     flushPendingSaves,
     handleUploadImage,
   } = useDocumentEditorActions(doc, doc?.project ?? projectId);
@@ -90,7 +92,7 @@ export function TaskDocumentViewerBody({
   useImperativeHandle(
     ref,
     () => ({
-      flushPendingSaves: () => flushPendingSaves(titleRef.current),
+      flushPendingSaves,
     }),
     [flushPendingSaves],
   );
@@ -111,12 +113,12 @@ export function TaskDocumentViewerBody({
 
   // The title only saves on blur, so flush it (and the body) before leaving.
   const openDocument = async (nextId: number, slug: string | null) => {
-    if (nextId !== documentId) await flushPendingSaves(titleRef.current);
+    if (nextId !== documentId && !(await flushPendingSaves())) return;
     onOpenDocument(nextId, slug);
   };
 
   const handleClose = async () => {
-    await flushPendingSaves(titleRef.current);
+    if (!(await flushPendingSaves())) return;
     onClose();
   };
 
@@ -124,7 +126,7 @@ export function TaskDocumentViewerBody({
     if (!doc) return;
     setOpeningFullScreen(true);
     try {
-      await flushPendingSaves(titleRef.current);
+      if (!(await flushPendingSaves())) return;
       await navigate({
         to: "/document/$documentId",
         params: { documentId: String(doc.id) },
@@ -200,6 +202,7 @@ export function TaskDocumentViewerBody({
         onClose={() => void handleClose()}
       />
 
+      {saveFailed && <EditorSaveError onRetry={flushPendingSaves} />}
       <div
         ref={scrollContainerRef}
         className="flex-1 min-h-0 overflow-y-auto"
@@ -213,7 +216,7 @@ export function TaskDocumentViewerBody({
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-3/4" />
           </div>
-        ) : isError || !doc ? (
+        ) : !doc ? (
           <div className="flex flex-col items-center justify-center gap-3 p-8 text-center">
             <p className="text-sm text-muted-foreground">
               Failed to load document.
@@ -227,8 +230,9 @@ export function TaskDocumentViewerBody({
             <div className="space-y-2.5 px-4 pt-4 pb-3 sm:px-6">
               <DocumentDetailsHeader
                 doc={doc}
+                title={title}
                 titleRef={titleRef}
-                onTitleBlur={() => commitTitle(titleRef.current)}
+                onTitleBlur={commitTitle}
                 tagsBusy={updateMetadata.isPending}
                 onChangeTagIds={(tagIds) =>
                   updateMetadata.mutate({ documentId: doc.id, tagIds })

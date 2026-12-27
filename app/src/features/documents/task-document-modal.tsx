@@ -49,13 +49,13 @@ export function TaskDocumentModal({
   const viewerRef = useRef<TaskDocumentViewerHandle>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
-  const handleOpenChange = (nextOpen: boolean) => {
+  const handleOpenChange = async (nextOpen: boolean) => {
     if (nextOpen) {
       onOpenChange(true);
       return;
     }
-    const flush = viewerRef.current?.flushPendingSaves() ?? Promise.resolve();
-    void flush.finally(() => onOpenChange(false));
+    if (viewerRef.current && !(await viewerRef.current.flushPendingSaves())) return;
+    onOpenChange(false);
   };
 
   return (

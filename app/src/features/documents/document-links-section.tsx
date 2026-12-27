@@ -39,7 +39,7 @@ export function DocumentLinksSection({
 }: {
   projectId: number;
   documentId: number;
-  onBeforeMutate?: () => Promise<void>;
+  onBeforeMutate?: () => Promise<boolean>;
   onNavigateDocument: (targetDocId: number, isNew?: boolean) => Promise<void> | void;
 }) {
   const { data: links } = useDocumentLinksQuery(documentId, documentId > 0);
@@ -59,7 +59,7 @@ export function DocumentLinksSection({
     message: string,
   ) => {
     try {
-      await onBeforeMutate?.();
+      if (onBeforeMutate && !(await onBeforeMutate())) return;
       const created = await create();
       toast(message);
       await onNavigateDocument(created.id, true);

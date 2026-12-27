@@ -58,9 +58,14 @@ export function NewTaskEditorDrawer({
 
   return (
     <TaskEditorDrawer
+      onRetryCreate={create.isError ? handleAddTask : undefined}
       onOpenChange={(open) => {
         setTaskDrawerOpen?.(open);
-        if (!open) setTask(defaultTaskContextValue.state);
+        if (!open) {
+          // Detach any late creation callback from this closed drawer.
+          create.reset();
+          setTask(defaultTaskContextValue.state);
+        }
       }}
     >
       <Slot onClick={handleAddTask}>

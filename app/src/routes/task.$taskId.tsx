@@ -78,11 +78,10 @@ function RouteComponent() {
   return (
     <ProjectProvider>
       {/*
-        TaskProvider seeds its state once, so a task that moves to another
-        project would keep pointing at the old project's stage and checklist.
-        Keying on the project remounts it with the refetched task.
+        TaskProvider seeds its state once. A cached task-to-task navigation or
+        a move across projects must seed a fresh editor and save queue.
       */}
-      <TaskProvider key={task.ProjectID} defaultState={task}>
+      <TaskProvider key={`${task.ProjectID}-${task.ID}`} defaultState={task}>
         <Page>
           <TaskPageHeader projectId={task.ProjectID} />
           <PageContent>

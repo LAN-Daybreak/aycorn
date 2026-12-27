@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
@@ -34,13 +34,13 @@ import {
 } from "@/features/documents/use-document-editor-actions";
 import { useOwnDocumentLinkContext } from "@/features/documents/use-own-document-link-context";
 import { scrollToDocumentHeadingWhenReady } from "@/features/editor/document-headings";
+import { EditorSaveError } from "@/features/editor/editor-save-error";
 import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { stageBadgeClass } from "@/features/stage/stage-palette";
 
 export function DocumentPage({ doc }: { doc: DocumentDetail }) {
   const navigate = useNavigate();
-  const titleRef = useRef<HTMLHeadingElement>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const {
@@ -49,7 +49,10 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
     deleteDocument,
     handleEditorValueChange,
     handleEditorReady,
+    titleRef,
+    title,
     commitTitle,
+    saveFailed,
     flushPendingSaves,
     handleCopyAsMarkdown,
     handleUploadImage,
@@ -64,7 +67,7 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
   // flushes the outgoing document's edits before navigating.
   const documentLinkContextValue = useOwnDocumentLinkContext({
     doc,
-    flushPendingSaves: () => flushPendingSaves(titleRef.current),
+    flushPendingSaves,
   });
 
   // Scroll smoothly to `#slug` and highlight it when visiting /document/$id#slug.
@@ -94,7 +97,7 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
   }, [doc.id, doc.kind, editorReady]);
 
   const handleNavigateDocument = async (targetDocId: number) => {
-    await flushPendingSaves(titleRef.current);
+    if (!(await flushPendingSaves())) return;
     await navigate({
       to: "/document/$documentId",
       params: { documentId: String(targetDocId) },
@@ -108,7 +111,8 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
     });
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
+    if (!(await flushPendingSaves())) return;
     const name = doc.title || "Untitled Document";
     deleteDocument.mutate(doc.id, {
       onSuccess: () => {
@@ -126,12 +130,14 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
   return (
     <>
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+        {saveFailed && <EditorSaveError onRetry={flushPendingSaves} />}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-2.5">
             <DocumentDetailsHeader
               doc={doc}
+              title={title}
               titleRef={titleRef}
-              onTitleBlur={() => commitTitle(titleRef.current)}
+              onTitleBlur={commitTitle}
               tagsBusy={updateMetadata.isPending}
               onChangeTagIds={(tagIds) =>
                 updateMetadata.mutate({ documentId: doc.id, tagIds })
@@ -145,13 +151,13 @@ export function DocumentPage({ doc }: { doc: DocumentDetail }) {
             <DocumentChainBar
               projectId={doc.project}
               documentId={doc.id}
-              onBeforeNavigate={() => flushPendingSaves(titleRef.current)}
+              onBeforeNavigate={flushPendingSaves}
               onNavigateDocument={handleNavigateDocument}
             />
             <DocumentLinksSection
               projectId={doc.project}
               documentId={doc.id}
-              onBeforeMutate={() => flushPendingSaves(titleRef.current)}
+              onBeforeMutate={flushPendingSaves}
               onNavigateDocument={handleNavigateDocument}
             />
           </div>

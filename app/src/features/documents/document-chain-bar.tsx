@@ -18,7 +18,7 @@ export function DocumentChainBar({
 }: {
   projectId: number;
   documentId: number;
-  onBeforeNavigate?: () => Promise<void>;
+  onBeforeNavigate?: () => Promise<boolean>;
   onNavigateDocument: (targetDocId: number, isNew?: boolean) => Promise<void> | void;
 }) {
   const { data: links } = useDocumentLinksQuery(documentId, documentId > 0);
@@ -30,7 +30,7 @@ export function DocumentChainBar({
 
   const handleAddNext = async () => {
     try {
-      await onBeforeNavigate?.();
+      if (onBeforeNavigate && !(await onBeforeNavigate())) return;
       const created = await createNextDocument.mutateAsync({ documentId });
       toast("Created next document in chain");
       await onNavigateDocument(created.id, true);
