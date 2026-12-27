@@ -3,7 +3,7 @@ import {
   TaskContext,
 } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useCallback, useContext } from "react";

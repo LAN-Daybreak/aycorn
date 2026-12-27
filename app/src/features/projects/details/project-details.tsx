@@ -1,4 +1,12 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { formatDate } from "date-fns";
 import {
   CalendarDaysIcon,
@@ -9,10 +17,10 @@ import {
   Rows3Icon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProjectContext } from "@/contexts/project-context";
 import { TaskProvider } from "@/contexts/task-context";
-import { DocumentsView } from "@/features/documents/documents-view";
 import { useTaskFilters } from "@/features/task-filters/hooks/useTaskFilters";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
 import { ProjectFiltersContext } from "@/features/projects/details/filters/project-filters-context";
@@ -24,8 +32,15 @@ import { WeekView } from "@/features/projects/details/views/calendarViews/week-v
 import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/calendar-workspace-provider";
 import { NewTaskEditorDrawer } from "@/features/task/new-task-editor-drawer";
 import { BulkActionsToolbar } from "@/features/task/bulk-actions-toolbar";
+import { useDebounce } from "@/hooks/use-debounce";
 import { useSharedSelection } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
+
+const DocumentsView = lazy(() =>
+  import("@/features/documents/documents-view").then(({ DocumentsView }) => ({
+    default: DocumentsView,
+  })),
+);
 
 export function ProjectDetails({
   view,
@@ -40,6 +55,7 @@ export function ProjectDetails({
   const { SetProject, SetWorkflow, SetStages, SetChecklists, SetTasks, Tasks } =
     useContext(ProjectContext);
   const filtersApi = useTaskFilters(`project.${projectId}`);
+  const debouncedSearch = useDebounce(filtersApi.filters.search, 200);
   const isDocumentsView = view === "documents";
   // The calendar views already group by planned date, so the planned filter
   // stays editable in the drawer but is not applied while they are open.
@@ -69,7 +85,7 @@ export function ProjectDetails({
   );
   const { isPending, data, isFetching } = useProjectDetailsQuery(
     projectId,
-    filtersApi.filters,
+    { ...filtersApi.filters, search: debouncedSearch },
     !newTaskOpen,
     plannedFilterApplies,
   );
@@ -158,7 +174,17 @@ export function ProjectDetails({
 
               {isDocumentsView ? (
                 <div className="flex-1 min-h-0 overflow-visible pt-2">
-                  <DocumentsView projectId={projectId} />
+                  <Suspense
+                    fallback={
+                      <Skeleton
+                        role="status"
+                        aria-label="Loading documents"
+                        className="h-48 w-full"
+                      />
+                    }
+                  >
+                    <DocumentsView projectId={projectId} />
+                  </Suspense>
                 </div>
               ) : (
                 <>

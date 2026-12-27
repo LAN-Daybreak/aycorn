@@ -62,13 +62,13 @@ export function useProjectDetailsQuery(
   return useQuery<ProjectDetails>({
     queryKey: ["projectDetails", projectId, filters, plannedFilterApplies],
     enabled,
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const url = new URL(`/api/project/${projectId}`, window.location.origin);
       appendTaskFilterParams(url, filters, {
         includeSearch: true,
         plannedFilterApplies,
       });
-      return apiJson<ProjectDetails>(url.toString());
+      return apiJson<ProjectDetails>(url.toString(), { signal });
     },
   });
 }
