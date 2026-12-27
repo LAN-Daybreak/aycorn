@@ -1,20 +1,19 @@
-import * as React from "react";
-
 import { useCalloutEmojiPicker } from "@platejs/callout/react";
 import { useEmojiDropdownMenuState } from "@platejs/emoji/react";
-import { PlateElement } from "platejs/react";
+import type { TCalloutElement } from "platejs";
+import { PlateElement, type PlateElementProps } from "platejs/react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { EmojiPicker, EmojiPopover } from "./emoji-toolbar-button";
+import { EmojiPicker, EmojiPopover } from "@/components/ui/emoji-toolbar-button";
 
 export function CalloutElement({
   attributes,
   children,
   className,
   ...props
-}: React.ComponentProps<typeof PlateElement>) {
+}: PlateElementProps<TCalloutElement>) {
   const { emojiPickerState, isOpen, setIsOpen } = useEmojiDropdownMenuState({
     closeOnSelect: true,
   });
@@ -29,7 +28,7 @@ export function CalloutElement({
     <PlateElement
       className={cn("my-1 flex rounded-sm bg-muted p-4 pl-3", className)}
       style={{
-        backgroundColor: props.element.backgroundColor as any,
+        backgroundColor: props.element.backgroundColor,
       }}
       attributes={{
         ...attributes,
@@ -50,7 +49,7 @@ export function CalloutElement({
               }}
               contentEditable={false}
             >
-              {(props.element.icon as any) || "💡"}
+              {props.element.icon || "💡"}
             </Button>
           }
         >

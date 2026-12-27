@@ -1,4 +1,5 @@
-import { StageIcon, stageTintClass } from "@/features/stage/stage-visual";
+import { stageTintClass } from "@/features/stage/stage-palette";
+import { StageIcon } from "@/features/stage/stage-visual";
 import { stageDisplayName } from "@/features/stage/stage-name";
 import { Badge } from "@/components/ui/badge";
 import { ItemGroup } from "@/components/ui/item";

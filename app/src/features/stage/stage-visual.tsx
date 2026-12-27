@@ -1,9 +1,7 @@
 import type { Stage } from "@/types/types";
 import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
-import { stageStrokeClass, stageTintClass } from "@/features/stage/stage-palette";
+import { stageStrokeClass } from "@/features/stage/stage-palette";
 import { cn } from "@/lib/utils";
-
-export { stageStrokeClass, stageTintClass };
 
 export function StageIcon({
   stage,

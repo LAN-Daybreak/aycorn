@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Check } from "lucide-react";
 import {
   STAGE_COLORS,
@@ -14,22 +14,12 @@ type ColorGridProps = {
 };
 
 export function ColorGrid({ value, onSelect }: ColorGridProps) {
-  const initialIndex = () => {
+  const [activeIndex, setActiveIndex] = useState(() => {
     const i = STAGE_COLORS.indexOf(value as (typeof STAGE_COLORS)[number]);
     return i >= 0 ? i : 0;
-  };
-
-  const [activeIndex, setActiveIndex] = useState(initialIndex);
+  });
   const [hovered, setHovered] = useState<string | null>(null);
   const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
-
-  useEffect(() => {
-    const start = initialIndex();
-    setActiveIndex(start);
-    requestAnimationFrame(() => buttonsRef.current[start]?.focus());
-    // Only run on mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const moveTo = (index: number) => {
     setActiveIndex(index);
@@ -78,6 +68,7 @@ export function ColorGrid({ value, onSelect }: ColorGridProps) {
               type="button"
               aria-label={color}
               aria-pressed={selected}
+              autoFocus={index === activeIndex}
               tabIndex={index === activeIndex ? 0 : -1}
               onClick={() => onSelect(color)}
               onMouseEnter={() => setHovered(color)}

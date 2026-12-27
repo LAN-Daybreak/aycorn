@@ -3,7 +3,7 @@ import React from "react";
 import type { DropdownMenuItemProps } from "@radix-ui/react-dropdown-menu";
 import { CheckIcon } from "lucide-react";
 
-import { buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button-variants";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   Tooltip,

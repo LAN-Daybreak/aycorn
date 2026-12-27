@@ -1,0 +1,59 @@
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix app --no-audit --no-fund
+
+      - name: Lint frontend
+        run: npm run lint --prefix app -- --max-warnings=0
+
+      - name: Typecheck frontend
+        run: make typecheck
+
+      - name: Test frontend
+        working-directory: app
+        run: node --test tests/*.test.mjs
+
+      # The Go server embeds the built UI, including during tests.
+      - name: Build frontend
+        run: |
+          npm run build --prefix app
+          test -s server/ui/dist/index.html
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Test server
+        working-directory: server
+        run: go test ./...
+
+      - name: Build and verify standalone binary
+        run: |
+          make build-server VERSION="$GITHUB_SHA"
+          test "$(./aycorn --version)" = "$GITHUB_SHA"

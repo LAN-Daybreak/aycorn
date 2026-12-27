@@ -21,7 +21,7 @@ import { ListView } from "@/features/projects/details/views/listView/list-view";
 import { KanbanView } from "@/features/projects/details/views/kanbanView/kanban-view";
 import { MonthView } from "@/features/projects/details/views/calendarViews/month-view";
 import { WeekView } from "@/features/projects/details/views/calendarViews/week-view";
-import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-context";
+import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/calendar-workspace-provider";
 import { NewTaskEditorDrawer } from "@/features/task/new-task-editor-drawer";
 import { BulkActionsToolbar } from "@/features/task/bulk-actions-toolbar";
 import { useSharedSelection } from "@/hooks/useSelection";

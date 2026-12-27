@@ -21,6 +21,9 @@ export function IconGrid({
   activeIndex: number;
   onSelect: (iconName: string) => void;
 }) {
+  // The virtualizer updates its visible rows without changing identity.
+  "use no memo";
+
   const parentRef = useRef<HTMLDivElement>(null);
   const didInit = useRef(false);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -28,6 +31,7 @@ export function IconGrid({
   // Center the active row in the 280px viewport.
   const activeOffset = Math.max(0, Math.floor(activeIndex / COLS) * ROW - 122);
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- Read the virtualizer in this non-memoized component only.
   const rowVirtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => parentRef.current,

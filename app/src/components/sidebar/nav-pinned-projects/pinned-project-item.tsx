@@ -22,8 +22,8 @@ import {
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/sidebar-context";
 import { ProjectIcon } from "@/features/projects/project-icon";
 import { useProjectMutation } from "@/features/projects/queries/useProjects";
 import { cn } from "@/lib/utils";

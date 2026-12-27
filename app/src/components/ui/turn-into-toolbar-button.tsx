@@ -35,7 +35,7 @@ import { getBlockType, setBlockType } from "@/features/editor/transforms";
 
 import { ToolbarButton, ToolbarMenuGroup } from "@/components/ui/toolbar";
 
-export const turnIntoItems = [
+const turnIntoItems = [
   {
     icon: <PilcrowIcon />,
     keywords: ["paragraph"],

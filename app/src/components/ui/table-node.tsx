@@ -85,7 +85,7 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-import { blockSelectionVariants } from "./block-selection";
+import { blockSelectionVariants } from "@/components/ui/block-selection-variants";
 import {
   ColorDropdownMenuItems,
   DEFAULT_COLORS,
@@ -1237,7 +1237,7 @@ function useTableCellPresentation(element: TTableCellElement) {
   };
 }
 
-function RowDragHandle({ dragRef }: { dragRef: React.Ref<any> }) {
+function RowDragHandle({ dragRef }: { dragRef: React.Ref<HTMLButtonElement> }) {
   const editor = useEditorRef();
   const element = useElement();
 

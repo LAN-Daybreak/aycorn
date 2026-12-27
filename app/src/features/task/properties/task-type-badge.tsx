@@ -19,7 +19,7 @@ export default function TaskTypeBadge({
       className={cn(className, stageBadgeClass(type.Color))}
     >
       <DynamicIcon
-        name={type.Icon as any}
+        name={type.Icon}
         className={`size-3.5 ${stageStrokeClass(type.Color)}`}
       />
       {type.Name}
