@@ -24,7 +24,7 @@ import {
   useAllProjectsMutation,
 } from "@/features/projects/queries/useProjects";
 import { ProjectCardMenu } from "@/features/projects/project-card-menu";
-import { DeleteProjectDialog } from "@/features/projects/delete-project-dialog";
+import { useDeleteProjectDialog } from "@/features/projects/hooks/useDeleteProjectDialog";
 import { cn } from "@/lib/utils";
 import type { Project, ProjectFolder } from "@/types/types";
 import { ProjectIcon } from "@/features/projects/project-icon";
@@ -56,7 +56,7 @@ export function ProjectCard({
   );
   const { bulkSetFolder, duplicateProjectConfig } = useAllProjectsMutation();
   const [isEditing, setIsEditing] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const { triggerRef, onDelete, dialog } = useDeleteProjectDialog(project.ID);
   const editableRef = useRef<HTMLHeadingElement>(null);
 
   useFocusAndSelect(editableRef, isEditing);
@@ -203,6 +203,7 @@ export function ProjectCard({
             )}
             {children}
             <ProjectCardMenu
+              triggerRef={triggerRef}
               project={project}
               folders={folders}
               onRename={() => setTimeout(() => setIsEditing(true), 100)}
@@ -225,7 +226,7 @@ export function ProjectCard({
                   params: { workflowId: String(project.Workflow) },
                 })
               }
-              onDelete={() => setDeleteOpen(true)}
+              onDelete={onDelete}
             />
           </CardAction>
         </CardHeader>
@@ -242,11 +243,7 @@ export function ProjectCard({
         </CardFooter>
       </Card>
 
-      <DeleteProjectDialog
-        project={project}
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-      />
+      {dialog}
     </>
   );
 }

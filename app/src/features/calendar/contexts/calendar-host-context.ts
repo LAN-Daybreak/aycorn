@@ -1,7 +1,6 @@
 import {
   createContext,
   useContext,
-  useMemo,
   type ComponentType,
   type ReactNode,
 } from "react";
@@ -49,31 +48,8 @@ export type CalendarHost = {
 
 const defaultHost: CalendarHost = { projectId: null };
 
-const CalendarHostContext = createContext<CalendarHost>(defaultHost);
-
-export function CalendarHostProvider({
-  children,
-  projectId,
-  renderDayCreate,
-  onCreateDrawerOpenChange,
-  TaskScope,
-}: CalendarHost & { children: ReactNode }) {
-  const host = useMemo(
-    () => ({ projectId, renderDayCreate, onCreateDrawerOpenChange, TaskScope }),
-    [projectId, renderDayCreate, onCreateDrawerOpenChange, TaskScope],
-  );
-  return (
-    <CalendarHostContext.Provider value={host}>
-      {children}
-    </CalendarHostContext.Provider>
-  );
-}
+export const CalendarHostContext = createContext<CalendarHost>(defaultHost);
 
 export function useCalendarHost() {
   return useContext(CalendarHostContext);
-}
-
-/** Default `TaskScope` — the project page needs no extra wrapping. */
-export function PassthroughTaskScope({ children }: { children: ReactNode }) {
-  return <>{children}</>;
 }

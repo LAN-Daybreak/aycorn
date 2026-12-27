@@ -17,11 +17,6 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/timefmt"
 )
 
-const (
-	defaultListTasksLimit = 50
-	maxListTasksLimit     = 200
-)
-
 func boolPtr(b bool) *bool { return &b }
 
 func isValidPriority(p string) bool {
@@ -84,7 +79,8 @@ func parseFilterDateBound(raw string, endOfDay bool, loc *time.Location) (string
 		t, err := time.ParseInLocation("2006-01-02", trimmed, loc)
 		if err == nil {
 			if endOfDay {
-				t = t.Add(24*time.Hour - time.Second)
+				// The next local midnight can be 23 or 25 hours away.
+				t = t.AddDate(0, 0, 1).Add(-time.Second)
 			}
 			return t.UTC().Format(timefmt.Layout), nil
 		}
@@ -578,6 +574,7 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		CompletedPresence string   `json:"completed_presence,omitempty" jsonschema:"Optional: 'any' (only completed) or 'none' (only incomplete)"`
 		Timezone          string   `json:"timezone,omitempty" jsonschema:"Optional IANA timezone for interpreting/formatting date-only planned dates"`
 		Limit             int      `json:"limit,omitempty" jsonschema:"Max tasks to return (default 50, max 200)"`
+		Offset            int      `json:"offset,omitempty" jsonschema:"Number of matching tasks to skip (default 0). For the next page, increase by the number returned."`
 	}
 	type listTasksOut struct {
 		Total int              `json:"total"`
@@ -632,25 +629,16 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		}
 		filters.CompletedPresence = in.CompletedPresence
 
-		all, err := deps.TaskService.GetAllTasks(filters)
+		if in.Offset < 0 {
+			return nil, listTasksOut{}, errors.New("offset must be non-negative")
+		}
+		tasks, total, err := deps.TaskService.GetTaskPage(filters, in.Limit, in.Offset)
 		if err != nil {
 			return nil, listTasksOut{}, friendlyToolError(err)
 		}
 
-		limit := in.Limit
-		if limit <= 0 {
-			limit = defaultListTasksLimit
-		}
-		if limit > maxListTasksLimit {
-			limit = maxListTasksLimit
-		}
-		total := len(all)
-		if len(all) > limit {
-			all = all[:limit]
-		}
-
-		out := make([]taskSummaryDTO, 0, len(all))
-		for _, t := range all {
+		out := make([]taskSummaryDTO, 0, len(tasks))
+		for _, t := range tasks {
 			out = append(out, toTaskSummary(t.ChecklistTask, t.ProjectID, loc))
 		}
 		return nil, listTasksOut{Total: total, Tasks: out}, nil
@@ -669,19 +657,25 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		OtherTaskName string `json:"other_task_name"`
 		OtherIsDone   bool   `json:"other_is_done"`
 	}
+	type taskAttachmentDTO struct {
+		ID        int    `json:"id"`
+		Mime      string `json:"mime"`
+		SizeBytes int    `json:"size_bytes"`
+	}
 	type getTaskOut struct {
 		taskSummaryDTO
 		StageName                string                  `json:"stage_name,omitempty"`
 		StageType                string                  `json:"stage_type,omitempty"`
 		BodyMarkdown             string                  `json:"body_markdown"`
 		BodyLossy                bool                    `json:"body_lossy"`
+		Attachments              []taskAttachmentDTO     `json:"attachments"`
 		Relationships            []taskRelationshipDTO   `json:"relationships"`
 		LinkedDocuments          []taskLinkedDocumentDTO `json:"linked_documents"`
 		OutdatedDocumentsWarning string                  `json:"outdated_documents_warning,omitempty"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_task",
-		Description: "Get complete details for a task by ID, including its Markdown description, body_lossy flag (true when rich formatting like tables/images/colors would be lost by replacing body_markdown), stage metadata, relationships, and linked_documents (with outdated_documents_warning if any linked document is marked outdated).",
+		Description: "Get task details, including the Markdown description, stage, relationships, and linked_documents with warnings for outdated documents. If body_lossy is true, replacing body_markdown can discard rich formatting. Use get_task_attachment with an ID from attachments to view a screenshot.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in getTaskIn) (*mcp.CallToolResult, getTaskOut, error) {
 		if in.TaskID <= 0 {
@@ -760,7 +754,16 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 			}
 		}
 
-		bodyMD, bodyLossy := plate.ToMarkdownWithMeta(task.Body)
+		body := plate.ParseBody(task.Body)
+		bodyMD, bodyLossy := body.MarkdownWithMeta()
+		images, err := deps.AttachmentService.ListBodyImages(task.ID, body)
+		if err != nil {
+			return nil, getTaskOut{}, friendlyToolError(err)
+		}
+		attachments := make([]taskAttachmentDTO, 0, len(images))
+		for _, a := range images {
+			attachments = append(attachments, taskAttachmentDTO{ID: a.ID, Mime: a.Mime, SizeBytes: a.Size})
+		}
 
 		return nil, getTaskOut{
 			taskSummaryDTO:           toTaskSummary(task.ChecklistTask, task.ProjectID, loc),
@@ -768,10 +771,32 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 			StageType:                stageType,
 			BodyMarkdown:             bodyMD,
 			BodyLossy:                bodyLossy,
+			Attachments:              attachments,
 			Relationships:            relDTOs,
 			LinkedDocuments:          linkedDocs,
 			OutdatedDocumentsWarning: outdatedDocsWarning,
 		}, nil
+	})
+
+	type getTaskAttachmentIn struct {
+		TaskID       int `json:"task_id" jsonschema:"ID of the task containing the image"`
+		AttachmentID int `json:"attachment_id" jsonschema:"Image ID from get_task attachments"`
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_task_attachment",
+		Description: "View one uploaded image from the current task description. Pass the task_id and an attachment_id from get_task. Returns image content. External URLs are never fetched.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in getTaskAttachmentIn) (*mcp.CallToolResult, any, error) {
+		if in.TaskID <= 0 || in.AttachmentID <= 0 {
+			return nil, nil, errors.New("task_id and attachment_id must be positive integers")
+		}
+		a, err := deps.AttachmentService.GetBodyImage(in.TaskID, in.AttachmentID)
+		if err != nil {
+			return nil, nil, friendlyToolError(err)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.ImageContent{MIMEType: a.Mime, Data: a.Data},
+		}}, nil, nil
 	})
 
 	type createTaskIn struct {

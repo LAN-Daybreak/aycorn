@@ -24,13 +24,15 @@ import { cn } from "@/lib/utils";
 import TaskTypeBadge from "../properties/task-type-badge";
 
 export function TaskEditorHeader({
-  setOpen = () => {},
+  setOpen,
+  flushPendingSaves,
   onCopyAsMarkdown,
   onCopyAsPlainText,
   taskStage,
   isEditorReady = false,
 }: {
-  setOpen: (open: boolean) => void;
+  setOpen: (open: boolean) => Promise<boolean>;
+  flushPendingSaves: () => Promise<boolean>;
   onCopyAsMarkdown?: () => void;
   onCopyAsPlainText?: () => void;
   taskStage: Stage;
@@ -43,14 +45,14 @@ export function TaskEditorHeader({
 
   const isMobile = useIsMobile();
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     const taskName = task.Name === "" ? "Untitled Task" : task.Name;
-    setOpen(false);
+    if (!(await setOpen(false))) return;
     deleteTask.mutate(task.ID, {
       onSuccess: () => toast(`Deleted '${taskName}'`),
       onError: () => {
         toast(`Failed deleting '${taskName}'`);
-        setOpen(true);
+        void setOpen(true);
       },
     });
   };
@@ -79,9 +81,10 @@ export function TaskEditorHeader({
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground"
-            onClick={() => {
-              setOpen(false);
-              navigate({
+            disabled={!task.ID}
+            onClick={async () => {
+              if (!(await setOpen(false))) return;
+              void navigate({
                 to: "/task/$taskId",
                 params: { taskId: String(task.ID) },
               });
@@ -112,16 +115,19 @@ export function TaskEditorHeader({
           {taskStage && (
             <WorkflowStageChip className="rounded-full" stage={taskStage} />
           )}
-          <TaskActionsMenu
-            task={task}
-            projectId={Project.ID}
-            onDelete={handleDelete}
-            onCopyAsMarkdown={onCopyAsMarkdown}
-            onCopyAsPlainText={onCopyAsPlainText}
-            isEditorReady={isEditorReady}
-            onMoved={() => setOpen(false)}
-            triggerClassName="size-7 flex"
-          />
+          {task.ID > 0 && (
+            <TaskActionsMenu
+              task={task}
+              projectId={Project.ID}
+              onDelete={handleDelete}
+              flushPendingSaves={flushPendingSaves}
+              onCopyAsMarkdown={onCopyAsMarkdown}
+              onCopyAsPlainText={onCopyAsPlainText}
+              isEditorReady={isEditorReady}
+              onMoved={() => void setOpen(false)}
+              triggerClassName="size-7 flex"
+            />
+          )}
         </div>
       </div>
     </DrawerHeader>

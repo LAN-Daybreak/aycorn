@@ -19,7 +19,7 @@ export function useOwnDocumentLinkContext({
   doc: DocumentDetail | undefined;
   /** Scrollable ancestor of the editor; the whole page when omitted. */
   scrollContainerRef?: RefObject<HTMLElement | null>;
-  flushPendingSaves: () => Promise<void>;
+  flushPendingSaves: () => Promise<boolean>;
 }): DocumentLinkContextValue {
   const navigate = useNavigate();
 
@@ -35,7 +35,7 @@ export function useOwnDocumentLinkContext({
         }
         return;
       }
-      await flushPendingSaves();
+      if (!(await flushPendingSaves())) return;
       await navigate({
         to: "/document/$documentId",
         params: { documentId: String(targetId) },

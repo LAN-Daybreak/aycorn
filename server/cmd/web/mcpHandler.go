@@ -257,6 +257,7 @@ func (app *app) mcpHTTPHandler() http.Handler {
 		ProjectFolderService:    app.projectFolderService,
 		ChecklistService:        app.checklistService,
 		TaskService:             app.taskService,
+		AttachmentService:       app.attachmentService,
 		WorkflowService:         app.workflowService,
 		StageService:            app.stageService,
 		TaskTypeService:         app.taskTypeService,

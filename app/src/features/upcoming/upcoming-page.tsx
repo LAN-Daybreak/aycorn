@@ -22,7 +22,7 @@ import {
   UpcomingTaskScope,
   UpcomingTaskScopeProvider,
 } from "@/features/upcoming/upcoming-page/upcoming-task-scope";
-import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-context";
+import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/calendar-workspace-provider";
 import { useSharedSelection } from "@/hooks/useSelection";
 import { EMPTY_ARRAY } from "@/utils/empty-array";
 import { useAllProjectsQuery } from "@/features/projects/queries/useProjects";

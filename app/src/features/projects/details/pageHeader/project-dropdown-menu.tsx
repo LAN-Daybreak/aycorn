@@ -18,21 +18,21 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { useProjectMutation } from "@/features/projects/queries/useProjects";
+import { useDeleteProjectDialog } from "@/features/projects/hooks/useDeleteProjectDialog";
 import { toast } from "sonner";
 
 type ProjectDropdownMenuProps = {
   children?: ReactElement;
   onRenameClick: () => void;
-  onDeleteClick: () => void;
 };
 
 export function ProjectDropdownMenu({
   children,
   onRenameClick,
-  onDeleteClick,
 }: ProjectDropdownMenuProps) {
   const navigate = useNavigate();
   const { Project } = useContext(ProjectContext);
+  const { triggerRef, onDelete, dialog } = useDeleteProjectDialog(Project.ID);
 
   // Pinning is membership in pinned_project, not a column on project, so it
   // can't go through updateProject.
@@ -46,6 +46,7 @@ export function ProjectDropdownMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="ghost"
           className="data-[state=open]:bg-muted text-muted-foreground size-8"
           size="icon-sm"
@@ -97,11 +98,12 @@ export function ProjectDropdownMenu({
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuItem variant="destructive" onSelect={onDeleteClick}>
+        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
           <Trash2Icon className="text-muted-foreground" />
           Delete
         </DropdownMenuItem>
       </DropdownMenuContent>
+      {dialog}
     </DropdownMenu>
   );
 }

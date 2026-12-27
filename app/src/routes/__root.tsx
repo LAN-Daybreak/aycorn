@@ -1,7 +1,8 @@
 import * as React from "react";
 import { Outlet, createRootRoute, useRouterState } from "@tanstack/react-router";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
-import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/sidebar-context";
 
 export const Route = createRootRoute({
   component: RootComponent,

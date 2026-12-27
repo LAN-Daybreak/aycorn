@@ -5,8 +5,15 @@ import type {
   Project,
   ProjectDetails,
   ProjectFolder,
+  ProjectWorkflowSettings,
 } from "@/types/types";
-import { AUTH_ME_QUERY_KEY } from "@/features/auth/auth-session";
+import {
+  AUTH_ME_QUERY_KEY,
+  getAuthEpoch,
+  isAuthSessionCurrent,
+} from "@/features/auth/auth-session";
+import { documentKeys } from "@/features/documents/queries/useDocumentsQuery";
+import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
 import type { TaskFilterState } from "@/features/task-filters/task-filters";
 import { appendTaskFilterParams } from "@/features/task-filters/date-params";
 import { apiArray, apiJson } from "@/utils/api";
@@ -55,21 +62,111 @@ export function usePinnedProjectsQuery() {
 
 export function useProjectDetailsQuery(
   projectId: number,
-  filters: TaskFilterState,
+  filters: TaskFilterState | null,
   enabled: boolean,
   plannedFilterApplies = true,
 ) {
   return useQuery<ProjectDetails>({
     queryKey: ["projectDetails", projectId, filters, plannedFilterApplies],
     enabled,
-    queryFn: () => {
+    // Keep the mounted search field (and its focus) during filter changes.
+    // Never carry results across projects or into/out of the task-free view.
+    placeholderData: (previous, query) =>
+      filters && query?.queryKey[2] && previous?.Project.ID === projectId
+        ? previous
+        : undefined,
+    queryFn: async ({ signal }) => {
+      if (!filters) {
+        // Documents needs only the project header. Keep a distinct cache
+        // entry so its task picker still requests the complete task list.
+        const header = await apiJson<ProjectWorkflowSettings>(
+          `/api/project/${projectId}/settings/workflow`,
+          { signal },
+        );
+        return { ...header, Checklists: [], Tasks: [], TaskLinks: [] };
+      }
       const url = new URL(`/api/project/${projectId}`, window.location.origin);
       appendTaskFilterParams(url, filters, {
         includeSearch: true,
         plannedFilterApplies,
       });
-      return apiJson<ProjectDetails>(url.toString());
+      return apiJson<ProjectDetails>(url.toString(), { signal });
     },
+  });
+}
+
+type ProjectDeletionSummary = Pick<Project, "Name" | "TaskCount"> & {
+  ChecklistCount: number;
+  DocumentCount: number;
+};
+
+export function useProjectDeletionSummaryQuery(projectId: number) {
+  return useQuery({
+    queryKey: ["projectDeletionSummary", projectId],
+    queryFn: async ({ signal }) => {
+      const summary = await apiJson<ProjectDeletionSummary>(
+        `/api/project/${projectId}/deletion-summary`,
+        { signal },
+      );
+      if (
+        typeof summary?.Name !== "string" ||
+        ![summary.TaskCount, summary.ChecklistCount, summary.DocumentCount].every(
+          (count) => Number.isSafeInteger(count) && count >= 0,
+        )
+      ) {
+        throw new Error("Invalid project totals.");
+      }
+      return summary;
+    },
+    // This query mounts only with the dialog. Reopening needs a fresh snapshot.
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+export function useDeleteProjectMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    // Never queue a destructive action to run later on reconnect.
+    networkMode: "always",
+    onMutate: () => getAuthEpoch(),
+    mutationFn: async ({ projectId }: { projectId: number; name: string }) => {
+      const deleted = await apiJson<boolean>(`/api/project/${projectId}`, {
+        method: "DELETE",
+        errorMessage: "Failed to delete project.",
+      });
+      if (deleted !== true) throw new Error("Project no longer exists.");
+    },
+    onSuccess: (_, { projectId, name }, epoch) => {
+      if (!isAuthSessionCurrent(queryClient, epoch)) return;
+      // Refetching the active project while navigating away would produce a 404.
+      for (const queryKey of [
+        ["projectDetails", projectId],
+        ["projectWorkflowSettings", projectId],
+        ["projectChecklists", projectId],
+        ["projectTaskTypes", projectId],
+        ["taskFacets", projectId],
+        documentKeys.allForProject(projectId),
+        documentKeys.graphForProject(projectId),
+        documentKeys.searchForProject(projectId),
+        documentKeys.tags(projectId),
+      ]) {
+        queryClient.removeQueries({ queryKey });
+      }
+      for (const queryKey of [
+        ["allProjects"],
+        ["pinnedProjects"],
+        ["allWorkflows"],
+        ["upcomingTasks"],
+        ["taskFacets", null],
+        ["allTasksForRelationship"],
+        ASSIGNEES_QUERY_KEY,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      toast(`Deleted "${name}".`);
+    },
+    onError: (error) => toast.error(error.message || "Failed to delete project."),
   });
 }
 
@@ -98,11 +195,6 @@ export function useProjectMutation(projectId: number) {
     onSuccess,
   });
 
-  const deleteProject = useMutation({
-    mutationFn: (id: number) => apiJson(`/api/project/${id}`, { method: "DELETE" }),
-    onSuccess,
-  });
-
   const reorderTasks = useMutation({
     mutationFn: (ids: number[]) =>
       apiJson<Record<string, number>>(`/api/project/${projectId}/tasks/order`, {
@@ -118,7 +210,7 @@ export function useProjectMutation(projectId: number) {
     },
   });
 
-  return { updateProject, setPinned, setArchived, deleteProject, reorderTasks };
+  return { updateProject, setPinned, setArchived, reorderTasks };
 }
 
 export function useAllProjectsMutation() {

@@ -1,33 +1,25 @@
-import type React from "react";
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  CalendarContext,
+  type CalendarContextValue,
+} from "@/features/calendar/contexts/calendar-context";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 
-interface ICalendarContext {
-  selectedDate: Date;
-  setSelectedDate: (date: Date | undefined) => void;
-  badgeVariant: "dot" | "colored";
-  setBadgeVariant: (variant: "dot" | "colored") => void;
-  use24HourFormat: boolean;
-  toggleTimeFormat: () => void;
-}
-
-interface CalendarSettings {
+type CalendarSettings = {
   badgeVariant: "dot" | "colored";
   use24HourFormat: boolean;
-}
+};
 
 const DEFAULT_SETTINGS: CalendarSettings = {
   badgeVariant: "colored",
   use24HourFormat: true,
 };
 
-const CalendarContext = createContext<ICalendarContext | null>(null);
-
 export function CalendarProvider({
   children,
   badge = "colored",
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   badge?: "dot" | "colored";
 }) {
   const [settings, setSettings] = useLocalStorage<CalendarSettings>(
@@ -51,7 +43,7 @@ export function CalendarProvider({
     if (date) setSelectedDateState(date);
   }, []);
 
-  const value = useMemo<ICalendarContext>(
+  const value = useMemo<CalendarContextValue>(
     () => ({
       selectedDate,
       setSelectedDate,
@@ -64,12 +56,4 @@ export function CalendarProvider({
   );
 
   return <CalendarContext.Provider value={value}>{children}</CalendarContext.Provider>;
-}
-
-export function useCalendar(): ICalendarContext {
-  const context = useContext(CalendarContext);
-  if (!context) {
-    throw new Error("useCalendar must be used within a CalendarProvider.");
-  }
-  return context;
 }

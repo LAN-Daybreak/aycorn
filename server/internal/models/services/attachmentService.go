@@ -1,12 +1,15 @@
 package services
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/waseem-polus/aycorn/server/internal/models"
 	"github.com/waseem-polus/aycorn/server/internal/models/repos"
+	"github.com/waseem-polus/aycorn/server/internal/plate"
 	"github.com/waseem-polus/aycorn/server/internal/timefmt"
 )
 
@@ -73,4 +76,45 @@ func (s *AttachmentService) Create(taskID int, data []byte) (*models.Attachment,
 
 func (s *AttachmentService) Get(id int) (*models.Attachment, error) {
 	return s.AttachmentRepo.GetByID(id)
+}
+
+// ListBodyImages intersects the saved description with this task's uploads.
+// Uploads may precede the first save or outlive a removed image.
+func (s *AttachmentService) ListBodyImages(taskID int, body plate.Body) ([]models.Attachment, error) {
+	ids := body.TaskAttachmentIDs()
+	if len(ids) == 0 {
+		return []models.Attachment{}, nil
+	}
+	metadata, err := s.AttachmentRepo.ListTaskMetadata(taskID, MaxAttachmentBytes)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int]models.Attachment, len(metadata))
+	for _, a := range metadata {
+		if allowedAttachmentMimes[a.Mime] {
+			byID[a.ID] = a
+		}
+	}
+	images := []models.Attachment{}
+	for _, id := range ids {
+		if a, ok := byID[id]; ok {
+			images = append(images, a)
+		}
+	}
+	return images, nil
+}
+
+func (s *AttachmentService) GetBodyImage(taskID, id int) (*models.Attachment, error) {
+	a, body, err := s.AttachmentRepo.GetWithTaskBody(taskID, id, MaxAttachmentBytes)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(plate.ParseBody(body).TaskAttachmentIDs(), id) {
+		return nil, sql.ErrNoRows
+	}
+	mime, err := validateImageAttachment(a.Data)
+	if err != nil || mime != a.Mime {
+		return nil, sql.ErrNoRows
+	}
+	return a, nil
 }

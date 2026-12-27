@@ -45,8 +45,22 @@ func (s *TaskService) GetAllTasks(filters *repos.TaskFilters) ([]models.TaskWith
 	return s.TaskRepo.AllTasks(filters)
 }
 
+func (s *TaskService) GetTaskPage(filters *repos.TaskFilters, limit, offset int) ([]models.TaskWithProject, int, error) {
+	const defaultListTasksLimit, maxListTasksLimit = 50, 200
+	return s.TaskRepo.TaskPage(filters, clampLimit(limit, defaultListTasksLimit, maxListTasksLimit), offset)
+}
+
 func (s *TaskService) GetTaskFacets(projectID *int) (*models.TaskFacets, error) {
 	return s.TaskRepo.TaskFacets(projectID)
+}
+
+// Assignees are free text. Use the account name when no explicit name was selected.
+func (s *TaskService) MyWork(userName, assignee string) ([]models.WorkItem, error) {
+	assignee = strings.TrimSpace(assignee)
+	if assignee == "" {
+		assignee = strings.TrimSpace(userName)
+	}
+	return s.TaskRepo.WorkForAssignee(assignee)
 }
 
 // ListAssignees returns the case-insensitively deduplicated, sorted union of

@@ -1,4 +1,12 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { formatDate } from "date-fns";
 import {
   CalendarDaysIcon,
@@ -9,41 +17,51 @@ import {
   Rows3Icon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProjectContext } from "@/contexts/project-context";
 import { TaskProvider } from "@/contexts/task-context";
-import { DocumentsView } from "@/features/documents/documents-view";
-import { useTaskFilters } from "@/features/task-filters/hooks/useTaskFilters";
-import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
-import { ProjectFiltersContext } from "@/features/projects/details/filters/project-filters-context";
+import type { ProjectDetails as ProjectData } from "@/types/types";
+import {
+  ProjectFiltersContext,
+  type ProjectFiltersAPI,
+} from "@/features/projects/details/filters/project-filters-context";
 import { ProjectContentHeader } from "@/features/projects/details/project-details-content-header";
 import { ListView } from "@/features/projects/details/views/listView/list-view";
 import { KanbanView } from "@/features/projects/details/views/kanbanView/kanban-view";
 import { MonthView } from "@/features/projects/details/views/calendarViews/month-view";
 import { WeekView } from "@/features/projects/details/views/calendarViews/week-view";
-import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/dnd-context";
+import { CalendarWorkspaceProvider } from "@/features/calendar/contexts/calendar-workspace-provider";
 import { NewTaskEditorDrawer } from "@/features/task/new-task-editor-drawer";
 import { BulkActionsToolbar } from "@/features/task/bulk-actions-toolbar";
 import { useSharedSelection } from "@/hooks/useSelection";
 import { cn } from "@/lib/utils";
 
+const DocumentsView = lazy(() =>
+  import("@/features/documents/documents-view").then(({ DocumentsView }) => ({
+    default: DocumentsView,
+  })),
+);
+
 export function ProjectDetails({
   view,
   setView,
   projectId,
+  filtersApi,
+  data,
+  isFetching,
 }: {
   view: string;
   setView: (view: string) => void;
   projectId: number;
+  filtersApi: ProjectFiltersAPI;
+  data: ProjectData;
+  isFetching: boolean;
 }) {
   const [newTaskOpen, setNewTaskOpen] = useState(false);
-  const { SetProject, SetWorkflow, SetStages, SetChecklists, SetTasks, Tasks } =
+  const { SetWorkflow, SetStages, SetChecklists, SetTasks, Tasks } =
     useContext(ProjectContext);
-  const filtersApi = useTaskFilters(`project.${projectId}`);
   const isDocumentsView = view === "documents";
-  // The calendar views already group by planned date, so the planned filter
-  // stays editable in the drawer but is not applied while they are open.
-  const plannedFilterApplies = view !== "month" && view !== "week";
   const selection = useSharedSelection();
   const clearSelection = selection.clearSelection;
 
@@ -67,23 +85,23 @@ export function ProjectDetails({
         : Tasks.filter((t) => selection.selectedIds.has(t.ID.toString())),
     [Tasks, isDocumentsView, selection.selectedIds],
   );
-  const { isPending, data, isFetching } = useProjectDetailsQuery(
-    projectId,
-    filtersApi.filters,
-    !newTaskOpen,
-    plannedFilterApplies,
-  );
 
+  // Keep a newly-created task's drawer mounted during list invalidation.
   useEffect(() => {
-    if (data && !isPending && !isFetching) {
-      SetTasks(data.Tasks);
-      SetChecklists(data.Checklists);
-      SetProject(data.Project);
-      SetWorkflow(data.Workflow);
-      SetStages(data.Stages);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, isFetching, isPending, projectId]);
+    if (newTaskOpen || isFetching) return;
+    SetTasks(data.Tasks);
+    SetChecklists(data.Checklists);
+    SetWorkflow(data.Workflow);
+    SetStages(data.Stages);
+  }, [
+    data,
+    isFetching,
+    newTaskOpen,
+    SetTasks,
+    SetChecklists,
+    SetWorkflow,
+    SetStages,
+  ]);
 
   const renderDayCreate = useCallback(
     (date: Date) => (
@@ -104,9 +122,7 @@ export function ProjectDetails({
   );
 
   return (
-    <ProjectFiltersContext.Provider
-      value={{ ...filtersApi, plannedFilterApplies }}
-    >
+    <ProjectFiltersContext.Provider value={filtersApi}>
       <div className="flex flex-col gap-4 grow min-h-0 overflow-visible">
         <ProjectContentHeader />
 
@@ -158,7 +174,17 @@ export function ProjectDetails({
 
               {isDocumentsView ? (
                 <div className="flex-1 min-h-0 overflow-visible pt-2">
-                  <DocumentsView projectId={projectId} />
+                  <Suspense
+                    fallback={
+                      <Skeleton
+                        role="status"
+                        aria-label="Loading documents"
+                        className="h-48 w-full"
+                      />
+                    }
+                  >
+                    <DocumentsView projectId={projectId} />
+                  </Suspense>
                 </div>
               ) : (
                 <>

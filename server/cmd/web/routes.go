@@ -65,6 +65,9 @@ func (app *app) routes() http.Handler {
 		case first == "checklist":
 			r.SetPathValue("projectId", second)
 			app.getProjectChecklists(w, r)
+		case second == "deletion-summary":
+			r.SetPathValue("projectId", first)
+			app.getProjectDeletionSummary(w, r)
 		case second == "documents":
 			r.SetPathValue("projectId", first)
 			app.getProjectDocuments(w, r)
@@ -142,6 +145,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/assignees", app.getAssignees)
 	mux.HandleFunc("GET /api/tasks", app.getUpcomingTasks)
 	mux.HandleFunc("GET /api/tasks/facets", app.getTaskFacets)
+	mux.HandleFunc("GET /api/tasks/my-work", app.getMyWork)
 	mux.HandleFunc("GET /api/task/{taskId}", app.getTask)
 	// Dispatch 4-segment GET /api/task/{a}/{b} routes together because Go's
 	// ServeMux considers "/body/{taskId}", "/relationships/{taskId}", and

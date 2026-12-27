@@ -17,12 +17,9 @@ import {
 import type { ChecklistTask } from "@/types/types";
 import { EventBullet } from "@/features/calendar/views/monthView/event-bullet";
 import { TaskProvider } from "@/contexts/task-context";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
-import { useState } from "react";
-import {
-  PassthroughTaskScope,
-  useCalendarHost,
-} from "@/features/calendar/contexts/calendar-host-context";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
+import { useState, type ReactNode } from "react";
+import { useCalendarHost } from "@/features/calendar/contexts/calendar-host-context";
 
 const eventBadgeVariants = cva(
   "flex w-full h-6.5 select-none items-center justify-between gap-1.5 truncate whitespace-nowrap rounded-md border px-2 text-xs cursor-grab",
@@ -49,6 +46,11 @@ interface IProps extends Omit<
   eventTotalDays?: number;
   className?: string;
   position?: "first" | "middle" | "last" | "none";
+}
+
+/** Default `TaskScope` — the project page needs no extra wrapping. */
+function PassthroughTaskScope({ children }: { children: ReactNode }) {
+  return <>{children}</>;
 }
 
 export function MonthEventBadge({

@@ -6,8 +6,10 @@ import { ProjectContext } from "@/contexts/project-context";
 import { DocumentSectionPickerDialog } from "@/features/documents/document-section-picker-dialog";
 import { useTaskDocumentsQuery } from "@/features/documents/queries/useDocumentsQuery";
 import { TaskDocumentDropOverlay } from "@/features/documents/task-document-drop-overlay";
+import type { TaskDocumentViewerHandle } from "@/features/documents/task-document-viewer-body";
 import { TaskDocumentSplitPane } from "@/features/documents/task-document-split-pane";
 import { useTaskDocumentDrop } from "@/features/documents/use-task-document-drop";
+import { EditorSaveError } from "@/features/editor/editor-save-error";
 import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
@@ -40,11 +42,15 @@ export function TaskPage({ projectId }: { projectId: number }) {
   const savedSelectionRef = useRef<TRange | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const splitPaneRef = useRef<HTMLElement>(null);
+  const viewerRef = useRef<TaskDocumentViewerHandle>(null);
 
   const {
     task,
     deleteTask,
     editorReady,
+    nameRef,
+    flushPendingSaves,
+    saveFailed,
     handleTaskChanges,
     handleEditorValueChange,
     handleCopyAsMarkdown,
@@ -80,7 +86,8 @@ export function TaskPage({ projectId }: { projectId: number }) {
   }, [data, isFetching, isPending]);
 
   const openDocumentLink = useCallback(
-    (documentId: number, headingSlug: string | null) => {
+    async (documentId: number, headingSlug: string | null) => {
+      if (viewerRef.current && !(await viewerRef.current.flushPendingSaves())) return;
       setOpenDoc((prev) => ({
         documentId,
         headingSlug,
@@ -105,7 +112,8 @@ export function TaskPage({ projectId }: { projectId: number }) {
 
   const stage = Stages.find((s) => s.ID === task.Stage);
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
+    if (!(await flushPendingSaves())) return;
     const taskName = task.Name === "" ? "Untitled Task" : task.Name;
     deleteTask.mutate(task.ID, {
       onSuccess: () => {
@@ -148,7 +156,9 @@ export function TaskPage({ projectId }: { projectId: number }) {
           )}
         >
           <div className="flex min-w-0 flex-col gap-2 w-full">
+            {saveFailed && <EditorSaveError onRetry={flushPendingSaves} />}
             <TaskPropertiesCollapsible
+              nameRef={nameRef}
               task={task}
               stage={stage}
               open={propertiesOpen}
@@ -160,6 +170,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
                   task={task}
                   projectId={projectId}
                   onDelete={handleDelete}
+                  flushPendingSaves={flushPendingSaves}
                   onCopyAsMarkdown={handleCopyAsMarkdown}
                   onCopyAsPlainText={handleCopyAsPlainText}
                   isEditorReady={editorReady}
@@ -195,6 +206,7 @@ export function TaskPage({ projectId }: { projectId: number }) {
           {openDoc && (
             <TaskDocumentSplitPane
               ref={splitPaneRef}
+              viewerRef={viewerRef}
               projectId={projectId}
               documentId={openDoc.documentId}
               headingSlug={openDoc.headingSlug}

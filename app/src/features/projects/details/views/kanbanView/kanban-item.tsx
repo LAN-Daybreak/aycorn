@@ -2,7 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import TaskPriorityIcon from "@/features/task/properties/icons/TaskPriorityIcon";
 import TaskTypeBadge from "@/features/task/properties/task-type-badge";
 import { TaskPlannedDates } from "@/features/task/properties/task-planned-dates";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
 import {
   Item,
   ItemContent,

@@ -55,6 +55,9 @@ export function RelationshipTypesDataTable({
   isLoading,
   emptyMessage = "No relationship types found.",
 }: Props) {
+  // TanStack Table updates its row model on a stable table instance.
+  "use no memo";
+
   const [sorting, setSorting] = useState<SortingState>([]);
   const { getItemProps, selectedIds, setSelectedIds } = useSharedSelection();
 
@@ -149,6 +152,7 @@ export function RelationshipTypesDataTable({
     },
   ], []);
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- Read the table in this non-memoized component only.
   const table = useReactTable({
     data,
     columns,

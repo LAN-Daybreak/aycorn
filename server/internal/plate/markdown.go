@@ -7,6 +7,26 @@ import (
 	"strings"
 )
 
+// Body holds a decoded description so rendering Markdown and inspecting
+// attachment references can share a single JSON decode.
+type Body struct {
+	nodes    []map[string]any
+	fallback string
+}
+
+func ParseBody(bodyJSON string) Body {
+	trimmed := strings.TrimSpace(bodyJSON)
+	if trimmed == "" || trimmed == "[]" {
+		return Body{}
+	}
+	var nodes []map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &nodes); err != nil {
+		// Preserve unreadable descriptions as text without trusting any nodes.
+		return Body{fallback: trimmed}
+	}
+	return Body{nodes: nodes}
+}
+
 // ToMarkdown converts a Plate.js Slate JSON document array into readable
 // Markdown so LLMs can inspect task descriptions without raw Slate JSON noise.
 func ToMarkdown(bodyJSON string) string {
@@ -19,18 +39,17 @@ func ToMarkdown(bodyJSON string) string {
 // nodes or marks (such as tables, images, colors, underline, mentions, or
 // toggles) that cannot be faithfully preserved by Markdown replacement.
 func ToMarkdownWithMeta(bodyJSON string) (string, bool) {
-	trimmed := strings.TrimSpace(bodyJSON)
-	if trimmed == "" || trimmed == "[]" {
-		return "", false
-	}
-	var nodes []map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &nodes); err != nil {
-		return trimmed, true
+	return ParseBody(bodyJSON).MarkdownWithMeta()
+}
+
+func (b Body) MarkdownWithMeta() (string, bool) {
+	if b.fallback != "" {
+		return b.fallback, true
 	}
 
 	lossy := false
 	var lines []string
-	for _, node := range nodes {
+	for _, node := range b.nodes {
 		rendered, nodeLossy := renderBlock(node, 0)
 		if nodeLossy {
 			lossy = true

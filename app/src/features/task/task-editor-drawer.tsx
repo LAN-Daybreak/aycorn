@@ -1,6 +1,13 @@
-import { useCallback, useContext, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from "react";
 import type { TRange } from "platejs";
-import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
+import { Button } from "@/components/ui/button";
+import { DrawerContent } from "@/components/ui/drawer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext } from "@/contexts/project-context";
 import { DocumentSectionPickerDialog } from "@/features/documents/document-section-picker-dialog";
@@ -10,11 +17,10 @@ import { TaskDocumentModal } from "@/features/documents/task-document-modal";
 import { useTaskDocumentDrop } from "@/features/documents/use-task-document-drop";
 import { DocumentLinkContext } from "@/features/editor/document-link-context";
 import { RichEditor } from "@/features/editor/rich-editor";
-import type { EditableTaskNameHandle } from "@/features/task/header/editable-task-name";
+import { EditorSaveError } from "@/features/editor/editor-save-error";
 import { TaskEditorHeader } from "@/features/task/header/task-editor-header";
 import { TaskPropertiesCollapsible } from "@/features/task/task-properties-collapsible";
 import { useTaskEditorActions } from "@/features/task/use-task-editor-actions";
-import { useIsMobile } from "@/hooks/useMobile";
 import { cn } from "@/lib/utils";
 import { useTaskBodyQuery } from "@/queries/useTaskQuery";
 
@@ -24,21 +30,29 @@ type OpenDocumentTarget = {
   nonce: number;
 };
 
-export default function TaskEditorDrawer({
-  children,
-  autoFocus = false,
-  onOpenChange = () => {},
+export type TaskEditorOverlay = OpenDocumentTarget | "section-picker" | null;
+
+export default function TaskEditorDrawerContent({
+  ref,
+  open,
+  onRetryCreate,
+  onOpenChange,
+  propertiesOpen,
+  setPropertiesOpen,
+  overlay,
+  setOverlay,
 }: {
-  children: React.ReactNode;
-  autoFocus?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  ref: React.Ref<(open: boolean) => Promise<boolean>>;
+  open: boolean;
+  onRetryCreate?: () => void;
+  onOpenChange: (open: boolean) => void;
+  propertiesOpen: boolean;
+  setPropertiesOpen: (open: boolean) => void;
+  overlay: TaskEditorOverlay;
+  setOverlay: React.Dispatch<React.SetStateAction<TaskEditorOverlay>>;
 }) {
-  const isMobile = useIsMobile();
-  const [open, setOpen] = useState(false);
-  const [propertiesOpen, setPropertiesOpen] = useState(true);
-  const [openDoc, setOpenDoc] = useState<OpenDocumentTarget | null>(null);
-  const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
-  const nameRef = useRef<EditableTaskNameHandle>(null);
+  const sectionPickerOpen = overlay === "section-picker";
+  const openDoc = sectionPickerOpen ? null : overlay;
   const savedSelectionRef = useRef<TRange | null>(null);
   const drawerBodyRef = useRef<HTMLDivElement>(null);
 
@@ -52,12 +66,17 @@ export default function TaskEditorDrawer({
     handleCopyAsPlainText,
     handleEditorReady,
     resetEditor,
-    commitPendingBody,
+    nameRef,
+    flushPendingSaves,
+    saveFailed,
     insertDocumentLink,
     focusEditor,
-  } = useTaskEditorActions(Project.ID);
+  } = useTaskEditorActions(Project.ID, open);
 
-  const { isPending, isFetching, data } = useTaskBodyQuery(task.ID, open);
+  const { isFetching, isError, data, refetch } = useTaskBodyQuery(
+    task.ID,
+    open,
+  );
   const { data: linkedDocuments = [] } = useTaskDocumentsQuery(task.ID, open);
 
   const { isDragOver, dropZoneProps, attachDocumentFiles, clearDragState } =
@@ -69,13 +88,13 @@ export default function TaskEditorDrawer({
 
   const openDocumentLink = useCallback(
     (documentId: number, headingSlug: string | null) => {
-      setOpenDoc((prev) => ({
+      setOverlay((prev) => ({
         documentId,
         headingSlug,
-        nonce: (prev?.nonce ?? 0) + 1,
+        nonce: (prev && prev !== "section-picker" ? prev.nonce : 0) + 1,
       }));
     },
-    [],
+    [setOverlay],
   );
 
   const documentLinkContextValue = useMemo(
@@ -83,76 +102,61 @@ export default function TaskEditorDrawer({
     [openDocumentLink],
   );
 
-  // Closing the drawer commits pending title/body edits before the wrapper's
-  // onOpenChange resets TaskContext on NewTaskEditorDrawer.
-  const commitPendingEdits = () => {
-    nameRef.current?.commit();
-    commitPendingBody();
-  };
-
-  const hasOverlayOpen = openDoc !== null || sectionPickerOpen;
+  const hasOverlayOpen = overlay !== null;
   const stage = Stages.find((s) => s.ID === task.Stage)!;
 
-  const handleCloseDrawer = (nextOpen: boolean) => {
+  const handleCloseDrawer = async (nextOpen: boolean) => {
     if (!nextOpen) {
-      commitPendingEdits();
+      // The new-task wrapper resets TaskContext on close. Don't release the
+      // live title or body until both have been acknowledged.
+      if (!(await flushPendingSaves())) return false;
       clearDragState();
-      setOpenDoc(null);
-      setSectionPickerOpen(false);
+      setOverlay(null);
     }
-    setOpen(nextOpen);
     onOpenChange(nextOpen);
-    setPropertiesOpen(!isMobile || task.ID === 0);
     if (!nextOpen) resetEditor();
+    return true;
   };
+
+  useImperativeHandle(ref, () => handleCloseDrawer);
 
   return (
     <>
-      <Drawer
-        autoFocus={autoFocus}
-        handleOnly={!isMobile}
-        repositionInputs={!isMobile}
-        dismissible={!hasOverlayOpen}
-        direction={isMobile ? "bottom" : "right"}
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && hasOverlayOpen) return;
-          handleCloseDrawer(nextOpen);
+      <DrawerContent
+        className="md:min-w-3xl p-0 overflow-x-visible box-border rounded-lg data-[vaul-drawer-direction=bottom]:h-[calc(100dvh-var(--header-height))] data-[vaul-drawer-direction=bottom]:max-h-dvh"
+        onEscapeKeyDown={(e) => {
+          if (hasOverlayOpen) e.preventDefault();
+        }}
+        onPointerDownOutside={(e) => {
+          if (hasOverlayOpen) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (hasOverlayOpen) e.preventDefault();
         }}
       >
-        <DrawerTrigger asChild>{children}</DrawerTrigger>
-        <DrawerContent
-          className="md:min-w-3xl p-0 overflow-x-visible box-border rounded-lg data-[vaul-drawer-direction=bottom]:h-[calc(100dvh-var(--header-height))] data-[vaul-drawer-direction=bottom]:max-h-dvh"
-          onEscapeKeyDown={(e) => {
-            if (hasOverlayOpen) e.preventDefault();
-          }}
-          onPointerDownOutside={(e) => {
-            if (hasOverlayOpen) e.preventDefault();
-          }}
-          onInteractOutside={(e) => {
-            if (hasOverlayOpen) e.preventDefault();
-          }}
-        >
-          <TaskEditorHeader
-            setOpen={handleCloseDrawer}
-            onCopyAsMarkdown={handleCopyAsMarkdown}
-            onCopyAsPlainText={handleCopyAsPlainText}
-            isEditorReady={editorReady}
-            taskStage={stage}
-          />
-          <DocumentLinkContext.Provider value={documentLinkContextValue}>
-            <div
-              ref={drawerBodyRef}
-              className={cn(
-                "relative flex-1 min-h-0 overflow-y-auto",
-                isDragOver && "bg-accent/20 ring-2 ring-inset ring-ring/60",
-              )}
-              data-vaul-no-drag
-              onWheel={(e) => e.stopPropagation()}
-              {...dropZoneProps}
-            >
-              {isDragOver && <TaskDocumentDropOverlay />}
+        <TaskEditorHeader
+          setOpen={handleCloseDrawer}
+          flushPendingSaves={flushPendingSaves}
+          onCopyAsMarkdown={handleCopyAsMarkdown}
+          onCopyAsPlainText={handleCopyAsPlainText}
+          isEditorReady={editorReady}
+          taskStage={stage}
+        />
+        {saveFailed && <EditorSaveError onRetry={flushPendingSaves} />}
+        <DocumentLinkContext.Provider value={documentLinkContextValue}>
+          <div
+            ref={drawerBodyRef}
+            className={cn(
+              "relative flex-1 min-h-0 overflow-y-auto",
+              isDragOver && "bg-accent/20 ring-2 ring-inset ring-ring/60",
+            )}
+            data-vaul-no-drag
+            onWheel={(e) => e.stopPropagation()}
+            {...dropZoneProps}
+          >
+            {isDragOver && <TaskDocumentDropOverlay />}
 
+            {task.ID > 0 && (
               <TaskPropertiesCollapsible
                 task={task}
                 stage={stage}
@@ -164,38 +168,53 @@ export default function TaskEditorDrawer({
                 badgesClassName="mx-3 sm:mx-6"
                 contentClassName="mx-3 sm:mx-6 mb-2"
               />
+            )}
 
-              {open &&
-              (task.ID === 0 ||
-                (data !== undefined && !isFetching && !isPending)) ? (
-                <div data-vaul-no-drag>
-                  <RichEditor
-                    key={`${task.ID}-${open}`}
-                    taskId={task.ID}
-                    onDebounceChange={handleEditorValueChange}
-                    onEditorReady={handleEditorReady}
-                    onDropDocumentFiles={(files) =>
-                      void attachDocumentFiles(files)
-                    }
-                    onOpenDocumentSectionPicker={(sel) => {
-                      savedSelectionRef.current = sel;
-                      setSectionPickerOpen(true);
-                    }}
-                    debounceDuration={250}
-                    initialValue={data}
-                  />
-                </div>
-              ) : (
-                <div className="flex w-full flex-col gap-2 py-4 px-8">
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-4 w-3/4" />
-                </div>
-              )}
-            </div>
-          </DocumentLinkContext.Provider>
-        </DrawerContent>
-      </Drawer>
+            {open && data !== undefined && (editorReady || !isFetching) ? (
+              <div data-vaul-no-drag>
+                <RichEditor
+                  key={`${task.ID}-${open}`}
+                  taskId={task.ID}
+                  onDebounceChange={handleEditorValueChange}
+                  onEditorReady={handleEditorReady}
+                  onDropDocumentFiles={(files) =>
+                    void attachDocumentFiles(files)
+                  }
+                  onOpenDocumentSectionPicker={(sel) => {
+                    savedSelectionRef.current = sel;
+                    setOverlay("section-picker");
+                  }}
+                  debounceDuration={250}
+                  initialValue={data}
+                />
+              </div>
+            ) : onRetryCreate || isError ? (
+              <div
+                role="alert"
+                className="flex items-center gap-3 px-6 py-4 text-sm"
+              >
+                {onRetryCreate
+                  ? "Failed to create task."
+                  : "Failed to load task body."}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={onRetryCreate ?? (() => void refetch())}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <div className="flex w-full flex-col gap-2 py-4 px-8">
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-3/4" />
+              </div>
+            )}
+          </div>
+        </DocumentLinkContext.Provider>
+      </DrawerContent>
 
       <TaskDocumentModal
         projectId={Project.ID}
@@ -205,7 +224,7 @@ export default function TaskEditorDrawer({
         linkedDocuments={linkedDocuments}
         open={open && openDoc !== null}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setOpenDoc(null);
+          if (!nextOpen) setOverlay(null);
         }}
         onOpenDocument={openDocumentLink}
         onInsertLink={(url, label) =>
@@ -218,7 +237,9 @@ export default function TaskEditorDrawer({
       <DocumentSectionPickerDialog
         taskId={task.ID}
         open={open && sectionPickerOpen}
-        onOpenChange={setSectionPickerOpen}
+        onOpenChange={(nextOpen) =>
+          setOverlay(nextOpen ? "section-picker" : null)
+        }
         onSelectLink={(url, label) => {
           insertDocumentLink(url, label, {
             savedSelection: savedSelectionRef.current,

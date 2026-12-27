@@ -1,7 +1,6 @@
 package plate
 
 import (
-	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -179,37 +178,51 @@ func ExtractDocumentReferences(markdown, bodyJSON string) DocumentReferences {
 
 	// 2. Also inspect Plate JSON link nodes so links saved via the rich editor
 	// are always captured even if body/markdown differ slightly.
-	trimmedBody := strings.TrimSpace(bodyJSON)
-	if trimmedBody != "" && trimmedBody != "[]" {
-		var nodes []any
-		if err := json.Unmarshal([]byte(trimmedBody), &nodes); err == nil {
-			var walk func(v any)
-			walk = func(v any) {
-				switch node := v.(type) {
-				case []any:
-					for _, child := range node {
-						walk(child)
-					}
-				case map[string]any:
-					if t, _ := node["type"].(string); t == "code_block" || t == "code_line" {
-						return
-					}
-					if isCode, _ := node["code"].(bool); isCode {
-						return
-					}
-					if u, ok := node["url"].(string); ok {
-						if m := rePlateDocURL.FindStringSubmatch(strings.TrimSpace(u)); len(m) > 1 {
-							addID(m[1])
-						}
-					}
-					if children, ok := node["children"]; ok {
-						walk(children)
-					}
-				}
-			}
-			walk(nodes)
+	ParseBody(bodyJSON).visitURLs(func(_, u string) {
+		if m := rePlateDocURL.FindStringSubmatch(strings.TrimSpace(u)); len(m) > 1 {
+			addID(m[1])
 		}
-	}
+	})
 
 	return refs
+}
+
+// TaskAttachmentIDs returns distinct local images in description order. Only
+// the exact paths produced by task uploads count, never links or text.
+func (b Body) TaskAttachmentIDs() []int {
+	var ids []int
+	seen := make(map[int]bool)
+	b.visitURLs(func(nodeType, u string) {
+		if nodeType != "img" {
+			return
+		}
+		raw, ok := strings.CutPrefix(u, "/api/attachment/")
+		if !ok {
+			return
+		}
+		id, err := strconv.Atoi(raw)
+		if err == nil && id > 0 && strconv.Itoa(id) == raw && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	})
+	return ids
+}
+
+// Follow only the editor's node tree, skipping code and arbitrary metadata.
+func (b Body) visitURLs(visit func(nodeType, url string)) {
+	var walk func([]map[string]any)
+	walk = func(nodes []map[string]any) {
+		for _, node := range nodes {
+			kind, _ := node["type"].(string)
+			if kind == "code_block" || kind == "code_line" || node["code"] == true {
+				continue
+			}
+			if u, ok := node["url"].(string); ok {
+				visit(kind, u)
+			}
+			walk(childMaps(node))
+		}
+	}
+	walk(b.nodes)
 }

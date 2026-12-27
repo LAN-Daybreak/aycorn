@@ -3,7 +3,7 @@ import {
   TaskContext,
 } from "@/contexts/task-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useCallback, useContext } from "react";
@@ -58,9 +58,14 @@ export function NewTaskEditorDrawer({
 
   return (
     <TaskEditorDrawer
+      onRetryCreate={create.isError ? handleAddTask : undefined}
       onOpenChange={(open) => {
         setTaskDrawerOpen?.(open);
-        if (!open) setTask(defaultTaskContextValue.state);
+        if (!open) {
+          // Detach any late creation callback from this closed drawer.
+          create.reset();
+          setTask(defaultTaskContextValue.state);
+        }
       }}
     >
       <Slot onClick={handleAddTask}>

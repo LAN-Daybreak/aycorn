@@ -101,14 +101,24 @@ const restoreCaches = (
   previous?.forEach(([key, data]) => queryClient.setQueryData(key, data));
 };
 
-export function useTaskMutation(projectId: number | null) {
+export function useTaskMutation(projectId: number | null, editorTaskId?: number) {
   const queryClient = useQueryClient();
   const detailsKey = ["projectDetails", projectId];
 
+  const scope = editorTaskId ? { id: `task:${editorTaskId}` } : undefined;
+
   const update = useMutation({
+    mutationKey: ["updateTask", editorTaskId],
+    scope,
+    networkMode: editorTaskId ? "always" : "online",
     mutationFn: (task: Task) => saveTask<boolean>(false, task),
     onMutate: async (task: Task) => {
       const authEpoch = getAuthEpoch();
+      // The editor already shows the draft. An optimistic list update could
+      // filter out its row and unmount the drawer before the PUT succeeds.
+      if (editorTaskId) {
+        return { previous: undefined, previousUpcoming: undefined, authEpoch };
+      }
       await queryClient.cancelQueries({ queryKey: detailsKey });
       await queryClient.cancelQueries({ queryKey: ["upcomingTasks"] });
       if (!isAuthSessionCurrent(queryClient, authEpoch)) {
@@ -161,6 +171,15 @@ export function useTaskMutation(projectId: number | null) {
       });
       return { previous, previousUpcoming, authEpoch };
     },
+    onSuccess: (_, task, context) => {
+      if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) return;
+      const key = ["task", task.ID];
+      if (!queryClient.getQueryData(key)) return;
+      void queryClient.cancelQueries({ queryKey: key });
+      queryClient.setQueryData<TaskWithProject>(key, (old) =>
+        old ? { ...old, ...task, Body: old.Body } : old,
+      );
+    },
     onError: (_err, _task, context) => {
       restoreCaches(queryClient, context?.previous, context?.authEpoch);
       restoreCaches(queryClient, context?.previousUpcoming, context?.authEpoch);
@@ -181,6 +200,7 @@ export function useTaskMutation(projectId: number | null) {
     },
     onSuccess: () =>
       invalidateQueries(queryClient, projectId, { linkedDocuments: false }),
+    onError: () => toast.error("Failed to create task"),
   });
 
   const deleteTask = useMutation({
@@ -227,17 +247,32 @@ export function useTaskMutation(projectId: number | null) {
   });
 
   const updateBody = useMutation({
-    mutationFn: ({ taskId, body }: { taskId: number; body: Value }) =>
-      apiJson(`/api/task/body/${taskId}`, { method: "PUT", body, errorMessage: "Failed to save task body" }),
+    mutationKey: ["updateTaskBody", editorTaskId],
+    scope,
+    networkMode: "always",
+    mutationFn: async ({ taskId, body }: { taskId: number; body: Value }) => {
+      const saved = await apiJson<boolean>(`/api/task/body/${taskId}`, {
+        method: "PUT",
+        body,
+        errorMessage: "Failed to save task body",
+      });
+      if (saved !== true) throw new Error("Task body not saved");
+    },
+    onError: () => toast.error("Failed to save task body"),
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     onSuccess: (_data, { taskId, body }, context) => {
       if (!context || !isAuthSessionCurrent(queryClient, context.authEpoch)) {
         return;
       }
-      // Keep the cached body in sync with what we just persisted, without
-      // invalidating — invalidation would refetch and flip the editor back to
-      // its loading skeleton mid-edit.
+      // Both editor surfaces mount from cache. Older GETs must not replace
+      // the acknowledged body when switching from drawer to full page.
+      void queryClient.cancelQueries({ queryKey: ["taskBody", taskId] });
       queryClient.setQueryData(["taskBody", taskId], body);
+      if (!queryClient.getQueryData(["task", taskId])) return;
+      void queryClient.cancelQueries({ queryKey: ["task", taskId] });
+      queryClient.setQueryData<TaskWithProject>(["task", taskId], (old) =>
+        old ? { ...old, Body: body } : old,
+      );
     },
   });
 

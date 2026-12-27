@@ -91,4 +91,4 @@ Middleware chain: `app.withCommon(app.withCSRF(app.withAuth(withBodyLimit(mux)))
 - Per-row fan-out in `services/workflowService.go` (list, bulk delete).
 - Error-string matching in `services/authService.go` / `services/taskRelationshipService.go`.
 - Full-model decoding / body-ID trust in `cmd/web/projectHandler.go`, `cmd/web/taskHandler.go`, `cmd/web/checklistHandler.go`.
-- Non-transactional multi-writes in `services/projectService.go` (`CreateProject`, `DuplicateProjectConfig`); read-then-write sort order in `services/orderedGroupService.go` (`Create`).
+- Read-then-write sort order in `services/orderedGroupService.go` (`Create`).

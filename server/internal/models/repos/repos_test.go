@@ -180,6 +180,49 @@ func TestProjectTaskOrderMigrationBackfill(t *testing.T) {
 	}
 }
 
+func TestProjectTaskOrderFallbackAndFilteredReorder(t *testing.T) {
+	db := testdb.Open(t, 0)
+	testdb.MustExec(t, db, `
+		INSERT INTO workflow (id, name) VALUES (1, 'WF');
+		INSERT INTO stage (id, workflow, name, color, icon, position, type) VALUES (1, 1, 'Open', 'gray', 'circle', 1, 'open');
+		INSERT INTO project (id, name, workflow, folder, taskOrder) VALUES (1, 'P', 1, 1, '{"10":0,"11":5,"12":5,"13":5,"99":6}');
+		INSERT INTO checklist (id, project, name) VALUES (1, 1, 'A'), (2, 1, 'B');
+		INSERT INTO task (id, checklist, stage, type, name, timeCreated) VALUES
+			(10, 1, 1, 1, 'Show', '2026-01-01T00:00:00Z'),
+			(11, 2, 1, 1, 'Hide', '2026-01-02T00:00:00Z'),
+			(12, 1, 1, 1, 'Hide', '2026-01-01T00:00:00Z'),
+			(13, 2, 1, 1, 'Show', '2026-01-02T00:00:00Z'),
+			(14, 1, 1, 1, 'Show', '2026-01-05T00:00:00Z'),
+			(15, 2, 1, 1, 'Hide', '2026-01-05T00:00:00Z'),
+			(16, 1, 1, 1, 'Hide', '2026-01-04T00:00:00Z');`)
+	tasks := &repos.TaskRepo{DB: db}
+	projects := &repos.ProjectRepo{DB: db}
+	check := func(search string, want ...int) {
+		t.Helper()
+		rows, err := tasks.InProject(1, &repos.TaskFilters{SearchQuery: search})
+		testdb.NoErr(t, err)
+		got := make([]int, len(rows))
+		for i, row := range rows {
+			got[i] = row.ID
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("InProject(%q) = %v, want %v", search, got, want)
+		}
+	}
+	// Tied ranks and missing ranks use newest first, with rank zero still ahead of missing.
+	check("", 13, 11, 12, 10, 15, 14, 16)
+	check("Show", 13, 10, 14)
+	_, err := projects.ReorderTasks(1, []int{14, 13, 10})
+	testdb.NoErr(t, err)
+	check("", 14, 11, 12, 13, 15, 10, 16)
+
+	testdb.MustExec(t, db, "UPDATE project SET taskOrder = '{broken' WHERE id = 1")
+	check("", 15, 14, 16, 13, 11, 12, 10)
+	_, err = projects.ReorderTasks(1, []int{11, 15})
+	testdb.NoErr(t, err)
+	check("", 11, 14, 16, 13, 15, 12, 10)
+}
+
 func TestTaskAssigneesMigrationTriggersAndCascade(t *testing.T) {
 	// Open at v13 before migration 00014 so we can test backfill from task.assignee.
 	db := testdb.Open(t, 13)

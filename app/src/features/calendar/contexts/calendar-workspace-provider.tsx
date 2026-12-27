@@ -1,31 +1,20 @@
 import {
-  createContext,
   type ReactNode,
   useCallback,
-  useContext,
   useMemo,
   useState,
 } from "react";
 import { toast } from "sonner";
 import type { Task } from "@/types/types";
-import { CalendarProvider } from "@/features/calendar/contexts/calendar-context";
+import { CalendarProvider } from "@/features/calendar/contexts/calendar-provider";
+import { CalendarHostProvider } from "@/features/calendar/contexts/calendar-host-provider";
+import { DragDropContext } from "@/features/calendar/contexts/dnd-context";
 import {
-  CalendarHostProvider,
   useCalendarHost,
   type CalendarHost,
 } from "@/features/calendar/contexts/calendar-host-context";
 import { useTaskMutation } from "@/queries/useTaskMutation";
 import { toApiDate } from "@/utils/date";
-
-interface DragDropContextType {
-  draggedEvent: Task | null;
-  isDragging: boolean;
-  startDrag: (event: Task) => void;
-  endDrag: () => void;
-  handleEventDrop: (date: Date, hour?: number, minute?: number) => void;
-}
-
-const DragDropContext = createContext<DragDropContextType | undefined>(undefined);
 
 const calculateNewDates = (
   event: Task,
@@ -53,7 +42,7 @@ const calculateNewDates = (
   };
 };
 
-export function DndProvider({ children }: { children: ReactNode }) {
+function DndProvider({ children }: { children: ReactNode }) {
   const { projectId } = useCalendarHost();
   const { update } = useTaskMutation(projectId);
   const [draggedEvent, setDraggedEvent] = useState<Task | null>(null);
@@ -105,14 +94,6 @@ export function DndProvider({ children }: { children: ReactNode }) {
       {children}
     </DragDropContext.Provider>
   );
-}
-
-export function useDragDrop() {
-  const context = useContext(DragDropContext);
-  if (!context) {
-    throw new Error("useDragDrop must be used within a DragDropProvider");
-  }
-  return context;
 }
 
 /** Composes CalendarProvider + CalendarHostProvider + DndProvider without remounting host state. */

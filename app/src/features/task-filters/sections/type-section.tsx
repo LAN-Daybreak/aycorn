@@ -1,6 +1,6 @@
 import { DynamicIcon, type IconName } from "@/features/icon-picker/dynamic-icon";
 import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
-import { stageStrokeClass } from "@/features/stage/stage-visual";
+import { stageStrokeClass } from "@/features/stage/stage-palette";
 import { cn } from "@/lib/utils";
 import type { TaskFilterState } from "@/features/task-filters/task-filters";
 import type { TaskType, TaskTypeCategory } from "@/types/types";

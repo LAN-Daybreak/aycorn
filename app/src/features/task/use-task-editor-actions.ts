@@ -1,6 +1,5 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useRef } from "react";
 import type { TRange, Value } from "platejs";
-import type { PlateEditor } from "platejs/react";
 import { serializeMd } from "@platejs/markdown";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -11,35 +10,35 @@ import {
   restoreEditorSelection,
   type InsertDocumentLinkOptions,
 } from "@/features/editor/transforms";
-import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
+import { useEditorAutosave } from "@/features/editor/use-editor-autosave";
+import type { EditableTaskNameHandle } from "@/features/task/header/editable-task-name";
 import { extractPlainText } from "@/features/task/task-utils";
 import type { Task } from "@/types/types";
 
-export function useTaskEditorActions(projectId: number) {
+export function useTaskEditorActions(projectId: number, open = true) {
   const { state: task, setState: setTask } = useContext(TaskContext);
-  const { update, updateBody, deleteTask } = useTaskMutation(projectId);
-  const editorRef = useRef<PlateEditor | null>(null);
-  // The body as it was last persisted (or as the editor normalised it on mount).
-  // Used to decide whether closing a drawer has unsaved body changes to flush.
-  const savedBodyRef = useRef<Value | null>(null);
-  const [editorReady, setEditorReady] = useState(false);
+  const { update, updateBody, deleteTask } = useTaskMutation(projectId, task.ID);
+  const nameRef = useRef<EditableTaskNameHandle>(null);
+  const {
+    queue,
+    editorRef,
+    editorReady,
+    handleEditorReady,
+    persistBody,
+    resetEditor,
+    flushPendingSaves,
+    saveFailed,
+  } = useEditorAutosave({
+    itemId: open ? task.ID : 0,
+    commitTitle: () => nameRef.current?.commit(),
+    saveBody: (taskId, body) => updateBody.mutateAsync({ taskId, body }),
+  });
 
   const handleTaskChanges = (updatedTask: Task) => {
-    // A PUT with id 0 (create still in flight, or context reset on close) targets
-    // no row and silently updates nothing — the local state update is enough.
-    if (updatedTask.ID === 0) return;
-    update.mutate(updatedTask);
-  };
-
-  // Every body write goes through here so an open slash/emoji combobox (a
-  // transient inline node) is never persisted, and unchanged bodies are skipped.
-  const persistBody = (value: Value) => {
-    const body = stripTransientEditorNodes(value);
-    if (task.ID !== 0 && JSON.stringify(body) !== JSON.stringify(savedBodyRef.current)) {
-      savedBodyRef.current = body;
-      updateBody.mutate({ taskId: task.ID, body });
-    }
-    return body;
+    if (!open || !updatedTask.ID || updatedTask.ID !== task.ID) return;
+    // The general PUT replaces all properties except the separately saved body.
+    const metadata = JSON.stringify({ ...updatedTask, Body: undefined });
+    queue.save("metadata", metadata, () => update.mutateAsync(updatedTask));
   };
 
   const handleEditorValueChange = (value: Value) => {
@@ -67,23 +66,6 @@ export function useTaskEditorActions(projectId: number) {
     } catch {
       toast.error("Failed to copy as plain text");
     }
-  };
-
-  const handleEditorReady = (editor: PlateEditor) => {
-    editorRef.current = editor;
-    savedBodyRef.current = editor.children;
-    setEditorReady(true);
-  };
-
-  const resetEditor = () => {
-    editorRef.current = null;
-    setEditorReady(false);
-  };
-
-  const commitPendingBody = () => {
-    // Compared against the editor's own mount baseline so plugin normalisation
-    // (e.g. adding a trailing paragraph to an empty body) doesn't trigger a write.
-    if (editorRef.current) persistBody(editorRef.current.children);
   };
 
   /** Returns false when the task editor isn't mounted yet (nothing inserted). */
@@ -116,7 +98,9 @@ export function useTaskEditorActions(projectId: number) {
     handleCopyAsPlainText,
     handleEditorReady,
     resetEditor,
-    commitPendingBody,
+    nameRef,
+    flushPendingSaves,
+    saveFailed,
     insertDocumentLink,
     focusEditor,
   };

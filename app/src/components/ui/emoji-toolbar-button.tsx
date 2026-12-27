@@ -1,5 +1,3 @@
-/* eslint-disable react-hooks/refs */
-
 import * as React from "react";
 
 import type { Emoji } from "@emoji-mart/data";
@@ -193,6 +191,14 @@ const RowOfButtons = React.memo(function RowOfButtons({
   );
 });
 
+// Plate keeps the two DOM refs inside another ref. Resolve them at commit time.
+const emojiContentRef =
+  (refs: UseEmojiPickerType["refs"], key: "content" | "contentRoot") =>
+  (node: HTMLDivElement | null) => {
+    const ref = refs.current[key];
+    if (ref) ref.current = node;
+  };
+
 function EmojiPickerContent({
   emojiLibrary,
   i18n,
@@ -217,12 +223,13 @@ function EmojiPickerContent({
 >) {
   const getRowWidth = settings.perLine.value * settings.buttonSize.value;
 
-  const isCategoryVisible = React.useCallback(
-    (categoryId: any) =>
-      visibleCategories.has(categoryId)
-        ? visibleCategories.get(categoryId)
-        : false,
-    [visibleCategories],
+  const setContentRoot = React.useMemo(
+    () => emojiContentRef(refs, "contentRoot"),
+    [refs],
+  );
+  const setContent = React.useMemo(
+    () => emojiContentRef(refs, "content"),
+    [refs],
   );
 
   const EmojiList = React.useCallback(
@@ -248,7 +255,7 @@ function EmojiPickerContent({
                 className="relative flex flex-wrap"
                 style={{ height: section.getRows().length * buttonSize.value }}
               >
-                {isCategoryVisible(categoryId) &&
+                {visibleCategories.get(categoryId) &&
                   section
                     .getRows()
                     .map((row: GridRow) => (
@@ -268,7 +275,7 @@ function EmojiPickerContent({
       emojiLibrary,
       getRowWidth,
       i18n.categories,
-      isCategoryVisible,
+      visibleCategories,
       onSelectEmoji,
       onMouseOver,
       settings,
@@ -306,7 +313,7 @@ function EmojiPickerContent({
 
   return (
     <div
-      ref={refs.current.contentRoot}
+      ref={setContentRoot}
       className={cn(
         "h-full min-h-[50%] overflow-y-auto overflow-x-hidden px-2",
         "[&::-webkit-scrollbar]:w-4",
@@ -316,7 +323,7 @@ function EmojiPickerContent({
       )}
       data-id="scroll"
     >
-      <div ref={refs.current.content} className="h-full">
+      <div ref={setContent} className="h-full">
         {isSearching ? SearchList() : EmojiList()}
       </div>
     </div>

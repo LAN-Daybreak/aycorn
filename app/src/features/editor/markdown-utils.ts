@@ -228,7 +228,7 @@ export const serializePlateEditorToMarkdown = (
 ): string => {
   try {
     if (editor) {
-      return serializeMd(editor);
+      return serializeMd(editor, { value: fallbackValue ?? editor.children });
     }
     if (fallbackValue && fallbackValue.length > 0) {
       const headless = createMarkdownSlateEditor();

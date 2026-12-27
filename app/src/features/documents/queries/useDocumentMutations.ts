@@ -22,7 +22,7 @@ import { bulkResultToast } from "@/utils/bulk-result-toast";
  * mutation's options when the hook re-renders (e.g. the drawer closing), so a
  * closure over `projectId` could point at the wrong project by then.
  */
-export function useDocumentMutations(projectId: number) {
+export function useDocumentMutations(projectId: number, editorDocumentId?: number) {
   const queryClient = useQueryClient();
 
   const isCurrent = (context: { authEpoch: number } | undefined) =>
@@ -51,6 +51,7 @@ export function useDocumentMutations(projectId: number) {
     context: { authEpoch: number } | undefined,
   ) => {
     if (!isCurrent(context)) return;
+    void queryClient.cancelQueries({ queryKey: documentKeys.detail(doc.id) });
     queryClient.setQueryData(documentKeys.detail(doc.id), doc);
     invalidateProjectDocs(doc.project);
   };
@@ -107,7 +108,14 @@ export function useDocumentMutations(projectId: number) {
     onError: (err) => showErrorToast(err, "Failed to import document"),
   });
 
+  // Body and metadata PUTs both return the full document. Keep their cache
+  // writes in server order even across editors or tag/outdated changes.
+  const scope = editorDocumentId ? { id: `document:${editorDocumentId}` } : undefined;
+
   const updateMetadata = useMutation({
+    mutationKey: ["updateDocument", editorDocumentId],
+    scope,
+    networkMode: editorDocumentId ? "always" : "online",
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     mutationFn: async ({
       documentId,
@@ -129,6 +137,7 @@ export function useDocumentMutations(projectId: number) {
         body: payload,
         errorMessage: "Failed to update document",
       });
+      if (wire?.id !== documentId) throw new Error("Document not saved");
       return normalizeWireDocument(wire);
     },
     onSuccess: (doc, _, context) => storeSavedDocument(doc, context),
@@ -136,6 +145,9 @@ export function useDocumentMutations(projectId: number) {
   });
 
   const updateBody = useMutation({
+    mutationKey: ["updateDocumentBody", editorDocumentId],
+    scope,
+    networkMode: editorDocumentId ? "always" : "online",
     onMutate: () => ({ authEpoch: getAuthEpoch() }),
     mutationFn: async ({
       documentId,
@@ -154,6 +166,7 @@ export function useDocumentMutations(projectId: number) {
           errorMessage: "Failed to save document",
         },
       );
+      if (wire?.id !== documentId) throw new Error("Document not saved");
       return normalizeWireDocument(wire);
     },
     onSuccess: (doc, _, context) => storeSavedDocument(doc, context),

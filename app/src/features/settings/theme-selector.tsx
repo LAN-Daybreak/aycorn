@@ -2,7 +2,6 @@ import { cn } from "@/lib/utils";
 import { ThemePreview } from "@/features/settings/theme-selector/theme-preview";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
 
 type ThemeValue = "light" | "dark" | "system";
 
@@ -36,19 +35,12 @@ const THEME_OPTIONS: ThemeOption[] = [
 
 export function ThemeSelector() {
   const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const current = mounted ? theme : undefined;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
       {THEME_OPTIONS.map((option) => {
         const Icon = option.icon;
-        const selected = current === option.value;
+        const selected = theme === option.value;
         return (
           <button
             key={option.value}

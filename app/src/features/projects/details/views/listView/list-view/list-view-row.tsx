@@ -19,7 +19,7 @@ import {
 import type { ListRow } from "@/features/projects/details/views/listView/list-hierarchy";
 import { ListViewTaskName } from "@/features/projects/details/views/listView/list-view/list-view-task-name";
 import { AssigneePills } from "@/features/task/assignee-pills";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
 import { StageIcon } from "@/features/stage/stage-visual";
 import TaskTypeBadge from "@/features/task/properties/task-type-badge";
 import { TaskProvider } from "@/contexts/task-context";

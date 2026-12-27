@@ -28,6 +28,13 @@ type Project struct {
 	TimeModified  *time.Time
 }
 
+type ProjectDeletionSummary struct {
+	Name           string
+	TaskCount      int
+	ChecklistCount int
+	DocumentCount  int
+}
+
 type OrderedGroup struct {
 	ID        int    `json:"ID"`
 	Name      string `json:"Name"`

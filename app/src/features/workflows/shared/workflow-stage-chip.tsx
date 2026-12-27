@@ -1,5 +1,6 @@
 import type { Stage } from "@/types/types";
-import { StageIcon, stageTintClass } from "@/features/stage/stage-visual";
+import { stageTintClass } from "@/features/stage/stage-palette";
+import { StageIcon } from "@/features/stage/stage-visual";
 import { cn } from "@/lib/utils";
 
 export function WorkflowStageChip({

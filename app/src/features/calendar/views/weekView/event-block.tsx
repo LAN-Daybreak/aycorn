@@ -14,7 +14,7 @@ import {
 } from "@/features/calendar/interfaces";
 import type { ChecklistTask } from "@/types/types";
 import { TaskProvider } from "@/contexts/task-context";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
 
 const calendarWeekEventCardVariants = cva(
   "flex select-none flex-col gap-0.5 truncate whitespace-nowrap rounded-md border px-2 py-1.5 text-xs focus-visible:outline-offset-2",

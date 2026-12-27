@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { Value } from "platejs";
-import type { PlateEditor } from "platejs/react";
 import { toast } from "sonner";
 import type { DocumentDetail } from "@/features/documents/document-types";
 import { useDocumentAttachmentMutation } from "@/features/documents/queries/useDocumentAttachmentMutation";
@@ -9,7 +8,8 @@ import {
   deserializeMarkdownToPlate,
   serializePlateEditorToMarkdown,
 } from "@/features/editor/markdown-utils";
-import { stripTransientEditorNodes } from "@/features/editor/sanitize-editor-value";
+import type { EditorSaveQueue } from "@/features/editor/editor-save-queue";
+import { useEditorAutosave } from "@/features/editor/use-editor-autosave";
 import { copyToClipboard } from "@/utils/clipboard";
 
 export const resolveDocumentInitialBody = (doc: DocumentDetail): Value => {
@@ -32,117 +32,53 @@ export function useDocumentEditorActions(
   projectId: number,
 ) {
   const { updateMetadata, updateBody, deleteDocument } =
-    useDocumentMutations(projectId);
+    useDocumentMutations(projectId, doc?.id);
   const { upload: uploadAttachment } = useDocumentAttachmentMutation();
 
-  const editorRef = useRef<PlateEditor | null>(null);
-  const savedBodyJsonRef = useRef<string | null>(null);
-  const committedTitleRef = useRef<{ id: number; title: string } | null>(null);
-  const inFlightRef = useRef(new Set<Promise<unknown>>());
-  const [editorReady, setEditorReady] = useState(false);
-
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const documentId = doc?.id ?? 0;
-  const isMarkdown = doc?.kind === "markdown";
 
-  // Errors are toasted by the owning mutation; the tracked promise only
-  // signals completion to flushPendingSaves.
-  const track = useCallback((promise: Promise<unknown>) => {
-    const settled = promise.catch(() => undefined);
-    inFlightRef.current.add(settled);
-    void settled.finally(() => inFlightRef.current.delete(settled));
-    return settled;
-  }, []);
-
-  const persistBody = useCallback(
-    (value: Value) => {
-      if (documentId <= 0 || !isMarkdown) return;
-      const sanitized = stripTransientEditorNodes(value);
-      const serializedJson = JSON.stringify(sanitized);
-      if (serializedJson === savedBodyJsonRef.current) return;
-
-      savedBodyJsonRef.current = serializedJson;
-      const markdown = serializePlateEditorToMarkdown(
-        editorRef.current,
-        sanitized,
-      );
-      track(
-        updateBody.mutateAsync({ documentId, body: sanitized, markdown }),
-      );
-    },
-    [documentId, isMarkdown, track, updateBody],
-  );
-
-  const commitPendingBody = useCallback(() => {
-    if (editorRef.current) {
-      persistBody(editorRef.current.children);
+  const commitTitle = (queue: EditorSaveQueue) => {
+    const el = titleRef.current;
+    if (!doc || !el) return;
+    const title = (el.textContent ?? "").trim();
+    const current = queue.latest("title") ?? doc.title;
+    if (!title) {
+      el.textContent = current;
+      return;
     }
-  }, [persistBody]);
-
-  /** Saves the title element's text when it differs from the last saved title. */
-  const commitTitle = useCallback(
-    (titleEl: HTMLElement | null) => {
-      if (!doc || !titleEl) return;
-      const nextTitle = (titleEl.textContent ?? "").trim();
-      if (nextTitle === "") {
-        titleEl.textContent = doc.title;
-        return;
-      }
-      const lastTitle =
-        committedTitleRef.current?.id === doc.id
-          ? committedTitleRef.current.title
-          : doc.title;
-      if (nextTitle === lastTitle) return;
-
-      committedTitleRef.current = { id: doc.id, title: nextTitle };
-      track(
-        updateMetadata
-          .mutateAsync({ documentId: doc.id, title: nextTitle })
-          .catch((err: unknown) => {
-            committedTitleRef.current = null;
-            throw err;
-          }),
-      );
-    },
-    [doc, track, updateMetadata],
-  );
-
-  const flushPendingSaves = useCallback(
-    async (titleEl: HTMLElement | null) => {
-      commitTitle(titleEl);
-      commitPendingBody();
-      await Promise.all(inFlightRef.current);
-    },
-    [commitPendingBody, commitTitle],
-  );
-
-  // Save the last keystrokes (still inside the debounce window) when the
-  // editor unmounts or the page is hidden.
-  const commitPendingBodyRef = useRef(commitPendingBody);
-  useEffect(() => {
-    commitPendingBodyRef.current = commitPendingBody;
-  }, [commitPendingBody]);
-  useEffect(() => {
-    const flush = () => commitPendingBodyRef.current();
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, []);
-
-  const handleEditorReady = useCallback((editor: PlateEditor) => {
-    editorRef.current = editor;
-    savedBodyJsonRef.current = JSON.stringify(
-      stripTransientEditorNodes(editor.children),
+    if (title === current) return;
+    queue.save("title", title, (documentId) =>
+      updateMetadata.mutateAsync({ documentId, title }),
     );
-    setEditorReady(true);
-  }, []);
+  };
 
-  const resetEditor = useCallback(() => {
-    editorRef.current = null;
-    savedBodyJsonRef.current = null;
-    setEditorReady(false);
-  }, []);
+  const {
+    queue,
+    editorRef,
+    editorReady,
+    handleEditorReady,
+    persistBody,
+    resetEditor,
+    flushPendingSaves,
+    saveFailed,
+  } = useEditorAutosave({
+    itemId: documentId,
+    commitTitle,
+    saveBody: (documentId, body, editor) =>
+      updateBody.mutateAsync({
+        documentId,
+        body,
+        markdown: serializePlateEditorToMarkdown(editor, body),
+      }),
+  });
+
+  // An earlier response may update doc.title after a newer edit has blurred.
+  // Keep that newer text in the heading, including after a failed save.
+  const title = useSyncExternalStore(
+    queue.subscribe,
+    () => queue.latest("title") ?? doc?.title ?? "",
+  );
 
   const handleCopyAsMarkdown = useCallback(async () => {
     if (!doc) return;
@@ -155,7 +91,7 @@ export function useDocumentEditorActions(
     } catch {
       toast.error("Failed to copy as markdown");
     }
-  }, [doc]);
+  }, [doc, editorRef]);
 
   const handleUploadImage = useCallback(
     async (file: File): Promise<{ url: string }> => {
@@ -171,11 +107,13 @@ export function useDocumentEditorActions(
     editorReady,
     updateMetadata,
     deleteDocument,
+    titleRef,
+    title,
     handleEditorValueChange: persistBody,
     handleEditorReady,
     resetEditor,
-    commitTitle,
-    commitPendingBody,
+    commitTitle: () => commitTitle(queue),
+    saveFailed,
     flushPendingSaves,
     handleCopyAsMarkdown,
     handleUploadImage,

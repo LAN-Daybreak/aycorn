@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import type { Stage } from "@/types/types";
@@ -40,46 +40,34 @@ export function SwitchWorkflowDialog({
   });
   const { switchWorkflow } = useProjectWorkflowMutation(projectId);
 
-  const targetStages = useMemo(
-    () => targetWorkflow?.Stages ?? [],
-    [targetWorkflow?.Stages],
-  );
-
+  const targetStages = targetWorkflow?.Stages ?? [];
   const withTasks = fromStages.filter((s) => s.TaskCount > 0);
   const orderedStages = [...withTasks, ...fromStages.filter((s) => s.TaskCount === 0)];
   const totalTaskCount = withTasks.reduce((sum, s) => sum + s.TaskCount, 0);
 
-  const [mappings, setMappings] = useState<Record<number, number>>({});
+  const [overrides, setOverrides] = useState<Record<number, number>>({});
 
-  // Auto-prefill each source stage with a target stage of the same type.
-  useEffect(() => {
-    if (!open || targetStages.length === 0) return;
-    setMappings((prev) => {
-      if (Object.keys(prev).length > 0) return prev;
-      const next: Record<number, number> = {};
-      for (const from of withTasks) {
-        const match = targetStages.find((t) => t.Type === from.Type);
-        if (match) next[from.ID] = match.ID;
-      }
-      return next;
-    });
-  }, [open, targetStages, withTasks]);
+  // Default to the first stage of the same type. If a chosen stage disappears
+  // on refetch, require a new choice instead of silently routing tasks elsewhere.
+  const mappings: Record<number, number> = {};
+  for (const from of withTasks) {
+    const chosen = overrides[from.ID];
+    const match = targetStages.find((stage) =>
+      chosen === undefined ? stage.Type === from.Type : stage.ID === chosen,
+    );
+    if (match) mappings[from.ID] = match.ID;
+  }
 
   const allMapped = withTasks.every((s) => mappings[s.ID] !== undefined);
 
   const handleOpenChange = (next: boolean) => {
-    if (!next) setMappings({});
+    if (!next) setOverrides({});
     onOpenChange(next);
   };
 
   const handleConfirm = () => {
-    const stageMappings: Record<string, number> = {};
-    for (const [from, to] of Object.entries(mappings)) {
-      stageMappings[from] = to;
-    }
-
     switchWorkflow.mutate(
-      { workflowId: target.ID, stageMappings },
+      { workflowId: target.ID, stageMappings: mappings },
       {
         onSuccess: (result) => {
           toast.success(
@@ -121,7 +109,7 @@ export function SwitchWorkflowDialog({
           destinations={targetStages}
           mappings={mappings}
           onChange={(fromId, toId) =>
-            setMappings((prev) => ({ ...prev, [fromId]: toId }))
+            setOverrides((prev) => ({ ...prev, [fromId]: toId }))
           }
           fromHeading={`From · ${currentWorkflowName}`}
           toHeading={`To · ${target.Name}`}

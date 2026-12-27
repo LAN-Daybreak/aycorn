@@ -15,7 +15,7 @@ import { getTaskColor, getTaskStartDate } from "@/features/calendar/interfaces";
 import { stageCalendarCellClass } from "@/features/stage/stage-palette";
 import { EventBullet } from "@/features/calendar/views/monthView/event-bullet";
 import { TaskProvider } from "@/contexts/task-context";
-import TaskEditorDrawer from "@/features/task/task-editor-drawer";
+import TaskEditorDrawer from "@/features/task/task-editor-drawer-trigger";
 
 interface EventListDialogProps {
   date: Date;
