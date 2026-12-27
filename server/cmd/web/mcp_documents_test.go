@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -206,17 +205,7 @@ func TestRESTDocumentSearchEndpoint(t *testing.T) {
 
 func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 	a, db, _ := newFullTestApp(t, "")
-	ts := httptest.NewServer(a.routes())
-	defer ts.Close()
-
-	user, err := a.authService.CreateUser("docs-mcp@example.com", "Docs User", "correct horse battery staple")
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	pat, err := a.tokenService.CreateToken(user.ID, "Docs MCP PAT", nil)
-	if err != nil {
-		t.Fatalf("create PAT: %v", err)
-	}
+	session, callTool := newMCPTestSession(t, a)
 
 	_, openStageA, _, _, projA, checklistA, _ := seedWorkflowAndProject(t, db, "Docs MCP Project A")
 	_, openStageB, _, _, projB, checklistB, _ := seedWorkflowAndProject(t, db, "Docs MCP Project B")
@@ -230,28 +219,8 @@ func TestMCPDocumentsEndToEndOutdatedGuardAndComplexMarkdown(t *testing.T) {
 		t.Fatalf("import pdf: %v", err)
 	}
 
-	ctx := context.Background()
-	client := mcp.NewClient(&mcp.Implementation{Name: "docs-test-client", Version: "1.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint:   ts.URL + "/mcp",
-		HTTPClient: &http.Client{Transport: &bearerTransport{token: pat.Token}},
-	}, nil)
-	if err != nil {
-		t.Fatalf("MCP connect failed: %v", err)
-	}
-	defer session.Close()
-
-	callTool := func(name string, args map[string]any) *mcp.CallToolResult {
-		t.Helper()
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("CallTool(%s) protocol error: %v", name, err)
-		}
-		return res
-	}
-
 	// Verify all 9 new document tools are advertised by tools/list.
-	listedTools, err := session.ListTools(ctx, nil)
+	listedTools, err := session.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}

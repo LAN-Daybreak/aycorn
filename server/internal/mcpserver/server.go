@@ -16,6 +16,7 @@ type Deps struct {
 	ProjectFolderService    *services.OrderedGroupService
 	ChecklistService        *services.ChecklistService
 	TaskService             *services.TaskService
+	AttachmentService       *services.AttachmentService
 	WorkflowService         *services.WorkflowService
 	StageService            *services.StageService
 	TaskTypeService         *services.TaskTypeService

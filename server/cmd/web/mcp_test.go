@@ -54,6 +54,43 @@ func newFullTestApp(t *testing.T, publicURL string) (*app, *sql.DB, func(time.Du
 	return a, db, advance
 }
 
+func newMCPTestSession(t *testing.T, a *app) (*mcp.ClientSession, func(string, map[string]any) *mcp.CallToolResult) {
+	t.Helper()
+	ts := httptest.NewServer(a.routes())
+	t.Cleanup(ts.Close)
+
+	user, err := a.authService.CreateUser("mcp@example.com", "MCP User", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	pat, err := a.tokenService.CreateToken(user.ID, "MCP Test", nil)
+	if err != nil {
+		t.Fatalf("create PAT: %v", err)
+	}
+
+	ctx := t.Context()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: &bearerTransport{token: pat.Token}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("MCP connect failed: %v", err)
+	}
+	t.Cleanup(func() { session.Close() })
+
+	callTool := func(name string, args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("CallTool(%s) protocol error: %v", name, err)
+		}
+		return res
+	}
+
+	return session, callTool
+}
+
 func pkcePair(verifier string) (string, string) {
 	sum := sha256.Sum256([]byte(verifier))
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
