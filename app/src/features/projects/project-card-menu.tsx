@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -28,6 +28,7 @@ import { folderName } from "@/features/projects/folder-name";
 import type { Project, ProjectFolder } from "@/types/types";
 
 type Props = {
+  triggerRef: RefObject<HTMLButtonElement | null>;
   project: Project;
   folders: ProjectFolder[];
   onRename: () => void;
@@ -43,6 +44,7 @@ type Props = {
 };
 
 export function ProjectCardMenu({
+  triggerRef,
   project,
   folders,
   onRename,
@@ -68,6 +70,7 @@ export function ProjectCardMenu({
         {/* The card navigates on click, and Radix portals still bubble through
             the React tree — without this the menu never opens. */}
         <Button
+          ref={triggerRef}
           variant="ghost"
           size="icon-sm"
           aria-label="Project options"
@@ -159,7 +162,7 @@ export function ProjectCardMenu({
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuItem variant="destructive" onClick={onDelete}>
+        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
           <Trash2Icon className="text-muted-foreground" />
           Delete
         </DropdownMenuItem>

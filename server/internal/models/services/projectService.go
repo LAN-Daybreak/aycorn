@@ -149,6 +149,10 @@ func (s *ProjectService) GetPinnedProjects() ([]models.Project, error) {
 	return s.ProjectRepo.FindPinnedProjects()
 }
 
+func (s *ProjectService) GetProjectDeletionSummary(projectID int) (*models.ProjectDeletionSummary, error) {
+	return s.ProjectRepo.DeletionSummary(projectID)
+}
+
 func (s *ProjectService) UpdateProject(project *models.Project) (bool, error) {
 	// Zero values for Folder/Icon/Color mean "leave unchanged".
 	if project.Folder == 0 || project.Icon == "" || project.Color == "" {
@@ -170,21 +174,7 @@ func (s *ProjectService) UpdateProject(project *models.Project) (bool, error) {
 }
 
 func (s *ProjectService) CreateProject(workflowId int, folderId int) (int64, error) {
-	if folderId == 0 {
-		var err error
-		folderId, err = s.FolderRepo.DefaultID()
-		if err != nil {
-			return 0, err
-		}
-	}
-	id, err := s.ProjectRepo.CreateProject(workflowId, folderId)
-	if err != nil {
-		return 0, err
-	}
-	if err := s.ChecklistRepo.CreateDefaultChecklist(int(id)); err != nil {
-		return 0, err
-	}
-	return id, nil
+	return s.ProjectRepo.CreateProject(workflowId, folderId)
 }
 
 func (s *ProjectService) BulkSetPinned(ids []int, pinned bool) (models.BulkResult, error) {
@@ -246,22 +236,7 @@ func (s *ProjectService) ReorderPinnedProjects(ids []int) (models.BulkResult, er
 }
 
 func (s *ProjectService) DuplicateProjectConfig(sourceId int) (int, error) {
-	source, err := s.ProjectRepo.FindOne(sourceId)
-	if err != nil {
-		return 0, err
-	}
-	newId64, err := s.CreateProject(source.Workflow, 0)
-	if err != nil {
-		return 0, err
-	}
-	newId := int(newId64)
-	if _, err := s.ProjectRepo.UpdateProject(&models.Project{
-		ID: newId, Name: source.Name + " (copy)", Workflow: source.Workflow,
-		Folder: source.Folder, Icon: source.Icon, Color: source.Color,
-	}); err != nil {
-		return 0, err
-	}
-	return newId, nil
+	return s.ProjectRepo.DuplicateProjectConfig(sourceId)
 }
 
 func (s *ProjectService) BulkUpdate(ids []int, changes map[string]any) (models.BulkResult, error) {

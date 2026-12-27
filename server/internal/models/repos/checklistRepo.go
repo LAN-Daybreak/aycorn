@@ -74,11 +74,6 @@ func (repo *ChecklistRepo) FindOne(id int64) (*models.Checklist, error) {
 	}, "SELECT id, name, COALESCE(description, ''), project, timeCreated, timeModified, isDefault FROM checklist WHERE id = ?;", id)
 }
 
-func (repo *ChecklistRepo) CreateDefaultChecklist(projectId int) error {
-	_, err := repo.DB.Exec("INSERT INTO checklist (name, project, isDefault) VALUES ('Default', ?, true);", projectId)
-	return err
-}
-
 func (repo *ChecklistRepo) CreateChecklist(projectId int, name string) (*models.Checklist, error) {
 	id, err := execInsertID(repo.DB, "INSERT INTO checklist (name, project, isDefault) VALUES (?, ?, ?) RETURNING id;", name, projectId, false)
 	if err != nil {

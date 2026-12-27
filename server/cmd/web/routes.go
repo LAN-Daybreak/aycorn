@@ -65,6 +65,9 @@ func (app *app) routes() http.Handler {
 		case first == "checklist":
 			r.SetPathValue("projectId", second)
 			app.getProjectChecklists(w, r)
+		case second == "deletion-summary":
+			r.SetPathValue("projectId", first)
+			app.getProjectDeletionSummary(w, r)
 		case second == "documents":
 			r.SetPathValue("projectId", first)
 			app.getProjectDocuments(w, r)

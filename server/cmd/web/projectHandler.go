@@ -30,6 +30,15 @@ func (app *app) getProjectChecklists(w http.ResponseWriter, r *http.Request) {
 	respondOK(w, checklists, err)
 }
 
+func (app *app) getProjectDeletionSummary(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := pathInt(w, r, "projectId")
+	if !ok {
+		return
+	}
+	summary, err := app.projectService.GetProjectDeletionSummary(projectID)
+	respondOK(w, summary, err)
+}
+
 func (app *app) getProject(w http.ResponseWriter, r *http.Request) {
 	projectId, ok := pathInt(w, r, "projectId")
 	if !ok {

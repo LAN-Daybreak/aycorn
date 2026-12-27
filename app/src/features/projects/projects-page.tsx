@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { DndContext, DragOverlay } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { FolderPlus, Search } from "lucide-react";
@@ -9,6 +9,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useGroupedSortableBoard } from "@/components/grouped-board/use-grouped-sortable-board";
 import { DraggableGroupCard } from "@/components/grouped-board/draggable-group-card";
@@ -39,10 +40,10 @@ export function ProjectsPage() {
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("open");
   const archivedView = archiveFilter === "archived";
 
-  const { data: projects = EMPTY_ARRAY, isFetching: projectsFetching } =
-    useAllProjectsQuery(archivedView);
-  const { data: folders = EMPTY_ARRAY, isFetching: foldersFetching } =
-    useProjectFoldersQuery();
+  const projectsQuery = useAllProjectsQuery(archivedView);
+  const foldersQuery = useProjectFoldersQuery();
+  const projects = projectsQuery.data ?? EMPTY_ARRAY;
+  const folders = foldersQuery.data ?? EMPTY_ARRAY;
   const { bulkSetFolder } = useAllProjectsMutation();
   const { createFolder, reorderFolders } = useProjectFolderMutation();
   const { isCollapsed, toggle: toggleFolderCollapsed, collapseIds, expandIds } =
@@ -92,42 +93,29 @@ export function ProjectsPage() {
     ),
   });
 
-  const isLoading =
-    (projectsFetching && projects.length === 0) ||
-    (foldersFetching && folders.length === 0);
-
-  // Archived tab only ever shows folders that actually hold an archived
-  // project — an empty folder there is never reachable.
-  const visibleFolders = board.orderedGroups.filter((f) => {
-    if (search) return board.filteredByGroup.has(f.ID);
-    if (archivedView) return (board.itemsByGroup.get(f.ID)?.length ?? 0) > 0;
-    return true;
+  // Keep every folder in the board and move menus, even when hidden.
+  const visibleFolders = board.orderedGroups.filter((folder) => {
+    if (search || archivedView) return board.filteredByGroup.has(folder.ID);
+    return !folder.IsDefault || board.itemsByGroup.has(folder.ID);
   });
+  if (board.activeDragItem && !search && !archivedView) {
+    // Appending the temporary target keeps the dragged card under the pointer.
+    const emptyDefault = board.orderedGroups.find(
+      (folder) => folder.IsDefault && !board.itemsByGroup.has(folder.ID),
+    );
+    if (emptyDefault) visibleFolders.push(emptyDefault);
+  }
 
-  const visibleFolderIds = useMemo(
-    () => visibleFolders.map((f) => f.ID),
-    [visibleFolders],
-  );
-  const emptyFolderIds = useMemo(
-    () =>
-      visibleFolders
-        .filter((f) => (board.itemsByGroup.get(f.ID)?.length ?? 0) === 0)
-        .map((f) => f.ID),
-    [visibleFolders, board.itemsByGroup],
-  );
-  const nonEmptyFolderIds = useMemo(
-    () =>
-      visibleFolders
-        .filter((f) => (board.itemsByGroup.get(f.ID)?.length ?? 0) > 0)
-        .map((f) => f.ID),
-    [visibleFolders, board.itemsByGroup],
-  );
+  const visibleFolderIds = visibleFolders.map((folder) => folder.ID);
+  const emptyFolderIds = visibleFolderIds.filter((id) => !board.itemsByGroup.has(id));
+  const nonEmptyFolderIds = visibleFolderIds.filter((id) => board.itemsByGroup.has(id));
 
   return (
     <div className="flex flex-col gap-4 flex-1 min-h-0">
       <div className="flex gap-2 items-center flex-col md:flex-row">
         <InputGroup>
           <InputGroupInput
+            aria-label="Filter projects"
             placeholder="Filter Projects..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -171,70 +159,79 @@ export function ProjectsPage() {
         </div>
       </div>
 
-      {isLoading ? (
-        <div className="flex items-center justify-center rounded-lg border border-dashed py-12 text-sm text-muted-foreground">
-          Loading projects...
-        </div>
-      ) : visibleFolders.length === 0 && search ? (
-        <div className="flex items-center justify-center rounded-lg border border-dashed py-12 text-sm text-muted-foreground">
-          No projects match your search.
-        </div>
-      ) : archivedView && projects.length === 0 ? (
-        <div className="flex items-center justify-center rounded-lg border border-dashed py-12 text-sm text-muted-foreground">
-          No archived projects.
-        </div>
+      {projectsQuery.isPending || foldersQuery.isPending ? (
+        <Empty className="flex-none border" role="status">
+          <EmptyDescription>Loading projects...</EmptyDescription>
+        </Empty>
+      ) : !projectsQuery.data || !foldersQuery.data ? (
+        <Empty className="flex-none border" role="alert">
+          <EmptyDescription>Failed to load projects.</EmptyDescription>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (projectsQuery.isError) void projectsQuery.refetch();
+              if (foldersQuery.isError) void foldersQuery.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </Empty>
+      ) : visibleFolders.length === 0 ? (
+        <Empty className="flex-none border" role="status">
+          <EmptyDescription>
+            {search
+              ? "No projects match your search."
+              : archivedView
+                ? "No archived projects."
+                : "No open projects. Choose New Project to get started."}
+          </EmptyDescription>
+        </Empty>
       ) : (
         <DndContext {...board.dndContextProps}>
           <SortableContext
-            items={board.sortableItems}
+            items={visibleFolderIds.map((id) => `folder-${id}`)}
             strategy={verticalListSortingStrategy}
           >
             <div className="flex flex-col gap-2 flex-1 min-h-0 overflow-y-auto">
-              {board.orderedGroups.length === 0 ? (
-                <div className="flex items-center justify-center rounded-lg border border-dashed py-12 text-sm text-muted-foreground">
-                  No projects yet.
-                </div>
-              ) : (
-                visibleFolders.map((folder) => (
-                  <ProjectFolderSection
-                    key={folder.ID}
-                    folder={folder}
-                    allFolders={board.orderedGroups}
-                    projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_ARRAY}
-                    isDropTarget={board.isGroupDropTarget(folder.ID)}
-                    collapsed={isCollapsed(folder.ID)}
-                    onToggleCollapsed={() => toggleFolderCollapsed(folder.ID)}
-                    archivedView={archivedView}
-                    visibleFolderIds={visibleFolderIds}
-                    emptyFolderIds={emptyFolderIds}
-                    nonEmptyFolderIds={nonEmptyFolderIds}
-                    collapseFolders={collapseIds}
-                    expandFolders={expandIds}
-                    renderProjectCard={(project) => (
-                      <DraggableGroupCard
-                        key={project.ID}
-                        dragId={`proj-${project.ID}`}
-                        dragData={{ type: "project", projectId: project.ID }}
-                        handleAriaLabel="Drag to move to another folder"
-                        stopHandleClick
-                      >
-                        {({ dragRef, dragStyle, dragAttributes, itemProps, dragHandle }) => (
-                          <ProjectCard
-                            project={project}
-                            folders={board.orderedGroups}
-                            dragRef={dragRef}
-                            dragStyle={dragStyle}
-                            dragAttributes={dragAttributes}
-                            itemProps={itemProps}
-                          >
-                            {dragHandle}
-                          </ProjectCard>
-                        )}
-                      </DraggableGroupCard>
-                    )}
-                  />
-                ))
-              )}
+              {visibleFolders.map((folder) => (
+                <ProjectFolderSection
+                  key={folder.ID}
+                  folder={folder}
+                  allFolders={board.orderedGroups}
+                  projects={board.filteredByGroup.get(folder.ID) ?? EMPTY_ARRAY}
+                  isDropTarget={board.isGroupDropTarget(folder.ID)}
+                  collapsed={isCollapsed(folder.ID)}
+                  onToggleCollapsed={() => toggleFolderCollapsed(folder.ID)}
+                  archivedView={archivedView}
+                  visibleFolderIds={visibleFolderIds}
+                  emptyFolderIds={emptyFolderIds}
+                  nonEmptyFolderIds={nonEmptyFolderIds}
+                  collapseFolders={collapseIds}
+                  expandFolders={expandIds}
+                  renderProjectCard={(project) => (
+                    <DraggableGroupCard
+                      key={project.ID}
+                      dragId={`proj-${project.ID}`}
+                      dragData={{ type: "project", projectId: project.ID }}
+                      handleAriaLabel="Drag to move to another folder"
+                      stopHandleClick
+                    >
+                      {({ dragRef, dragStyle, dragAttributes, itemProps, dragHandle }) => (
+                        <ProjectCard
+                          project={project}
+                          folders={board.orderedGroups}
+                          dragRef={dragRef}
+                          dragStyle={dragStyle}
+                          dragAttributes={dragAttributes}
+                          itemProps={itemProps}
+                        >
+                          {dragHandle}
+                        </ProjectCard>
+                      )}
+                    </DraggableGroupCard>
+                  )}
+                />
+              ))}
             </div>
           </SortableContext>
 

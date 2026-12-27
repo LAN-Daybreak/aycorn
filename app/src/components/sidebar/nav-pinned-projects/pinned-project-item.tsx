@@ -26,19 +26,20 @@ import {
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { ProjectIcon } from "@/features/projects/project-icon";
 import { useProjectMutation } from "@/features/projects/queries/useProjects";
+import { useDeleteProjectDialog } from "@/features/projects/hooks/useDeleteProjectDialog";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/types";
 
 type Props = {
   project: Project;
   isReordering: boolean;
-  onDelete: (project: Project) => void;
 };
 
-export function PinnedProjectItem({ project, isReordering, onDelete }: Props) {
+export function PinnedProjectItem({ project, isReordering }: Props) {
   const { isMobile } = useSidebar();
   const navigate = useNavigate();
   const { setPinned } = useProjectMutation(project.ID);
+  const { triggerRef, onDelete, dialog } = useDeleteProjectDialog(project.ID);
 
   const {
     attributes,
@@ -111,6 +112,7 @@ export function PinnedProjectItem({ project, isReordering, onDelete }: Props) {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <SidebarMenuAction
+            ref={triggerRef}
             showOnHover
             className="data-[state=open]:bg-accent rounded-sm"
           >
@@ -144,15 +146,13 @@ export function PinnedProjectItem({ project, isReordering, onDelete }: Props) {
             <span>Copy link</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => onDelete(project)}
-          >
+          <DropdownMenuItem variant="destructive" onSelect={onDelete}>
             <Trash2Icon />
             <span>Delete</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {dialog}
     </SidebarMenuItem>
   );
 }

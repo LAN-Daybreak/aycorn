@@ -6,7 +6,13 @@ import type {
   ProjectDetails,
   ProjectFolder,
 } from "@/types/types";
-import { AUTH_ME_QUERY_KEY } from "@/features/auth/auth-session";
+import {
+  AUTH_ME_QUERY_KEY,
+  getAuthEpoch,
+  isAuthSessionCurrent,
+} from "@/features/auth/auth-session";
+import { documentKeys } from "@/features/documents/queries/useDocumentsQuery";
+import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
 import type { TaskFilterState } from "@/features/task-filters/task-filters";
 import { appendTaskFilterParams } from "@/features/task-filters/date-params";
 import { apiArray, apiJson } from "@/utils/api";
@@ -73,6 +79,81 @@ export function useProjectDetailsQuery(
   });
 }
 
+type ProjectDeletionSummary = Pick<Project, "Name" | "TaskCount"> & {
+  ChecklistCount: number;
+  DocumentCount: number;
+};
+
+export function useProjectDeletionSummaryQuery(projectId: number) {
+  return useQuery({
+    queryKey: ["projectDeletionSummary", projectId],
+    queryFn: async ({ signal }) => {
+      const summary = await apiJson<ProjectDeletionSummary>(
+        `/api/project/${projectId}/deletion-summary`,
+        { signal },
+      );
+      if (
+        typeof summary?.Name !== "string" ||
+        ![summary.TaskCount, summary.ChecklistCount, summary.DocumentCount].every(
+          (count) => Number.isSafeInteger(count) && count >= 0,
+        )
+      ) {
+        throw new Error("Invalid project totals.");
+      }
+      return summary;
+    },
+    // This query mounts only with the dialog. Reopening needs a fresh snapshot.
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+export function useDeleteProjectMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    // Never queue a destructive action to run later on reconnect.
+    networkMode: "always",
+    onMutate: () => getAuthEpoch(),
+    mutationFn: async ({ projectId }: { projectId: number; name: string }) => {
+      const deleted = await apiJson<boolean>(`/api/project/${projectId}`, {
+        method: "DELETE",
+        errorMessage: "Failed to delete project.",
+      });
+      if (deleted !== true) throw new Error("Project no longer exists.");
+    },
+    onSuccess: (_, { projectId, name }, epoch) => {
+      if (!isAuthSessionCurrent(queryClient, epoch)) return;
+      // Refetching the active project while navigating away would produce a 404.
+      for (const queryKey of [
+        ["projectDetails", projectId],
+        ["projectWorkflowSettings", projectId],
+        ["projectChecklists", projectId],
+        ["projectTaskTypes", projectId],
+        ["taskFacets", projectId],
+        documentKeys.allForProject(projectId),
+        documentKeys.graphForProject(projectId),
+        documentKeys.searchForProject(projectId),
+        documentKeys.tags(projectId),
+      ]) {
+        queryClient.removeQueries({ queryKey });
+      }
+      for (const queryKey of [
+        ["allProjects"],
+        ["pinnedProjects"],
+        ["allWorkflows"],
+        ["upcomingTasks"],
+        ["taskFacets", null],
+        ["allTasksForRelationship"],
+        ASSIGNEES_QUERY_KEY,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      toast(`Deleted "${name}".`);
+    },
+    onError: (error) => toast.error(error.message || "Failed to delete project."),
+  });
+}
+
 export function useProjectMutation(projectId: number) {
   const queryClient = useQueryClient();
 
@@ -98,11 +179,6 @@ export function useProjectMutation(projectId: number) {
     onSuccess,
   });
 
-  const deleteProject = useMutation({
-    mutationFn: (id: number) => apiJson(`/api/project/${id}`, { method: "DELETE" }),
-    onSuccess,
-  });
-
   const reorderTasks = useMutation({
     mutationFn: (ids: number[]) =>
       apiJson<Record<string, number>>(`/api/project/${projectId}/tasks/order`, {
@@ -118,7 +194,7 @@ export function useProjectMutation(projectId: number) {
     },
   });
 
-  return { updateProject, setPinned, setArchived, deleteProject, reorderTasks };
+  return { updateProject, setPinned, setArchived, reorderTasks };
 }
 
 export function useAllProjectsMutation() {

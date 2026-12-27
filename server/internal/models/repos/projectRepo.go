@@ -55,6 +55,19 @@ func (repo *ProjectRepo) FindOne(id int) (*models.Project, error) {
 	return queryOne(repo.DB, scanProject, projectSelect+" WHERE p.id = ?;", id)
 }
 
+// DeletionSummary counts everything deleted with the project, including
+// completed tasks and outdated documents, in one unfiltered snapshot.
+func (repo *ProjectRepo) DeletionSummary(id int) (*models.ProjectDeletionSummary, error) {
+	return queryOne(repo.DB, func(s rowScanner, summary *models.ProjectDeletionSummary) error {
+		return s.Scan(&summary.Name, &summary.TaskCount, &summary.ChecklistCount, &summary.DocumentCount)
+	}, `
+		SELECT COALESCE(p.name, ''),
+		       (SELECT COUNT(*) FROM task t JOIN checklist c ON c.id = t.checklist WHERE c.project = p.id),
+		       (SELECT COUNT(*) FROM checklist WHERE project = p.id),
+		       (SELECT COUNT(*) FROM document WHERE project = p.id)
+		FROM project p WHERE p.id = ?;`, id)
+}
+
 func (repo *ProjectRepo) FindPinnedProjects() ([]models.Project, error) {
 	query := projectSelect + `
 JOIN pinned_project pin ON pin.project = p.id
@@ -75,7 +88,35 @@ func (repo *ProjectRepo) UpdateProject(project *models.Project) (bool, error) {
 }
 
 func (repo *ProjectRepo) CreateProject(workflowId int, folderId int) (int64, error) {
-	return execInsertID(repo.DB, "INSERT INTO project (name, workflow, folder) VALUES ('', ?, ?);", workflowId, folderId)
+	const insert = "INSERT INTO project (name, workflow, folder) "
+	if folderId == 0 {
+		return repo.createWithDefaultChecklist(insert+
+			"SELECT '', ?, id FROM project_folder WHERE isDefault = 1 LIMIT 1 RETURNING id;", workflowId)
+	}
+	return repo.createWithDefaultChecklist(insert+"VALUES ('', ?, ?) RETURNING id;", workflowId, folderId)
+}
+
+func (repo *ProjectRepo) DuplicateProjectConfig(sourceID int) (int, error) {
+	id, err := repo.createWithDefaultChecklist(`
+		INSERT INTO project (name, workflow, folder, icon, color)
+		SELECT name || ' (copy)', workflow, folder, icon, color
+		FROM project WHERE id = ? RETURNING id;`, sourceID)
+	return int(id), err
+}
+
+func (repo *ProjectRepo) createWithDefaultChecklist(insert string, args ...any) (int64, error) {
+	var id int64
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		// RETURNING yields ErrNoRows if the source project or default folder is missing.
+		if err := tx.QueryRow(insert, args...).Scan(&id); err != nil {
+			return err
+		}
+		return execMustAffect(tx, "INSERT INTO checklist (name, project, isDefault) VALUES ('Default', ?, true);", id)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 func (repo *ProjectRepo) UpdateManyPinned(ids []int, pinned bool) (int, error) {
