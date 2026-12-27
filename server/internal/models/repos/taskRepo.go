@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	models "github.com/waseem-polus/aycorn/server/internal/models"
@@ -99,10 +100,28 @@ func scanTaskWithProjectAndBody(s rowScanner, t *models.TaskWithProject) error {
 }
 
 func (repo *TaskRepo) InProject(projectId int, taskFilters *TaskFilters) ([]models.ChecklistTask, error) {
-	query := "SELECT " + taskSelectBase + " " + taskFromJoin + " INNER JOIN project p ON p.id = c.project WHERE c.project = ?"
+	query := "SELECT " + taskSelectBase + taskFromJoin + " WHERE c.project = ?"
 	query, args := appendTaskFilterClauses(query, []any{projectId}, taskFilters)
-	query += projectTaskOrderBy
-	return queryRows(repo.DB, scanChecklistTask, query, args...)
+	var tasks []models.ChecklistTask
+	var order map[int]int
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		var err error
+		tasks, err = queryRows(tx, scanChecklistTask, query+projectTaskFallbackOrder, args...)
+		if err != nil || len(tasks) < 2 {
+			return err
+		}
+		order, err = readProjectTaskOrder(tx, projectId)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(order) > 0 {
+		sort.SliceStable(tasks, func(i, j int) bool {
+			return taskRankBefore(order, tasks[i].ID, tasks[j].ID)
+		})
+	}
+	return tasks, nil
 }
 
 // Keep progress and blocker counts independent of task filters. The list only
@@ -416,11 +435,32 @@ func (repo *TaskRepo) FindOneWithProject(taskId int) (*models.TaskWithProject, e
 	)
 }
 
-func (repo *TaskRepo) AllTasks(taskFilters *TaskFilters) ([]models.TaskWithProject, error) {
-	query := "SELECT c.project, " + taskSelectBase + " " + taskFromJoin + " WHERE 1=1"
-	query, args := appendTaskFilterClauses(query, []any{}, taskFilters)
-	query += " ORDER BY t.timePlannedStart, t.timePlannedEnd, t.timeCreated DESC"
-	return queryRows(repo.DB, scanTaskWithProject, query, args...)
+const taskListSelect = "SELECT c.project, " + taskSelectBase
+const taskListOrder = " ORDER BY t.timePlannedStart, t.timePlannedEnd, t.timeCreated DESC, t.id"
+
+func (repo *TaskRepo) AllTasks(filters *TaskFilters) ([]models.TaskWithProject, error) {
+	from, args := appendTaskFilterClauses(taskFromJoin+" WHERE 1=1", nil, filters)
+	return queryRows(repo.DB, scanTaskWithProject, taskListSelect+from+taskListOrder, args...)
+}
+
+// TaskPage counts and reads from one snapshot. A separate count still returns
+// the exact total when the offset is past the last matching task.
+func (repo *TaskRepo) TaskPage(filters *TaskFilters, limit, offset int) ([]models.TaskWithProject, int, error) {
+	from, args := appendTaskFilterClauses(taskFromJoin+" WHERE 1=1", nil, filters)
+	tasks := []models.TaskWithProject{}
+	var total int
+	err := withTx(repo.DB, func(tx *sql.Tx) error {
+		if err := tx.QueryRow("SELECT COUNT(*)"+from, args...).Scan(&total); err != nil {
+			return err
+		}
+		if offset >= total {
+			return nil
+		}
+		var err error
+		tasks, err = queryRows(tx, scanTaskWithProject, taskListSelect+from+taskListOrder+" LIMIT ? OFFSET ?", append(args, limit, offset)...)
+		return err
+	})
+	return tasks, total, err
 }
 
 func (repo *TaskRepo) TaskFacets(projectID *int) (*models.TaskFacets, error) {

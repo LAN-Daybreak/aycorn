@@ -112,6 +112,8 @@ CREATE TABLE checklist (
     FOREIGN KEY (project) REFERENCES project(id)
 );
 
+CREATE INDEX idx_checklist_project ON checklist(project);
+
 CREATE TRIGGER setChecklistTimeModified
 AFTER UPDATE ON checklist
 FOR EACH ROW
@@ -207,6 +209,9 @@ CREATE TABLE task (
     FOREIGN KEY (checklist) REFERENCES checklist(id),
     FOREIGN KEY (stage)     REFERENCES stage(id) ON DELETE RESTRICT
 );
+
+CREATE INDEX idx_task_checklist_stage ON task(checklist, stage);
+CREATE INDEX idx_task_planned_order ON task(timePlannedStart, timePlannedEnd, timeCreated DESC, id);
 
 -- Added in migration 00014: multi-assignee join table.
 CREATE TABLE task_assignee (

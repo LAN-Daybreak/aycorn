@@ -45,6 +45,11 @@ func (s *TaskService) GetAllTasks(filters *repos.TaskFilters) ([]models.TaskWith
 	return s.TaskRepo.AllTasks(filters)
 }
 
+func (s *TaskService) GetTaskPage(filters *repos.TaskFilters, limit, offset int) ([]models.TaskWithProject, int, error) {
+	const defaultListTasksLimit, maxListTasksLimit = 50, 200
+	return s.TaskRepo.TaskPage(filters, clampLimit(limit, defaultListTasksLimit, maxListTasksLimit), offset)
+}
+
 func (s *TaskService) GetTaskFacets(projectID *int) (*models.TaskFacets, error) {
 	return s.TaskRepo.TaskFacets(projectID)
 }

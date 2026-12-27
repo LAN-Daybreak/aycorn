@@ -150,21 +150,17 @@ func removeTasksFromProjectOrderInTx(tx *sql.Tx, projectID int, taskIDs []int) e
 	return writeProjectTaskOrder(tx, projectID, order)
 }
 
-// projectTaskRank extracts t.id's rank from project p's taskOrder JSON. Invalid
-// JSON is treated as '{}' so a corrupt value degrades to the fallback order
-// instead of failing every task-list query with "malformed JSON".
-const projectTaskRank = `CAST(json_extract(
-		CASE WHEN json_valid(p.taskOrder) THEN p.taskOrder ELSE '{}' END,
-		'$."' || t.id || '"') AS INTEGER)`
+// Stable sorting by rank preserves this order for equal or missing ranks.
+const projectTaskFallbackOrder = " ORDER BY t.timeCreated DESC, t.id DESC"
 
-// projectTaskOrderBy sorts project tasks by taskOrder rank descending (highest
-// first, 0 last); unranked tasks sort after all ranked ones, newest first.
-const projectTaskOrderBy = `
-	ORDER BY
-		(` + projectTaskRank + ` IS NULL) ASC,
-		` + projectTaskRank + ` DESC,
-		t.timeCreated DESC,
-		t.id DESC`
+func taskRankBefore(order map[int]int, a, b int) bool {
+	rankA, rankedA := order[a]
+	rankB, rankedB := order[b]
+	if rankedA != rankedB {
+		return rankedA // Even rank zero precedes unranked tasks.
+	}
+	return rankA > rankB
+}
 
 func (repo *ProjectRepo) GetTaskOrder(projectID int) (map[int]int, error) {
 	return readProjectTaskOrder(repo.DB, projectID)
@@ -193,13 +189,19 @@ func (repo *ProjectRepo) ReorderTasks(projectID int, orderedTaskIDs []int) (map[
 			`SELECT t.id
 			   FROM task t
 			  INNER JOIN checklist c ON c.id = t.checklist
-			  INNER JOIN project p ON p.id = c.project
-			  WHERE c.project = ?`+projectTaskOrderBy+`;`,
+			  WHERE c.project = ?`+projectTaskFallbackOrder,
 			projectID,
 		)
 		if err != nil {
 			return err
 		}
+		order, err := readProjectTaskOrder(tx, projectID)
+		if err != nil {
+			return err
+		}
+		sort.SliceStable(allOrdered, func(i, j int) bool {
+			return taskRankBefore(order, allOrdered[i], allOrdered[j])
+		})
 
 		n := len(allOrdered)
 		normalized := make(map[int]int, n)

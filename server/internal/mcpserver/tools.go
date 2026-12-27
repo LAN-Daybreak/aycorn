@@ -17,11 +17,6 @@ import (
 	"github.com/waseem-polus/aycorn/server/internal/timefmt"
 )
 
-const (
-	defaultListTasksLimit = 50
-	maxListTasksLimit     = 200
-)
-
 func boolPtr(b bool) *bool { return &b }
 
 func isValidPriority(p string) bool {
@@ -578,6 +573,7 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		CompletedPresence string   `json:"completed_presence,omitempty" jsonschema:"Optional: 'any' (only completed) or 'none' (only incomplete)"`
 		Timezone          string   `json:"timezone,omitempty" jsonschema:"Optional IANA timezone for interpreting/formatting date-only planned dates"`
 		Limit             int      `json:"limit,omitempty" jsonschema:"Max tasks to return (default 50, max 200)"`
+		Offset            int      `json:"offset,omitempty" jsonschema:"Number of matching tasks to skip (default 0). For the next page, increase by the number returned."`
 	}
 	type listTasksOut struct {
 		Total int              `json:"total"`
@@ -632,25 +628,16 @@ func registerTaskTools(s *mcp.Server, deps Deps) {
 		}
 		filters.CompletedPresence = in.CompletedPresence
 
-		all, err := deps.TaskService.GetAllTasks(filters)
+		if in.Offset < 0 {
+			return nil, listTasksOut{}, errors.New("offset must be non-negative")
+		}
+		tasks, total, err := deps.TaskService.GetTaskPage(filters, in.Limit, in.Offset)
 		if err != nil {
 			return nil, listTasksOut{}, friendlyToolError(err)
 		}
 
-		limit := in.Limit
-		if limit <= 0 {
-			limit = defaultListTasksLimit
-		}
-		if limit > maxListTasksLimit {
-			limit = maxListTasksLimit
-		}
-		total := len(all)
-		if len(all) > limit {
-			all = all[:limit]
-		}
-
-		out := make([]taskSummaryDTO, 0, len(all))
-		for _, t := range all {
+		out := make([]taskSummaryDTO, 0, len(tasks))
+		for _, t := range tasks {
 			out = append(out, toTaskSummary(t.ChecklistTask, t.ProjectID, loc))
 		}
 		return nil, listTasksOut{Total: total, Tasks: out}, nil
