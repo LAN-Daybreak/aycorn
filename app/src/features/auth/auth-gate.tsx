@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { GitHubProvider } from "@/features/reviews/github-provider";
 import { LoginPage } from "@/features/auth/login-page";
 import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
 import {
@@ -68,5 +69,5 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return <LoginPage />;
   }
 
-  return <>{children}</>;
+  return <GitHubProvider key={user.id}>{children}</GitHubProvider>;
 }

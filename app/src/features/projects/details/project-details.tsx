@@ -12,6 +12,7 @@ import {
   CalendarDaysIcon,
   CalendarIcon,
   FileTextIcon,
+  GitPullRequestIcon,
   LayoutDashboardIcon,
   Plus,
   Rows3Icon,
@@ -42,6 +43,11 @@ const DocumentsView = lazy(() =>
     default: DocumentsView,
   })),
 );
+const ReviewsView = lazy(() => import("@/features/reviews/reviews-view"));
+const projectTools = [
+  { value: "documents", label: "Documents", Icon: FileTextIcon },
+  { value: "github", label: "GitHub Reviews", Icon: GitPullRequestIcon },
+];
 
 export function ProjectDetails({
   view,
@@ -61,13 +67,13 @@ export function ProjectDetails({
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const { SetWorkflow, SetStages, SetChecklists, SetTasks, Tasks } =
     useContext(ProjectContext);
-  const isDocumentsView = view === "documents";
+  const isTool = projectTools.some((tool) => tool.value === view);
   const selection = useSharedSelection();
   const clearSelection = selection.clearSelection;
 
   useEffect(() => {
     clearSelection();
-  }, [isDocumentsView, clearSelection]);
+  }, [isTool, clearSelection]);
 
   const handleSelectView = useCallback(
     (nextView: string) => {
@@ -80,10 +86,10 @@ export function ProjectDetails({
 
   const selectedTasks = useMemo(
     () =>
-      isDocumentsView
+      isTool
         ? []
         : Tasks.filter((t) => selection.selectedIds.has(t.ID.toString())),
-    [Tasks, isDocumentsView, selection.selectedIds],
+    [Tasks, isTool, selection.selectedIds],
   );
 
   // Keep a newly-created task's drawer mounted during list invalidation.
@@ -132,7 +138,7 @@ export function ProjectDetails({
             renderDayCreate={renderDayCreate}
           >
             <Tabs
-              value={isDocumentsView ? "" : view}
+              value={isTool ? "" : view}
               onValueChange={handleSelectView}
               className="h-full"
             >
@@ -156,23 +162,37 @@ export function ProjectDetails({
                   </TabsTrigger>
                 </TabsList>
 
-                <button
-                  type="button"
-                  aria-pressed={isDocumentsView}
-                  onClick={() => handleSelectView("documents")}
-                  className={cn(
-                    "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap transition-[color,box-shadow,background-color] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring",
-                    isDocumentsView
-                      ? "border-border bg-background text-foreground shadow-xs dark:border-input dark:bg-input/30"
-                      : "border-transparent bg-muted text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <FileTextIcon className="size-4 shrink-0" />
-                  Documents
-                </button>
+                {projectTools.map(({ value, label, Icon }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={view === value}
+                    onClick={() => handleSelectView(value)}
+                    className={cn(
+                      "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap transition-[color,box-shadow,background-color] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring",
+                      view === value
+                        ? "border-border bg-background text-foreground shadow-xs dark:border-input dark:bg-input/30"
+                        : "border-transparent bg-muted text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    {label}
+                  </button>
+                ))}
               </div>
 
-              {isDocumentsView ? (
+              {view === "github" ? (
+                <div
+                  data-no-drag-select
+                  className="min-h-0 flex-1 overflow-y-auto pt-2"
+                >
+                  <Suspense
+                    fallback={<p role="status">Loading GitHub reviews…</p>}
+                  >
+                    <ReviewsView projectId={projectId} />
+                  </Suspense>
+                </div>
+              ) : view === "documents" ? (
                 <div className="flex-1 min-h-0 overflow-visible pt-2">
                   <Suspense
                     fallback={
@@ -218,7 +238,7 @@ export function ProjectDetails({
           </CalendarWorkspaceProvider>
         </div>
 
-        {!isDocumentsView && (
+        {!isTool && (
           <BulkActionsToolbar
             selectedTasks={selectedTasks}
             onClear={selection.clearSelection}
