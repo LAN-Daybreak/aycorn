@@ -54,6 +54,15 @@ func (s *TaskService) GetTaskFacets(projectID *int) (*models.TaskFacets, error) 
 	return s.TaskRepo.TaskFacets(projectID)
 }
 
+// Assignees are free text. Use the account name when no explicit name was selected.
+func (s *TaskService) MyWork(userName, assignee string) ([]models.WorkItem, error) {
+	assignee = strings.TrimSpace(assignee)
+	if assignee == "" {
+		assignee = strings.TrimSpace(userName)
+	}
+	return s.TaskRepo.WorkForAssignee(assignee)
+}
+
 // ListAssignees returns the case-insensitively deduplicated, sorted union of
 // non-empty user account names and distinct non-empty task_assignee values,
 // with user spelling winning on case collisions.

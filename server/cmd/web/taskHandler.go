@@ -110,6 +110,16 @@ func (app *app) getAssignees(w http.ResponseWriter, r *http.Request) {
 	respondOK(w, map[string][]string{"assignees": assignees}, err)
 }
 
+func (app *app) getMyWork(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r.Context())
+	if user == nil {
+		writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "Please sign in.")
+		return
+	}
+	items, err := app.taskService.MyWork(user.Name, r.URL.Query().Get("assignee"))
+	respondOK(w, items, err)
+}
+
 func (app *app) getTask(w http.ResponseWriter, r *http.Request) {
 	taskId, ok := pathInt(w, r, "taskId")
 	if !ok {

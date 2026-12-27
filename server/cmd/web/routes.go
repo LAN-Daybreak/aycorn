@@ -142,6 +142,7 @@ func (app *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/assignees", app.getAssignees)
 	mux.HandleFunc("GET /api/tasks", app.getUpcomingTasks)
 	mux.HandleFunc("GET /api/tasks/facets", app.getTaskFacets)
+	mux.HandleFunc("GET /api/tasks/my-work", app.getMyWork)
 	mux.HandleFunc("GET /api/task/{taskId}", app.getTask)
 	// Dispatch 4-segment GET /api/task/{a}/{b} routes together because Go's
 	// ServeMux considers "/body/{taskId}", "/relationships/{taskId}", and

@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/sidebar";
 import {
   CalendarClockIcon,
-  ChartAreaIcon,
+  ClipboardListIcon,
   FolderIcon,
   LinkIcon,
   SettingsIcon,
@@ -30,6 +30,11 @@ const data = {
       url: "/",
       icon: FolderIcon,
       badge: <Badge className="text-xs py-0.5 -rotate-2">Updated!</Badge>,
+    },
+    {
+      title: "My Work",
+      url: "/usage",
+      icon: ClipboardListIcon,
     },
     {
       title: "Upcoming",
@@ -55,11 +60,6 @@ const data = {
     },
   ],
   navSecondary: [
-    {
-      title: "Usage",
-      url: "/usage",
-      icon: ChartAreaIcon,
-    },
     {
       title: "Settings",
       url: "/settings",
