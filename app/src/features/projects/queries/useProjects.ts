@@ -5,6 +5,7 @@ import type {
   Project,
   ProjectDetails,
   ProjectFolder,
+  ProjectWorkflowSettings,
 } from "@/types/types";
 import {
   AUTH_ME_QUERY_KEY,
@@ -61,14 +62,29 @@ export function usePinnedProjectsQuery() {
 
 export function useProjectDetailsQuery(
   projectId: number,
-  filters: TaskFilterState,
+  filters: TaskFilterState | null,
   enabled: boolean,
   plannedFilterApplies = true,
 ) {
   return useQuery<ProjectDetails>({
     queryKey: ["projectDetails", projectId, filters, plannedFilterApplies],
     enabled,
-    queryFn: ({ signal }) => {
+    // Keep the mounted search field (and its focus) during filter changes.
+    // Never carry results across projects or into/out of the task-free view.
+    placeholderData: (previous, query) =>
+      filters && query?.queryKey[2] && previous?.Project.ID === projectId
+        ? previous
+        : undefined,
+    queryFn: async ({ signal }) => {
+      if (!filters) {
+        // Documents needs only the project header. Keep a distinct cache
+        // entry so its task picker still requests the complete task list.
+        const header = await apiJson<ProjectWorkflowSettings>(
+          `/api/project/${projectId}/settings/workflow`,
+          { signal },
+        );
+        return { ...header, Checklists: [], Tasks: [], TaskLinks: [] };
+      }
       const url = new URL(`/api/project/${projectId}`, window.location.origin);
       appendTaskFilterParams(url, filters, {
         includeSearch: true,

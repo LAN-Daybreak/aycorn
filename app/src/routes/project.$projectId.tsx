@@ -8,7 +8,8 @@ import { ProjectContext, ProjectProvider } from "@/contexts/project-context";
 import { HttpError } from "@/features/auth/auth-session";
 import { ProjectDetails } from "@/features/projects/details/project-details";
 import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects";
-import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
+import { useTaskFilters } from "@/features/task-filters/hooks/useTaskFilters";
+import { useDebounce } from "@/hooks/use-debounce";
 
 const PROJECT_VIEWS = ["list", "kanban", "month", "week", "documents"] as const;
 type ProjectView = (typeof PROJECT_VIEWS)[number];
@@ -21,7 +22,9 @@ const parseView = (value: unknown): ProjectView =>
 
 export const Route = createFileRoute("/project/$projectId")({
   component: RouteComponent,
-  validateSearch: (search: Record<string, unknown>): { view?: ProjectView } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { view?: ProjectView } => ({
     view: parseView(search.view),
   }),
 });
@@ -46,18 +49,29 @@ function ProjectPageHeader() {
 
 function RouteComponent() {
   const { projectId } = Route.useParams();
-  const { view } = Route.useSearch();
+  // Reset transient search and its debounce timer when changing projects.
+  return <ProjectScreen key={projectId} projectId={Number(projectId)} />;
+}
+
+function ProjectScreen({ projectId }: { projectId: number }) {
+  const { view = "list" } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const setView = (newView: string) =>
     navigate({ search: { view: parseView(newView) } });
 
-  const parsedProjectId = Number(projectId);
-  const isValidProjectId =
-    Number.isInteger(parsedProjectId) && parsedProjectId > 0;
-  // Gates the page on the project existing and seeds the breadcrumb; with the
-  // default filters it shares ProjectDetails' cache entry.
-  const { data, isPending, error, failureReason, refetch } =
-    useProjectDetailsQuery(parsedProjectId, EMPTY_FILTERS, isValidProjectId);
+  const isValidProjectId = Number.isInteger(projectId) && projectId > 0;
+  const filtersApi = useTaskFilters(`project.${projectId}`);
+  const search = useDebounce(filtersApi.filters.search, 200);
+  // Calendar views already group by planned date. Project totals and links
+  // come back unfiltered on every detail response, including filtered reads.
+  const plannedFilterApplies = view !== "month" && view !== "week";
+  const { data, isPending, isFetching, error, failureReason, refetch } =
+    useProjectDetailsQuery(
+      projectId,
+      view === "documents" ? null : { ...filtersApi.filters, search },
+      isValidProjectId,
+      plannedFilterApplies,
+    );
 
   // failureReason surfaces a 404 on the first attempt instead of after the
   // default retries; a missing project never comes back on retry.
@@ -99,17 +113,16 @@ function RouteComponent() {
   }
 
   return (
-    <ProjectProvider
-      key={parsedProjectId}
-      defaultState={data.Project}
-      taskLinks={data.TaskLinks}
-    >
+    <ProjectProvider defaultState={data.Project} taskLinks={data.TaskLinks}>
       <Page>
         <ProjectPageHeader />
         <PageContent>
           <ProjectDetails
-            projectId={parsedProjectId}
-            view={view ?? "list"}
+            projectId={projectId}
+            view={view}
+            filtersApi={{ ...filtersApi, plannedFilterApplies }}
+            data={data}
+            isFetching={isFetching}
             setView={setView}
           />
         </PageContent>
