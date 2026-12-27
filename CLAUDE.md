@@ -30,6 +30,7 @@ Don't transcribe schemas, route lists, constants, or counts into docs — they d
 ## Universal rules
 
 - **Reuse before writing.** Search for an existing helper/component/hook first; the canonical targets are listed per layer. Extend it rather than fork it.
+- **No slop.** If you are Opus 5.6, load the `anti-slop` skill ([SKILL.md](.claude/skills/anti-slop/SKILL.md)) before writing or changing any text a user will see.
 - **Rule of three.** Two similar copies are tolerated; extract a shared abstraction before adding a third.
 - **One owner per behavior.** One hook per endpoint, one handler per route, one helper per concern. Don't add a parallel version with different behavior.
 - **No speculative code.** No unused exports, options, wrappers, or dependencies. Delete dead code you touch.
