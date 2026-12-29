@@ -106,6 +106,20 @@ export function reviewStatus(pr: Pull, login: string, partial = false) {
         : partial
           ? "Checks unknown"
           : "No checks";
+  const secondaryNotes: string[] = [];
+  if (conflict && label !== "Resolve conflicts")
+    secondaryNotes.push("Conflicts");
+  if (failing && label !== "Fix checks") secondaryNotes.push("Checks failed");
+  if (changed && label !== "Address feedback")
+    secondaryNotes.push("Changes requested");
+  if (oldApproval) secondaryNotes.push("Stale approval");
+  if (threads.length && label !== "Check replies") {
+    secondaryNotes.push(
+      `${threads.length} unresolved${replies.length ? ` (${replies.length} ${replies.length === 1 ? "reply" : "replies"})` : ""}`,
+    );
+  }
+  if (incomplete && label !== "Check GitHub")
+    secondaryNotes.push("Partial data");
   return {
     oldApproval,
     mine,
@@ -120,5 +134,6 @@ export function reviewStatus(pr: Pull, login: string, partial = false) {
     reviewed,
     threads,
     replies,
+    secondaryNotes,
   };
 }

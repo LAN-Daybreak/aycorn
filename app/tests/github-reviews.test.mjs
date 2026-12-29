@@ -6,6 +6,12 @@ import {
   parseSource,
   trackedQuery,
 } from "../src/features/reviews/github.ts";
+import {
+  buildRepoGroups,
+  countByGroup,
+  countByRepo,
+  orderRepoStack,
+} from "../src/features/reviews/review-queue.ts";
 import { reviewStatus } from "../src/features/reviews/review-status.ts";
 
 const page = (nodes = [], more = false) => ({
@@ -246,4 +252,172 @@ test("access, rate limit and network cancellation do not yield empty success", a
   await assert.rejects(read(), /unavailable/);
   controller.abort();
   await assert.rejects(read(), { name: "AbortError" });
+});
+
+function reviewItem(repo, number, options = {}, parent = undefined) {
+  const pr = pull({
+    number,
+    title: `PR #${number}`,
+    author: { login: "maya" },
+    headRefName: `feat/pr-${number}`,
+    baseRefName: "main",
+    updatedAt: `2026-12-28T0${Math.min(number, 9)}:00:00Z`,
+    ...options,
+  });
+  return {
+    repo,
+    pr,
+    status: reviewStatus(pr, "me"),
+    parent,
+  };
+}
+
+test("repo groups sort by most matching PRs first and support repo and branch filtering", () => {
+  const items = [
+    reviewItem("lan-daybreak/lunark-agent", 5, {
+      headRefName: "fix/agent-safeguards",
+      baseRefName: "develop",
+    }),
+    reviewItem("lan-daybreak/aycorn", 28, {
+      headRefName: "fix/aycorn-reliability",
+      baseRefName: "main",
+    }),
+    reviewItem(
+      "lan-daybreak/aycorn",
+      29,
+      {
+        headRefName: "feat/aycorn-github-reviews",
+        baseRefName: "fix/aycorn-reliability",
+      },
+      28,
+    ),
+    reviewItem("lan-daybreak/aycorn", 30, {
+      headRefName: "chore/cleanup",
+      baseRefName: "main",
+      reviewRequests: page([{ requestedReviewer: { login: "me" } }]),
+    }),
+    reviewItem("lan-daybreak/lunark-frontend", 9, {
+      headRefName: "fix/shell-presets",
+      baseRefName: "develop",
+      reviewRequests: page([{ requestedReviewer: { login: "me" } }]),
+    }),
+    reviewItem("lan-daybreak/lunark-frontend", 4, {
+      headRefName: "chore/ui-cleanup",
+      baseRefName: "develop",
+    }),
+  ];
+
+  const allGroups = buildRepoGroups(items, {
+    selectedRepos: [],
+    search: "",
+    group: "All",
+  });
+  assert.deepEqual(
+    allGroups.map((g) => [g.repo, g.items.length]),
+    [
+      ["lan-daybreak/aycorn", 3],
+      ["lan-daybreak/lunark-frontend", 2],
+      ["lan-daybreak/lunark-agent", 1],
+    ],
+  );
+
+  // Selected repo filter narrows groups and updates filter counts.
+  const filteredGroups = buildRepoGroups(items, {
+    selectedRepos: ["lan-daybreak/lunark-frontend"],
+    search: "",
+    group: "All",
+  });
+  assert.deepEqual(
+    filteredGroups.map((g) => g.repo),
+    ["lan-daybreak/lunark-frontend"],
+  );
+  assert.equal(
+    countByGroup(items, {
+      selectedRepos: ["lan-daybreak/lunark-frontend"],
+      search: "",
+    })["Needs me"],
+    1,
+  );
+
+  // Branch search finds matching PRs by source or target branch.
+  const branchMatch = buildRepoGroups(items, {
+    selectedRepos: [],
+    search: "fix/aycorn-reliability",
+    group: "All",
+  });
+  assert.deepEqual(
+    branchMatch[0].items.map((x) => x.item.pr.number),
+    [28, 29],
+  );
+
+  // Repo counts reflect active group filter.
+  const sources = [
+    { repo: "lan-daybreak/aycorn", links: {} },
+    { repo: "lan-daybreak/lunark-frontend", links: {} },
+    { repo: "lan-daybreak/lunark-agent", links: {} },
+  ];
+  const needsMeRepoCounts = countByRepo(sources, items, {
+    search: "",
+    group: "Needs me",
+  });
+  assert.equal(needsMeRepoCounts.get("lan-daybreak/aycorn"), 1);
+  assert.equal(needsMeRepoCounts.get("lan-daybreak/lunark-frontend"), 1);
+  assert.equal(needsMeRepoCounts.get("lan-daybreak/lunark-agent"), 0);
+});
+
+test("stacked PRs nest beneath visible parents and flatten cleanly when parent is filtered out", () => {
+  const parent = reviewItem("lan-daybreak/aycorn", 28, {
+    updatedAt: "2026-12-28T05:00:00Z",
+  });
+  const child = reviewItem(
+    "lan-daybreak/aycorn",
+    29,
+    {
+      updatedAt: "2026-12-28T06:00:00Z",
+      reviewRequests: page([{ requestedReviewer: { login: "me" } }]),
+    },
+    28,
+  );
+  const grandchild = reviewItem(
+    "lan-daybreak/aycorn",
+    30,
+    {
+      updatedAt: "2026-12-28T04:00:00Z",
+    },
+    29,
+  );
+
+  const ordered = orderRepoStack([child, grandchild, parent]);
+  assert.deepEqual(
+    ordered.map(({ item, depth }) => [item.pr.number, depth]),
+    [
+      [28, 0],
+      [29, 1],
+      [30, 2],
+    ],
+  );
+
+  // When parent is filtered out by "Needs me", child stays visible at root depth.
+  const filtered = buildRepoGroups([parent, child, grandchild], {
+    selectedRepos: [],
+    search: "",
+    group: "Needs me",
+  });
+  assert.deepEqual(
+    filtered[0].items.map(({ item, depth }) => [item.pr.number, depth]),
+    [[29, 0]],
+  );
+});
+
+test("secondary notes preserve consequential warnings when primary action is more urgent", () => {
+  const ownFailingWithFeedback = status({
+    viewerDidAuthor: true,
+    commits: checks("FAILURE"),
+    reviewDecision: "CHANGES_REQUESTED",
+  });
+  assert.equal(ownFailingWithFeedback.label, "Fix checks");
+  assert.ok(
+    ownFailingWithFeedback.secondaryNotes.includes("Changes requested"),
+  );
+  assert.ok(!ownFailingWithFeedback.secondaryNotes.includes("Checks failed"));
 });
