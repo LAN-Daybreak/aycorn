@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { clearSessionAccess } from "./review-query-state";
 import { GitHubContext, type GitHubSession } from "./session";
 
 export function GitHubProvider({ children }: { children: ReactNode }) {
@@ -8,8 +9,11 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
   const id = session?.id;
   useEffect(() => {
     if (!id) return;
-    // Removal destroys outstanding requests as well as cached private PRs.
-    return () => client.removeQueries({ queryKey: ["github-reviews", id] });
+    // Removal destroys outstanding requests, cached private PRs, and session access state.
+    return () => {
+      clearSessionAccess(id);
+      client.removeQueries({ queryKey: ["github-reviews", id] });
+    };
   }, [client, id]);
   return (
     <GitHubContext.Provider value={{ session, setSession }}>

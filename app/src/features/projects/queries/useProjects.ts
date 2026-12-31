@@ -13,6 +13,7 @@ import {
   isAuthSessionCurrent,
 } from "@/features/auth/auth-session";
 import { documentKeys } from "@/features/documents/queries/useDocumentsQuery";
+import { clearProjectReviewStorage } from "@/features/reviews/review-queue";
 import { ASSIGNEES_QUERY_KEY } from "@/features/task/queries/useAssigneesQuery";
 import type { TaskFilterState } from "@/features/task-filters/task-filters";
 import { appendTaskFilterParams } from "@/features/task-filters/date-params";
@@ -139,6 +140,7 @@ export function useDeleteProjectMutation() {
     },
     onSuccess: (_, { projectId, name }, epoch) => {
       if (!isAuthSessionCurrent(queryClient, epoch)) return;
+      clearProjectReviewStorage([projectId]);
       // Refetching the active project while navigating away would produce a 404.
       for (const queryKey of [
         ["projectDetails", projectId],
@@ -286,13 +288,20 @@ export function useAllProjectsMutation() {
   });
 
   const bulkDelete = useMutation({
+    onMutate: () => getAuthEpoch(),
     mutationFn: (ids: number[]) =>
       apiJson<BulkResult>("/api/project/bulk/delete", {
         method: "POST",
         body: ids,
         errorMessage: "Failed to delete projects",
       }),
-    onSuccess,
+    onSuccess: (result, ids, epoch) => {
+      if (!isAuthSessionCurrent(queryClient, epoch)) return;
+      if (result.failed === 0) {
+        clearProjectReviewStorage(ids);
+      }
+      onSuccess();
+    },
   });
 
   return {

@@ -1,4 +1,5 @@
 import {
+  Component,
   useCallback,
   useContext,
   useEffect,
@@ -6,18 +7,19 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
-import { useQueries } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
   AlertCircle,
-  ExternalLink,
+  AlertTriangle,
   FolderGit2,
   GitPullRequest,
   LogOut,
   Plus,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -33,19 +35,103 @@ import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects"
 import { EMPTY_FILTERS } from "@/features/task-filters/task-filters";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { ConnectGitHub } from "@/features/reviews/connect-github";
-import { loadReviews, parseSource } from "@/features/reviews/github";
+import { parseSource } from "@/features/reviews/github";
+import { useGitHubReviewsQuery } from "@/features/reviews/queries/useGitHubReviewsQuery";
 import {
   buildRepoGroups,
   countByGroup,
   countByRepo,
+  normalizeSources,
   type Group,
   type ReviewItem,
   type Source,
+  type TaskLink,
 } from "@/features/reviews/review-queue";
 import { ReviewRow } from "@/features/reviews/review-row";
 import { reviewStatus } from "@/features/reviews/review-status";
 import { ReviewToolbar } from "@/features/reviews/review-toolbar";
 import { GitHubContext, type GitHubSession } from "@/features/reviews/session";
+
+class ReviewsErrorBoundary extends Component<
+  { children: ReactNode; storageKey: string },
+  { hasError: boolean; confirmReset: boolean }
+> {
+  state = { hasError: false, confirmReset: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { storageKey: string }) {
+    if (prevProps.storageKey !== this.props.storageKey && this.state.hasError) {
+      this.setState({ hasError: false, confirmReset: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <section
+          className="mx-auto max-w-xl py-8 text-sm"
+          aria-label="GitHub Reviews"
+        >
+          <div
+            role="alert"
+            className="space-y-3 rounded-xl border border-destructive/40 bg-card p-6 text-card-foreground"
+          >
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <AlertCircle className="size-4 text-destructive" />
+              Unable to display GitHub Reviews
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Something went wrong while rendering your review queue. Resetting
+              local GitHub Reviews preferences for this project will not affect
+              your Aycorn tasks.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => this.setState({ hasError: false })}
+              >
+                Try again
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={() => this.setState({ confirmReset: true })}
+              >
+                Reset local queue
+              </Button>
+            </div>
+          </div>
+          <ConfirmDeleteDialog
+            open={this.state.confirmReset}
+            onOpenChange={(open) => this.setState({ confirmReset: open })}
+            title="Reset local GitHub Reviews queue?"
+            description="This clears all configured repositories and local pull request links for this project in this browser. Your Aycorn tasks will not be affected."
+            confirmLabel="Reset"
+            onConfirm={() => {
+              try {
+                window.localStorage.removeItem(this.props.storageKey);
+              } catch {
+                toast.error(
+                  "Could not clear local GitHub Reviews preferences.",
+                );
+                this.setState({ confirmReset: false });
+                return;
+              }
+              this.setState({ hasError: false, confirmReset: false });
+            }}
+          />
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function ReviewsView({ projectId }: { projectId: number }) {
   const context = useContext(GitHubContext);
@@ -53,13 +139,16 @@ export default function ReviewsView({ projectId }: { projectId: number }) {
   if (!context || !user) return null;
   const { session, setSession } = context;
   if (!session) return <ConnectGitHub connect={setSession} />;
+  const storageKey = `aycorn.reviews.${user.id}.${projectId}.${session.login}`;
   return (
-    <ReviewQueue
-      projectId={projectId}
-      session={session}
-      disconnect={() => setSession(null)}
-      storageKey={`aycorn.reviews.${user.id}.${projectId}.${session.login}`}
-    />
+    <ReviewsErrorBoundary storageKey={storageKey}>
+      <ReviewQueue
+        projectId={projectId}
+        session={session}
+        disconnect={() => setSession(null)}
+        storageKey={storageKey}
+      />
+    </ReviewsErrorBoundary>
   );
 }
 
@@ -74,7 +163,12 @@ function ReviewQueue({
   disconnect: () => void;
   storageKey: string;
 }) {
-  const [sources, setSources] = useLocalStorage<Source[]>(storageKey, []);
+  const [rawSources, setRawSources] = useLocalStorage<unknown>(storageKey, []);
+  const sources = useMemo(() => normalizeSources(rawSources), [rawSources]);
+  const setSources = useCallback(
+    (next: Source[]) => setRawSources(normalizeSources(next)),
+    [setRawSources],
+  );
   const [input, setInput] = useState("");
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
@@ -84,24 +178,29 @@ function ReviewQueue({
   const containerRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const { data } = useProjectDetailsQuery(projectId, EMPTY_FILTERS, true);
+  const { data, isPending: tasksLoading } = useProjectDetailsQuery(
+    projectId,
+    EMPTY_FILTERS,
+    true,
+  );
   const tasks = useMemo(
     () => new Map(data?.Tasks.map((task) => [task.ID, task])),
     [data],
   );
 
-  const results = useQueries({
-    queries: sources.map(({ repo, links }) => {
-      const numbers = Object.keys(links).map(Number);
-      return {
-        queryKey: ["github-reviews", session.id, repo, numbers],
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          loadReviews(repo, session.token, signal, numbers),
-        staleTime: 60_000,
-        retry: false,
-      };
-    }),
-  });
+  const handleAuthExpired = useCallback(
+    (reason: string) => {
+      toast.error(reason);
+      disconnect();
+    },
+    [disconnect],
+  );
+
+  const { repos, refreshing, refetchAll } = useGitHubReviewsQuery(
+    session,
+    sources,
+    handleAuthExpired,
+  );
 
   // Prune any selected repository that was removed from sources.
   const activeSelectedRepos = useMemo(() => {
@@ -146,15 +245,20 @@ function ReviewQueue({
     [],
   );
 
-  const track = (repo: string, number: number, taskId?: number | null) => {
+  const track = (
+    repo: string,
+    number: number,
+    link: TaskLink | null | undefined,
+  ) => {
     const source = sources.find((s) => s.repo === repo);
     const links = { ...source?.links };
-    if (taskId === undefined) delete links[number];
-    else links[number] = taskId;
+    if (link === undefined) delete links[number];
+    else links[number] = link;
     if (Object.keys(links).length > 20) {
-      setMessage(
-        "Track up to 20 pull requests per repository. Remove a link to make room.",
-      );
+      const limitMessage =
+        "Track up to 20 pull requests per repository. Stop tracking a pull request to make room.";
+      setMessage(limitMessage);
+      toast.error(limitMessage);
       return false;
     }
     setSources(
@@ -236,25 +340,27 @@ function ReviewQueue({
     setSelectedRepos([]);
   };
 
-  const refreshing = results.some((q) => q.isFetching);
-  const queryByRepo = new Map(sources.map((s, i) => [s.repo, results[i]]));
+  const queryByRepo = new Map(repos.map((r) => [r.repo, r]));
   const sourceByRepo = new Map(sources.map((s) => [s.repo, s]));
 
-  const items: ReviewItem[] = results.flatMap((q, i) => {
-    // Never show a cached private queue when a refresh loses access.
-    if (!q.data || q.isError) return [];
-    const { pulls, partial } = q.data;
+  const items: ReviewItem[] = repos.flatMap((repoState) => {
+    if (repoState.error || !repoState.pulls.length) return [];
     const branches = new Map(
-      pulls
+      repoState.pulls
         .filter((p) => !p.isCrossRepository && p.state === "OPEN")
         .map((p) => [p.headRefName, p.number]),
     );
-    return pulls.map((pr) => ({
-      pr,
-      repo: sources[i].repo,
-      status: reviewStatus(pr, session.login, partial),
-      parent: branches.get(pr.baseRefName),
-    }));
+    return repoState.pulls.map((pr) => {
+      const isPartial = repoState.openPullNumbers.has(pr.number)
+        ? repoState.partial
+        : repoState.trackedPartial;
+      return {
+        pr,
+        repo: repoState.repo,
+        status: reviewStatus(pr, session.login, isPartial),
+        parent: branches.get(pr.baseRefName),
+      };
+    });
   });
 
   const groupCounts = countByGroup(items, {
@@ -268,44 +374,64 @@ function ReviewQueue({
     group,
   });
 
-  const repoMetas = sources.map((source, i) => {
-    const q = results[i];
+  const repoMetas = sources.map((source) => {
+    const q = queryByRepo.get(source.repo);
     return {
       source,
       count: repoCounts.get(source.repo) ?? 0,
-      isLoading: q.isPending,
-      isError: q.isError,
+      isLoading: Boolean(q?.isPending || q?.isTrackedPending),
+      isError: Boolean(q?.error || q?.staleError || q?.trackedError),
     };
   });
 
   const selectedSet = activeSelectedRepos.length
     ? new Set(activeSelectedRepos)
     : null;
-  const erroredRepos = sources.filter(
-    (s, i) => (!selectedSet || selectedSet.has(s.repo)) && results[i].isError,
-  );
-  const pendingRepos = sources.filter(
-    (s, i) =>
-      (!selectedSet || selectedSet.has(s.repo)) &&
-      results[i].isPending &&
-      !results[i].isError,
-  );
+  const erroredRepos = sources.filter((s) => {
+    const q = queryByRepo.get(s.repo);
+    return (!selectedSet || selectedSet.has(s.repo)) && Boolean(q?.error);
+  });
+  const staleRepos = sources.filter((s) => {
+    const q = queryByRepo.get(s.repo);
+    return (!selectedSet || selectedSet.has(s.repo)) && Boolean(q?.staleError);
+  });
+  const trackedErroredRepos = sources.filter((s) => {
+    const q = queryByRepo.get(s.repo);
+    return (!selectedSet || selectedSet.has(s.repo)) && Boolean(q?.trackedError);
+  });
   const groupedRepoSet = new Set(repoGroups.map((g) => g.repo));
-  const orphanUnavailable = sources.flatMap((s, i) => {
-    const q = results[i];
+  const pendingRepos = sources.filter((s) => {
+    const q = queryByRepo.get(s.repo);
+    if ((selectedSet && !selectedSet.has(s.repo)) || q?.error) return false;
+    return Boolean(
+      q?.isPending || (q?.isTrackedPending && !groupedRepoSet.has(s.repo)),
+    );
+  });
+  const hasTrackedPending = sources.some((s) => {
+    const q = queryByRepo.get(s.repo);
+    return (
+      (!selectedSet || selectedSet.has(s.repo)) &&
+      !q?.error &&
+      Boolean(q?.isTrackedPending)
+    );
+  });
+  const orphanUnavailable = sources.flatMap((s) => {
+    const q = queryByRepo.get(s.repo);
     if (
       groupedRepoSet.has(s.repo) ||
       (selectedSet && !selectedSet.has(s.repo)) ||
-      q.isError ||
-      !q.data?.unavailable.length
+      q?.error ||
+      !q?.unavailable.length
     ) {
       return [];
     }
-    return q.data.unavailable.map((number) => ({ repo: s.repo, number }));
+    return q.unavailable.map((number) => ({ repo: s.repo, number }));
   });
 
   const hasActiveFilters =
-    group !== "All" || search.trim().length > 0 || activeSelectedRepos.length > 0;
+    group !== "All" ||
+    search.trim().length > 0 ||
+    activeSelectedRepos.length > 0;
 
   if (!sources.length) {
     return (
@@ -375,7 +501,7 @@ function ReviewQueue({
         onSearchChange={setSearch}
         searchInputRef={searchInputRef}
         refreshing={refreshing}
-        onRefresh={() => results.forEach((q) => void q.refetch())}
+        onRefresh={refetchAll}
         repos={repoMetas}
         selectedRepos={activeSelectedRepos}
         onToggleRepo={toggleRepo}
@@ -443,7 +569,69 @@ function ReviewQueue({
                   size="sm"
                   variant="outline"
                   className="ml-auto h-7 text-xs"
-                  onClick={() => void q?.refetch()}
+                  onClick={() => q?.refetch()}
+                >
+                  Retry
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {staleRepos.length > 0 && (
+        <div className="space-y-2">
+          {staleRepos.map((source) => {
+            const q = queryByRepo.get(source.repo);
+            return (
+              <div
+                key={source.repo}
+                role="status"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs"
+              >
+                <AlertTriangle className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <span className="font-mono font-medium">{source.repo}</span>
+                <span className="text-muted-foreground">
+                  {q?.staleError?.message ?? "Refresh failed."} Showing last
+                  loaded pull requests.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto h-7 text-xs"
+                  onClick={() => q?.refetch()}
+                >
+                  Retry
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {trackedErroredRepos.length > 0 && (
+        <div className="space-y-2">
+          {trackedErroredRepos.map((source) => {
+            const q = queryByRepo.get(source.repo);
+            return (
+              <div
+                key={source.repo}
+                role="alert"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs"
+              >
+                <AlertTriangle className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <span className="font-mono font-medium">{source.repo}</span>
+                <span className="text-muted-foreground">
+                  Could not load tracked pull requests:{" "}
+                  {q?.trackedError?.message ?? "Refresh failed."}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto h-7 text-xs"
+                  onClick={() => q?.refetch()}
                 >
                   Retry
                 </Button>
@@ -454,7 +642,7 @@ function ReviewQueue({
       )}
 
       {repoGroups.length > 0 && (
-        <div className="space-y-6">
+        <div className="space-y-6 [--stack-card-accent:color-mix(in_srgb,#7c3aed_26%,var(--border))] [--stack-line:color-mix(in_srgb,#7c3aed_40%,var(--background))] dark:[--stack-card-accent:color-mix(in_srgb,#a78bfa_30%,var(--border))] dark:[--stack-line:color-mix(in_srgb,#a78bfa_45%,var(--background))]">
           {repoGroups.map((repoGroup) => {
             const q = queryByRepo.get(repoGroup.repo);
             const source = sourceByRepo.get(repoGroup.repo);
@@ -467,34 +655,22 @@ function ReviewQueue({
               <section
                 key={repoGroup.repo}
                 aria-label={repoGroup.repo}
-                className="space-y-2"
+                className="space-y-2.5"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-0.5 pb-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <a
                       href={`https://github.com/${repoGroup.repo}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="group/repo inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
                       <span className="truncate">{repoGroup.repo}</span>
-                      <ExternalLink
-                        aria-hidden="true"
-                        className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/repo:opacity-100"
-                      />
                     </a>
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
-                      {repoGroup.items.length}{" "}
-                      {repoGroup.items.length === 1 ? "PR" : "PRs"}
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                      {repoGroup.count} {repoGroup.count === 1 ? "PR" : "PRs"}
                     </span>
-                    {repoGroup.needsMeCount > 0 && (
-                      <span className="text-xs font-medium text-primary tabular-nums">
-                        {repoGroup.needsMeCount === 1
-                          ? "1 needs you"
-                          : `${repoGroup.needsMeCount} need you`}
-                      </span>
-                    )}
                   </div>
 
                   {refreshedAt && (
@@ -514,30 +690,31 @@ function ReviewQueue({
                   )}
                 </div>
 
-                {!q?.isError &&
-                  (q?.data?.truncated ||
-                    q?.data?.partial ||
-                    !!q?.data?.unavailable.length) && (
+                {!q?.error &&
+                  (q?.truncated ||
+                    q?.partial ||
+                    q?.trackedPartial ||
+                    !!q?.unavailable.length) && (
                     <div className="space-y-1 px-0.5 text-xs text-muted-foreground">
-                      {q.data.truncated && (
+                      {q.truncated && (
                         <p>
                           Showing the first 100 open PRs by update time, plus
                           tracked PRs.
                         </p>
                       )}
-                      {q.data.partial && (
+                      {(q.partial || q.trackedPartial) && (
                         <p role="status">
                           GitHub returned partial data. Check repository
                           permissions.
                         </p>
                       )}
-                      {q.data.unavailable.map((n) => (
+                      {q.unavailable.map((n) => (
                         <p key={n}>
                           #{n} unavailable.{" "}
                           <button
                             type="button"
                             className="underline hover:text-foreground"
-                            onClick={() => track(repoGroup.repo, n)}
+                            onClick={() => track(repoGroup.repo, n, undefined)}
                           >
                             Remove link
                           </button>
@@ -546,16 +723,17 @@ function ReviewQueue({
                     </div>
                   )}
 
-                <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card text-card-foreground">
-                  {repoGroup.items.map(({ item, depth }) => (
+                <ul className="space-y-2.5">
+                  {repoGroup.nodes.map((node) => (
                     <ReviewRow
-                      key={item.repo + "#" + item.pr.number}
-                      item={item}
-                      depth={depth}
+                      key={node.item.pr.number}
+                      node={node}
                       tasks={tasks}
-                      taskId={links[item.pr.number] ?? undefined}
-                      tracked={item.pr.number in links}
-                      change={(id) => track(item.repo, item.pr.number, id)}
+                      tasksLoading={tasksLoading}
+                      links={links}
+                      onTrack={(number, link) =>
+                        track(repoGroup.repo, number, link)
+                      }
                       onMoveFocus={handleMoveFocus}
                     />
                   ))}
@@ -573,16 +751,14 @@ function ReviewQueue({
           aria-label="Loading pull requests"
         >
           {pendingRepos.map((source) => (
-            <div key={source.repo} className="space-y-2">
-              <div className="flex items-center gap-2 px-0.5">
+            <div key={source.repo} className="space-y-2.5">
+              <div className="flex items-center gap-2 border-b border-border px-0.5 pb-2">
                 <FolderGit2 className="size-4 text-muted-foreground" />
                 <span className="text-sm font-semibold">{source.repo}</span>
                 <span className="text-xs text-muted-foreground">Loading…</span>
               </div>
-              <div className="space-y-2 rounded-lg border border-border bg-card p-3">
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-10 w-full" />
-              </div>
+              <Skeleton className="h-16 w-full rounded-lg" />
+              <Skeleton className="h-16 w-full rounded-lg" />
             </div>
           ))}
         </div>
@@ -596,7 +772,7 @@ function ReviewQueue({
               <button
                 type="button"
                 className="underline hover:text-foreground"
-                onClick={() => track(repo, number)}
+                onClick={() => track(repo, number, undefined)}
               >
                 Remove link
               </button>
@@ -605,7 +781,12 @@ function ReviewQueue({
         </div>
       )}
 
-      {!repoGroups.length && !pendingRepos.length && !erroredRepos.length && (
+      {!repoGroups.length &&
+        !pendingRepos.length &&
+        !hasTrackedPending &&
+        !erroredRepos.length &&
+        !trackedErroredRepos.length &&
+        !staleRepos.length && (
         <Empty className="border">
           <EmptyDescription>
             {items.length || hasActiveFilters
@@ -613,7 +794,12 @@ function ReviewQueue({
               : "No open or tracked pull requests in the configured repositories."}
           </EmptyDescription>
           {hasActiveFilters && (
-            <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={clearFilters}
+            >
               Clear filters
             </Button>
           )}

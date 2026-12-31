@@ -4,30 +4,11 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
-  CircleCheck,
-  CircleX,
-  Clock3,
   ExternalLink,
   GitBranch,
-  GitMerge,
   Link2,
-  MessagesSquare,
-  X,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipContent,
@@ -35,435 +16,281 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { Task } from "@/types/types";
-import type { ReviewItem } from "@/features/reviews/review-queue";
+import {
+  resolveLinkedTask,
+  type ReviewTreeNode,
+  type Source,
+  type TaskLink,
+} from "@/features/reviews/review-queue";
+import { ReviewDetails } from "@/features/reviews/review-row/review-details";
+import { StackTrigger } from "@/features/reviews/review-row/stack-trigger";
+import { toneText } from "@/features/reviews/review-row/tone-classes";
 
-function TaskLinkControl({
-  tasks,
-  taskId,
-  change,
-  number,
-}: {
-  tasks: Map<number, Task>;
-  taskId?: number;
-  change: (taskId?: number) => void;
-  number: number;
-}) {
-  const [open, setOpen] = useState(false);
-  const task = taskId && tasks.get(taskId);
-  return taskId ? (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted pl-2 text-xs">
-      <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-      {task ? (
-        <Link
-          className="max-w-56 truncate hover:underline"
-          to="/task/$taskId"
-          params={{ taskId: String(taskId) }}
-        >
-          #{taskId} {task.Name || "Untitled task"}
-        </Link>
-      ) : (
-        <span>Task #{taskId} unavailable</span>
-      )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-6"
-        aria-label={`Unlink task #${taskId}`}
-        onClick={() => change()}
-      >
-        <X className="size-3.5" />
-      </Button>
-    </span>
-  ) : (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 gap-1.5 px-2 text-xs"
-          aria-label={`Link task to PR #${number}`}
-        >
-          <Link2 className="size-3.5" />
-          Link task
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-0">
-        <Command>
-          <CommandInput placeholder="Search project tasks…" />
-          <CommandList>
-            <CommandEmpty>No matching tasks</CommandEmpty>
-            {open &&
-              Array.from(tasks.values(), (t) => (
-                <CommandItem
-                  key={t.ID}
-                  value={`#${t.ID} ${t.Name}`}
-                  onSelect={() => {
-                    change(t.ID);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="text-muted-foreground">#{t.ID}</span>{" "}
-                  {t.Name || "Untitled task"}
-                </CommandItem>
-              ))}
-          </CommandList>
-        </Command>
-        <p className="border-t p-2 text-xs text-muted-foreground">
-          Links stay in this browser. Linking keeps the PR visible after it
-          closes.
-        </p>
-      </PopoverContent>
-    </Popover>
-  );
-}
+const MAX_INDENT = 2;
 
-function StatusBadge({ item }: { item: ReviewItem }) {
-  const { pr, status } = item;
-  const isDestructive =
-    status.label === "Fix checks" || status.label === "Resolve conflicts";
-  const isReady = status.label === "Ready to verify";
-  const isMerged = pr.state === "MERGED";
-
-  return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap",
-        isDestructive
-          ? "text-destructive"
-          : status.needsMe
-            ? "text-primary"
-            : isReady
-              ? "text-success"
-              : "text-muted-foreground",
-      )}
-    >
-      {isDestructive ? (
-        <CircleX className="size-3.5" />
-      ) : isReady ? (
-        <CircleCheck className="size-3.5" />
-      ) : isMerged ? (
-        <GitMerge className="size-3.5" />
-      ) : status.needsMe ? (
-        <span
-          aria-hidden="true"
-          className="size-1.5 rounded-full bg-current"
-        />
-      ) : null}
-      {status.label}
-    </span>
-  );
-}
+// The elbow reaches up through the 8px gap above the card; the bridge carries
+// the line past this item (and its own stack) to the next sibling's elbow.
+const connectorClasses = cn(
+  "before:pointer-events-none before:absolute before:top-3.5 before:bottom-0 before:-left-[18px] before:w-0 before:border-l-[1.5px] before:border-(--stack-line) last:before:hidden",
+  "after:pointer-events-none after:absolute after:-top-2 after:-left-[18px] after:h-[31px] after:w-[18px] after:rounded-bl-[9px] after:border-b-[1.5px] after:border-l-[1.5px] after:border-(--stack-line)",
+);
 
 export function ReviewRow({
-  item,
-  depth = 0,
+  node,
   tasks,
-  taskId,
-  tracked,
-  change,
+  tasksLoading,
+  links,
+  onTrack,
   onMoveFocus,
 }: {
-  item: ReviewItem;
-  depth?: number;
+  node: ReviewTreeNode;
   tasks: Map<number, Task>;
-  taskId?: number;
-  tracked: boolean;
-  change: (taskId?: number) => void;
-  onMoveFocus?: (direction: -1 | 1, current: HTMLElement) => void;
+  tasksLoading: boolean;
+  links: Source["links"];
+  onTrack: (number: number, link: TaskLink | null | undefined) => boolean;
+  onMoveFocus: (direction: -1 | 1, current: HTMLElement) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [stackOpen, setStackOpen] = useState(false);
   const detailsId = useId();
+  const stackId = useId();
+  const { item, depth, children, stack } = node;
   const { repo, pr, status, parent } = item;
   const url = `https://github.com/${repo}/pull/${pr.number}`;
-  const Check = status.failing
-    ? CircleX
-    : status.checkLabel === "Checks passed"
-      ? CircleCheck
-      : Clock3;
-  const reviewed = status.reviewed?.commit?.oid;
-  const linkedTask = taskId ? tasks.get(taskId) : undefined;
+  const link = links[pr.number] ?? null;
+  const linkedTask = resolveLinkedTask(link, tasks);
+  const linkedTaskLabel = linkedTask
+    ? `#${link!.id} ${linkedTask.Name || "Untitled task"}`
+    : "";
   const updatedLocale = new Date(pr.updatedAt).toLocaleString();
   const updatedAgo = formatDistanceToNow(new Date(pr.updatedAt), {
     addSuffix: true,
   });
+  const showStack = stack !== null && stackOpen;
+  const nestStack = depth < MAX_INDENT;
 
-  const handleRowKeyDown = (e: KeyboardEvent<HTMLAnchorElement>) => {
+  const handleTitleKeyDown = (e: KeyboardEvent<HTMLAnchorElement>) => {
     if (e.key === " ") {
       e.preventDefault();
-      setExpanded((prev) => !prev);
+      setDetailsOpen((prev) => !prev);
       return;
     }
-    if (e.key === "ArrowDown" && onMoveFocus) {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       onMoveFocus(1, e.currentTarget);
       return;
     }
-    if (e.key === "ArrowUp" && onMoveFocus) {
+    if (e.key === "ArrowUp") {
       e.preventDefault();
       onMoveFocus(-1, e.currentTarget);
     }
   };
 
-  return (
-    <li
-      className={cn(
-        "relative min-w-0 px-3 py-2.5 text-sm transition-colors hover:bg-muted/40 focus-within:bg-muted/40",
-        depth === 1 && "pl-8 sm:pl-10",
-        depth >= 2 && "pl-12 sm:pl-16",
-      )}
-    >
-      {depth > 0 && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute top-0 h-5 w-3 rounded-bl-md border-b border-l border-border",
-            depth === 1 ? "left-4 sm:left-5" : "left-8 sm:left-10",
-          )}
+  const childRows = showStack
+    ? children.map((child) => (
+        <ReviewRow
+          key={child.item.pr.number}
+          node={child}
+          tasks={tasks}
+          tasksLoading={tasksLoading}
+          links={links}
+          onTrack={onTrack}
+          onMoveFocus={onMoveFocus}
         />
-      )}
+      ))
+    : null;
 
-      <div className="flex min-w-0 items-start gap-2">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          aria-label={`${expanded ? "Collapse" : "Expand"} details for PR #${pr.number}`}
-          onClick={() => setExpanded((prev) => !prev)}
-          className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {expanded ? (
-            <ChevronDown className="size-3.5" />
-          ) : (
-            <ChevronRight className="size-3.5" />
+  return (
+    <>
+      <li className={cn("relative min-w-0", depth > 0 && connectorClasses)}>
+        <article
+          className={cn(
+            "flex min-w-0 items-start gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm text-card-foreground transition-colors",
+            showStack
+              ? "border-(--stack-card-accent)"
+              : "border-border hover:border-foreground/25",
           )}
-        </button>
-
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <h3 className="min-w-0 flex-1 font-medium leading-snug wrap-anywhere">
-              <a
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                data-review-title=""
-                onKeyDown={handleRowKeyDown}
-                className="group/link inline rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span>{pr.title}</span>
-                <ExternalLink
-                  aria-hidden="true"
-                  className="ml-1 inline size-3 text-muted-foreground opacity-0 transition-opacity group-hover/link:opacity-100 group-focus-visible/link:opacity-100"
-                />
-              </a>
-            </h3>
-            <StatusBadge item={item} />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">
-                  <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-                  <span className="max-w-36 truncate sm:max-w-52">
-                    {pr.headRefName}
-                  </span>
-                  <ArrowRight
-                    aria-hidden="true"
-                    className="size-3 shrink-0 text-muted-foreground"
-                  />
-                  <span className="max-w-28 truncate sm:max-w-44">
-                    {pr.baseRefName}
-                  </span>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent className="font-mono text-xs">
-                {pr.headRefName} → {pr.baseRefName}
-              </TooltipContent>
-            </Tooltip>
-
-            <span className="tabular-nums">#{pr.number}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {pr.viewerDidAuthor ? "You" : `@${pr.author?.login ?? "ghost"}`}
-            </span>
-            <span aria-hidden="true">·</span>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <time dateTime={pr.updatedAt}>{updatedAgo}</time>
-              </TooltipTrigger>
-              <TooltipContent>{updatedLocale}</TooltipContent>
-            </Tooltip>
-
-            {parent !== undefined && (
-              <>
-                <span aria-hidden="true">·</span>
-                <a
-                  className="text-foreground/80 hover:text-foreground hover:underline"
-                  href={`https://github.com/${repo}/pull/${parent}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Based on #{parent}
-                </a>
-              </>
+        >
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsId}
+            aria-label={`${detailsOpen ? "Collapse" : "Expand"} details for PR #${pr.number}`}
+            onClick={() => setDetailsOpen((prev) => !prev)}
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {detailsOpen ? (
+              <ChevronDown className="size-3.5" />
+            ) : (
+              <ChevronRight className="size-3.5" />
             )}
+          </button>
 
-            {status.secondaryNotes.map((note) => (
-              <span key={note} className="inline-flex items-center gap-2">
-                <span aria-hidden="true">·</span>
-                <span
-                  className={cn(
-                    (note === "Conflicts" || note === "Checks failed") &&
-                      "text-destructive",
-                  )}
-                >
-                  {note}
-                </span>
-              </span>
-            ))}
-
-            {taskId !== undefined && (
-              <>
-                <span aria-hidden="true">·</span>
-                {linkedTask ? (
-                  <Link
-                    className="inline-flex min-w-0 max-w-56 items-center gap-1 truncate text-primary hover:underline"
-                    to="/task/$taskId"
-                    params={{ taskId: String(taskId) }}
-                  >
-                    <Link2 className="size-3 shrink-0" />
-                    <span className="truncate">
-                      #{taskId} {linkedTask.Name || "Untitled task"}
-                    </span>
-                  </Link>
-                ) : (
-                  <span className="inline-flex items-center gap-1">
-                    <Link2 className="size-3 shrink-0" />
-                    Task #{taskId} unavailable
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-
-          {expanded && (
-            <div
-              id={detailsId}
-              className="mt-2 space-y-2.5 border-t border-border/70 pt-2.5 text-xs"
-            >
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-muted-foreground">
-                <span className="break-all font-mono text-foreground/85">
-                  {pr.headRefName} → {pr.baseRefName}
-                </span>
-                <a
-                  href={url + "/checks"}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={cn(
-                    "inline-flex items-center gap-1 hover:underline",
-                    status.failing && "text-destructive",
-                  )}
-                >
-                  <Check className="size-3.5" />
-                  {status.checkLabel}
-                </a>
-                <span>{status.reviewLabel}</span>
-                {status.conflict && (
-                  <span className="text-destructive">Conflicts</span>
-                )}
-                {status.oldApproval && (
-                  <span>Approval on an earlier commit</span>
-                )}
-                {status.newHead && reviewed && (
-                  <a
-                    href={`https://github.com/${repo}/compare/${reviewed}...${pr.headRefOid}`}
-                    className="text-primary hover:underline"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Compare since your review
-                  </a>
-                )}
-                {status.incomplete && (
-                  <span>Partial data · verify on GitHub</span>
-                )}
-              </div>
-
-              {!!status.threads.length && (
-                <div className="space-y-1.5">
-                  <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
-                    <MessagesSquare className="size-3.5" />
-                    {status.threads.length} unresolved
-                    {status.replies.length > 0 &&
-                      ` · ${status.replies.length} with replies to you`}
-                  </p>
-                  <ul className="space-y-1.5 border-l border-border pl-3">
-                    {status.threads.map((thread, i) => {
-                      const last = thread.latest?.nodes[0];
-                      const href = last?.url?.startsWith("https://github.com/")
-                        ? last.url
-                        : url;
-                      return (
-                        <li key={i} className="wrap-anywhere">
-                          <a
-                            href={href}
-                            className="hover:underline"
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {last && (
-                              <strong>
-                                @{last.author?.login ?? "ghost"}{" "}
-                                {status.replies.includes(thread)
-                                  ? "replied to you"
-                                  : "commented"}{" "}
-                                ·{" "}
-                              </strong>
-                            )}
-                            {thread.path}
-                            {thread.isOutdated && " (outdated)"}
-                          </a>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <TaskLinkControl
-                  tasks={tasks}
-                  taskId={taskId}
-                  change={change}
-                  number={pr.number}
-                />
-                {tracked && !taskId && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                    onClick={() => change()}
-                  >
-                    Stop tracking
-                  </Button>
-                )}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="min-w-0 flex-1 font-medium leading-5 wrap-anywhere">
                 <a
                   href={url}
                   target="_blank"
                   rel="noreferrer"
-                  className="ml-auto inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+                  data-review-title=""
+                  onKeyDown={handleTitleKeyDown}
+                  className="group/link inline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  Open on GitHub
-                  <ExternalLink className="size-3" />
+                  <span className="group-hover/link:underline">{pr.title}</span>{" "}
+                  <span className="ml-0.5 text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums">
+                    #{pr.number}
+                  </span>
+                  <ExternalLink
+                    aria-hidden="true"
+                    className="ml-1 inline size-3 text-muted-foreground opacity-0 transition-opacity group-hover/link:opacity-100 group-focus-visible/link:opacity-100"
+                  />
                 </a>
-              </div>
+              </h3>
+              {stack ? (
+                <StackTrigger
+                  number={pr.number}
+                  stack={stack}
+                  open={stackOpen}
+                  controls={nestStack ? stackId : undefined}
+                  onToggle={() => setStackOpen((prev) => !prev)}
+                />
+              ) : (
+                <span
+                  className={cn(
+                    "shrink-0 text-xs leading-5 font-semibold whitespace-nowrap",
+                    toneText[status.tone],
+                  )}
+                >
+                  {status.shortLabel}
+                </span>
+              )}
             </div>
-          )}
-        </div>
-      </div>
-    </li>
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">
+                    <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="max-w-36 truncate sm:max-w-52">
+                      {pr.headRefName}
+                    </span>
+                    <ArrowRight
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-muted-foreground"
+                    />
+                    <span className="max-w-28 truncate sm:max-w-44">
+                      {pr.baseRefName}
+                    </span>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="font-mono text-xs">
+                  {pr.headRefName} → {pr.baseRefName}
+                </TooltipContent>
+              </Tooltip>
+
+              <span>
+                {pr.viewerDidAuthor ? "You" : `@${pr.author?.login ?? "ghost"}`}
+              </span>
+              <span aria-hidden="true">·</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <time dateTime={pr.updatedAt}>{updatedAgo}</time>
+                </TooltipTrigger>
+                <TooltipContent>{updatedLocale}</TooltipContent>
+              </Tooltip>
+
+              {parent !== undefined && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <a
+                    className="rounded-sm font-medium text-violet-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-violet-400"
+                    href={`https://github.com/${repo}/pull/${parent}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Into #{parent}
+                  </a>
+                </>
+              )}
+
+              {status.secondaryNotes.map((note) => (
+                <span key={note} className="inline-flex items-center gap-2">
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={cn(
+                      (note === "Conflicts" || note === "Checks failed") &&
+                        "text-destructive",
+                    )}
+                  >
+                    {note}
+                  </span>
+                </span>
+              ))}
+
+              {link && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  {linkedTask ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Link
+                          className="inline-flex min-w-0 max-w-56 items-center gap-1 truncate text-primary hover:underline"
+                          to="/task/$taskId"
+                          params={{ taskId: String(link.id) }}
+                        >
+                          <Link2 className="size-3 shrink-0" />
+                          <span className="truncate">{linkedTaskLabel}</span>
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent>{linkedTaskLabel}</TooltipContent>
+                    </Tooltip>
+                  ) : tasksLoading ? (
+                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                      <Link2 className="size-3 shrink-0" />
+                      Task #{link.id}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1">
+                      <Link2 className="size-3 shrink-0" />
+                      Task #{link.id} unavailable
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+
+            {detailsOpen && (
+              <ReviewDetails
+                id={detailsId}
+                item={item}
+                url={url}
+                showLabel={stack !== null || status.label !== status.shortLabel}
+                tasks={tasks}
+                tasksLoading={tasksLoading}
+                link={link}
+                tracked={pr.number in links}
+                change={(nextLink) => onTrack(pr.number, nextLink)}
+              />
+            )}
+          </div>
+        </article>
+
+        {depth > 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[18.75px] -left-[3.5px] z-1 size-[7px] rounded-full bg-violet-600 dark:bg-violet-400"
+          />
+        )}
+
+        {childRows && nestStack && (
+          <ul id={stackId} className="mt-2 space-y-2 pl-8 sm:pl-9">
+            {childRows}
+          </ul>
+        )}
+      </li>
+      {/* Past the indent cap, the stack continues in its parent's list. */}
+      {!nestStack && childRows}
+    </>
   );
 }
