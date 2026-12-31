@@ -11,7 +11,14 @@ import { useProjectDetailsQuery } from "@/features/projects/queries/useProjects"
 import { useTaskFilters } from "@/features/task-filters/hooks/useTaskFilters";
 import { useDebounce } from "@/hooks/use-debounce";
 
-const PROJECT_VIEWS = ["list", "kanban", "month", "week", "documents"] as const;
+const PROJECT_VIEWS = [
+  "list",
+  "kanban",
+  "month",
+  "week",
+  "documents",
+  "github",
+] as const;
 type ProjectView = (typeof PROJECT_VIEWS)[number];
 
 const parseView = (value: unknown): ProjectView =>
@@ -68,7 +75,9 @@ function ProjectScreen({ projectId }: { projectId: number }) {
   const { data, isPending, isFetching, error, failureReason, refetch } =
     useProjectDetailsQuery(
       projectId,
-      view === "documents" ? null : { ...filtersApi.filters, search },
+      view === "documents" || view === "github"
+        ? null
+        : { ...filtersApi.filters, search },
       isValidProjectId,
       plannedFilterApplies,
     );

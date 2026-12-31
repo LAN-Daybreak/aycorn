@@ -21,7 +21,7 @@ const (
 	attachmentUploadBodyLimit int64 = 11 << 20 // 11 MiB (10 MiB file + multipart overhead)
 	documentImportBodyLimit   int64 = 25 << 20 // 25 MiB (24 MiB file + multipart overhead)
 
-	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
 // withCommon centralizes access logging (path only, never query strings, so

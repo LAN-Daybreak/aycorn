@@ -6,7 +6,6 @@ import {
   HttpError,
   broadcastAuthLogout,
   clearAuthSession,
-  clearAycornLocalStorage,
   isUnauthorizedError,
   markNewAuthSession,
   trackSessionChange,
@@ -109,7 +108,6 @@ export function useAuthMutations() {
   const queryClient = useQueryClient();
 
   const finishLogout = () => {
-    clearAycornLocalStorage();
     clearAuthSession(queryClient);
     broadcastAuthLogout();
     router.history.replace("/");

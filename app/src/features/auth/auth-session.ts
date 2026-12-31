@@ -44,6 +44,7 @@ const isProtectedApiRequest = (input: RequestInfo | URL): boolean => {
 
 export const clearAuthSession = (queryClient: QueryClient): void => {
   markNewAuthSession();
+  clearAycornLocalStorage();
   void queryClient.cancelQueries();
   queryClient.setQueryData(AUTH_ME_QUERY_KEY, null);
   queryClient.removeQueries({

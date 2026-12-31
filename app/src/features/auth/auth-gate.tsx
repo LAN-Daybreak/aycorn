@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { GitHubProvider } from "@/features/reviews/github-provider";
 import { LoginPage } from "@/features/auth/login-page";
 import { useAuthMeQuery } from "@/features/auth/queries/useAuthQuery";
 import {
@@ -40,7 +41,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (isError) {
+  // Keep the signed-in shell (and in-memory GitHub session) mounted during
+  // transient background /me refetch errors when a user is already loaded.
+  if (isError && !user) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
         <Card className="w-full max-w-sm">
@@ -68,5 +71,5 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return <LoginPage />;
   }
 
-  return <>{children}</>;
+  return <GitHubProvider key={user.id}>{children}</GitHubProvider>;
 }
